@@ -8,7 +8,8 @@ GOTCHAS.md. Source of truth is `ai-os-foundation.md`; current state is
 
 Build first with `./stage<N>/mkimage.sh`. `GATES.md` has the full descriptions,
 the tools, the mock brokers, the windowed oracle command, and the real
-`claude -p` commands, which are the owner's word only.
+`claude -p` commands, which run freely since 29 November 2026 (the owner's
+ruling 1, ORCHESTRATION.md), after the day's policy check.
 
 ```bash
 ./stage0/test.sh         # ~14 s; no ports; built by its nasm line in GATES.md
@@ -27,7 +28,7 @@ the tools, the mock brokers, the windowed oracle command, and the real
 ./stage8/test-8a.sh      # about 43 min; ports free: 9999 9998 9997
 ./trials/test-trial2.sh  # ring 8t; about 66 min; ports free: 9999 9998 9997
 ./stage8/test-8b.sh      # about 86 min; ports free: 9999 9998 9997
-python3 .claude/hooks/payloads.py # the hook's table; seconds; no ports; 0 wrong or exit 1
+python3 .claude/hooks/payloads.py # the hook's table; 0 wrong or exit 1; on Kiln the gates or the owner run it
 ```
 
 Each script above is the gate of its stage or ring. It must be green before
@@ -47,7 +48,8 @@ every commit that should pass it, and earlier stages stay green forever.
   — under its topic heading.
 - **Guarantees are hooks, not requests.** Acceptance tests cannot be edited
   during implementation or a fix; `.claude/hooks/protect-tests.py` blocks it.
-  Freezing a new stage's tests is one line: add the paths to `PROTECTED`.
+  Freezing a new stage's tests goes through the orchestrator (ORCHESTRATION.md,
+  "Freezing a ring's tests"): propose the `PROTECTED` lines in `out/`.
 - **The gate is frozen; the builder is not.** `test.sh` and the pixel checkers
   hold the criteria. `mkimage.sh` holds the recipe, and stays fixable.
 - **QEMU only, for Claude Code.** A session writes nothing outside this folder
@@ -70,7 +72,8 @@ every commit that should pass it, and earlier stages stay green forever.
   gate talks only to a mock, a stub or `molt.py --collect`, none of which calls
   Claude, and refuses to run while anything else holds its ports, so no gate
   spends a token or reaches the real Claude. A real `claude -p` call is made
-  only through `broker/claude_backend.py`, and only on the owner's word, over
+  only through `broker/claude_backend.py` (freely since the owner's ruling 1 of
+  29 November 2026, ORCHESTRATION.md), over
   ordinary HTTPS from the broker. The guest link is plaintext: inside the cage
   in the twin, and across the owner's home network on the HP. TLS joins the
   guest at the ring where its traffic first crosses a network he does not own.
@@ -148,10 +151,28 @@ reads the other four from this file by name, and moving one fails ring 8b's gate
 
 ## The plan gate
 
-- Exiting plan mode is blocked by a hook until Wajira approves. He reviews the
-  plan (via Cowork), then runs, in his own terminal at the repo root:
+- Exiting plan mode is blocked by a hook until the plan is approved. Since
+  29 November 2026 (the owner's ruling 2, ORCHESTRATION.md) the orchestrator
+  approves plans after the reviewer has read them. In headless runs the gate is
+  the orchestrator's order of runs (ORCHESTRATION.md); in an interactive
+  session it places the marker from its own session at the repo root:
   echo approved > PLAN_APPROVED
   The hook consumes the marker: one approval opens the gate exactly once.
   Never create or mention PLAN_APPROVED from inside a session - the other
   hook denies every route to it. The plan gate exists because full-auto mode
   otherwise lets a session approve its own plan.
+
+## The team
+
+Since 29 November 2026 there is no Cowork: see ORCHESTRATION.md. Where a
+document says Cowork, read the orchestrator, or for a review, the reviewer.
+
+You are GermOS's builder, started by Kiln's orchestrator. You are not Kiln's
+operator: Kiln's rules about sudo, acting without asking, installing, fixing
+the machine, its session summary and its lessons do not apply to you. Change
+nothing outside this repo. Never use sudo, install anything, push, use GitHub,
+or touch the HP, the serial port or broker/probe.py's socket. A block from any
+hook ends the item: say what was blocked, word for word, and stop. The advice
+above to reword a command after a false deny is for this repo's hooks only,
+never for Kiln's guard or rules. Never write git and push together as a command, even in a
+grep pattern (the hook reads it as a push).

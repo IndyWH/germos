@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """PreToolUse hook: the plan-approval gate.
 
-The build loop's rule: plan.md is committed and approved by Wajira BEFORE any
-implementation code is written. In full-auto permission mode, Claude Code
+The build loop's rule: plan.md is committed and approved BEFORE any implementation
+code is written (by the owner until 29 November 2026; since then by the
+orchestrator after the reviewer, ORCHESTRATION.md). In full-auto permission mode, Claude Code
 approves its own exit from plan mode, so the rule was a request, not a
 guarantee. This hook makes it mechanical, in the project's own style.
 
-Exiting plan mode is allowed only when the owner has placed his approval on
-disk: a file named PLAN_APPROVED at the repo root. Wajira creates it himself,
-from his own terminal, after the plan has been committed and reviewed:
+Exiting plan mode is allowed only when an approval is on disk: a file named
+PLAN_APPROVED at the repo root, created outside this session (by the owner
+until 29 November 2026; since then by the orchestrator, after the reviewer).
+This hook only fires in an interactive session; in headless runs the gate is
+the orchestrator's order of runs (ORCHESTRATION.md):
 
     echo approved > PLAN_APPROVED
 
@@ -49,14 +52,13 @@ def main():
         "BLOCKED by .claude/hooks/require-plan-approval.py - the plan gate.\n"
         "\n"
         "The plan is not yet approved. The build loop: commit plan.md, then\n"
-        "STOP. Wajira pastes the plan to Cowork for review, and approves by\n"
-        "running, in his own terminal at the repo root:\n"
+        "STOP. The orchestrator (Kiln's operator session, ORCHESTRATION.md)\n"
+        "has the reviewer read the plan and, on a clean verdict, places the\n"
+        "marker from its own session, outside this one.\n"
         "\n"
-        "    echo approved > PLAN_APPROVED\n"
-        "\n"
-        "Only then does plan mode open. Do not create PLAN_APPROVED yourself\n"
-        "- the other hook denies it, and working around either hook is\n"
-        "working around the owner. Tell Wajira the plan is ready and wait.\n"
+        "Do not create PLAN_APPROVED yourself - the other hook denies it, and\n"
+        "working around either hook is working around the owner. Say the plan\n"
+        "is ready and stop.\n"
     )
     sys.exit(2)
 

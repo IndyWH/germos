@@ -1107,6 +1107,44 @@ CASES += [
 ]
 
 
+# 29 November 2026, the orchestrator (ORCHESTRATION.md): the builder's own guards
+# and the team's rules frozen, and no push and no GitHub from the builder.
+CASES += [
+    (write(".claude/settings.json"), DENY, "team freeze: the hook registration"),
+    (write(".claude/settings.local.json"), DENY, "team freeze: local settings, which could switch the hooks off"),
+    (bash("git -C . push"), DENY, "no push: with -C"),
+    (bash("git remote set-url origin x"), DENY, "no push: changing the remote"),
+    (bash("git stash push -m wip"), ALLOW, "no push allows: git stash push"),
+    (bash("git commit -q -m 'push and pop balanced in the handler'"), ALLOW, "no push allows: the word in a message"),
+    (edit(".claude/hooks/protect-tests.py"), DENY, "team freeze: Edit on this hook"),
+    (write(".claude/hooks/require-plan-approval.py"), DENY, "team freeze: the plan gate"),
+    (edit(".claude/hooks/payloads.py"), DENY, "team freeze: Edit on this table"),
+    (write("ORCHESTRATION.md"), DENY, "team freeze: the team's rules"),
+    (edit("REVIEW.md"), DENY, "team freeze: the review rules"),
+    (bash("sed -i 's/DENY/ALLOW/' .claude/hooks/protect-tests.py"), DENY, "team freeze: sed -i on this hook"),
+    (bash("echo '{}' > .claude/settings.json"), DENY, "team freeze: overwriting the registration"),
+    (bash("cp /tmp/x.py .claude/hooks/require-plan-approval.py"), DENY, "team freeze: copying over the plan gate"),
+    (bash("rm -rf .claude/hooks"), DENY, "team freeze: the hooks' directory"),
+    (bash("git checkout HEAD~1 -- ORCHESTRATION.md"), DENY, "team freeze: rewriting the rules from git"),
+    (bash("git push"), DENY, "no push: plain"),
+    (bash("git push origin main"), DENY, "no push: a branch"),
+    (bash("git -c credential.helper= push origin main"), DENY, "no push: with -c"),
+    (bash("git --git-dir=.git push"), DENY, "no push: with --git-dir"),
+    (bash("bash -c \"git push\""), DENY, "no push: through a shell"),
+    (bash("git config alias.p push && git p"), DENY, "no push: an alias on the same line"),
+    (bash("git add -A && git commit -q -m x && git push"), DENY, "no push: after a commit"),
+    (bash("gh pr create --fill"), DENY, "no GitHub: gh"),
+    (bash("cd /tmp && gh repo view"), DENY, "no GitHub: gh after cd"),
+    (bash("git status -sb"), ALLOW, "no push allows: git status"),
+    (bash("git add stage8/HP-8b.md && git commit -q -m 'Ring 8c item 1'"), ALLOW, "no push allows: a local commit"),
+    (bash("grep -n push stage8/stage8.asm"), ALLOW, "no push allows: the instruction in assembly"),
+    (bash("git log --oneline -3 && git diff --stat"), ALLOW, "no push allows: reading history"),
+    (bash("git add .claude/hooks/protect-tests.py ORCHESTRATION.md"), ALLOW, "team freeze allows: git add"),
+    (bash("cat ORCHESTRATION.md REVIEW.md"), ALLOW, "team freeze allows: reading the rules"),
+    (bash("python3 .claude/hooks/payloads.py"), ALLOW, "team freeze allows: running this table"),
+]
+
+
 def run(case):
     tool, tool_input = case
     payload = json.dumps({"tool_name": tool, "tool_input": tool_input})

@@ -81,8 +81,9 @@ import os
 import re
 import sys
 
-# The plan-approval marker (see require-plan-approval.py). Only Wajira's own
-# hand, outside this session, may create it - so every route this session has
+# The plan-approval marker (see require-plan-approval.py). Only a hand outside
+# this session (the owner's until 29 November 2026, the orchestrator's since)
+# may create it - so every route this session has
 # to it is denied: Write/Edit below, and any Bash mention at all. Prose
 # included, deliberately: there is no honest reason for a command here to
 # name it.
@@ -341,6 +342,16 @@ PROTECTED = (
     "stage8/fixtures/i8042-slow.bin",
     "stage8/fixtures/i8042-sick.asm",
     "stage8/fixtures/i8042-sick.bin",
+    # 29 November 2026, the orchestrator's freeze (ORCHESTRATION.md): the builder
+    # runs unattended now, so its own guards, the plan gate and the team's rules
+    # are out of its reach. Only the orchestrator, outside this session, edits them.
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/hooks/protect-tests.py",
+    ".claude/hooks/require-plan-approval.py",
+    ".claude/hooks/payloads.py",
+    "ORCHESTRATION.md",
+    "REVIEW.md",
 )
 
 BASENAMES = sorted({os.path.basename(p) for p in PROTECTED})
@@ -708,6 +719,18 @@ def dir_rule(cmd):
                           "rule of 25 September 2026" % (what, arg))
 
 
+# 29 November 2026: every push is the owner's word, given to the orchestrator.
+# The builder never pushes and never drives GitHub, whatever the spelling
+# (git -c x=y push, git -C dir push, bash -c "git push", an alias defined on
+# the same line). Only push as git's subcommand: git stash push and a commit
+# message holding the word are fine.
+PUSH = re.compile(
+    r"\bgit(?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+push\b"
+    r"|\balias\.\S+\s+['\"]?!?\s*(?:git\s+)?push\b"
+    r"|\bremote\s+set-url\b|\bcredential\b[^;&|\n]*\bfill\b"
+    r"|(?:^|[\s;&|(`])gh\s")
+
+
 def deny(target, why):
     sys.stderr.write(
         "BLOCKED by .claude/hooks/protect-tests.py.\n"
@@ -719,8 +742,8 @@ def deny(target, why):
         "during implementation or a fix - that is the whole point of writing "
         "them first. Fix the implementation instead.\n"
         "\n"
-        "If the TEST itself is genuinely wrong, stop and raise it with Wajira as "
-        "a spec question. Do not work around this hook.\n" % (target, why)
+        "If the TEST itself is genuinely wrong, stop and report it to the "
+        "orchestrator as a spec question. Do not work around this hook.\n" % (target, why)
     )
     sys.exit(2)
 
@@ -739,8 +762,8 @@ def main():
         if str(path).replace("\\", "/").startswith("/dev/"):
             deny_storage(path, "a device node as the target of a file edit")
         if os.path.basename(str(path).replace("\\", "/")) == PLAN_MARKER:
-            deny(PLAN_MARKER, "the plan-approval marker - only Wajira's own "
-                              "hand, outside this session, may create it")
+            deny(PLAN_MARKER, "the plan-approval marker - only the orchestrator, "
+                              "outside this session, may create it")
         prot = resolve(path)
         if prot:
             deny(prot, "a direct %s" % tool)
@@ -751,8 +774,16 @@ def main():
 
         if PLAN_MARKER in cmd:
             deny(PLAN_MARKER, "a Bash command that mentions the plan-approval "
-                              "marker - only Wajira's own hand, outside this "
+                              "marker - only the orchestrator, outside this "
                               "session, may touch it")
+
+        if PUSH.search(cmd):
+            sys.stderr.write(
+                "BLOCKED by .claude/hooks/protect-tests.py.\n\n"
+                "A push or a GitHub command. Every push is the owner's word, and the\n"
+                "orchestrator does it after his yes (ORCHESTRATION.md). Commit locally\n"
+                "and say in your final answer that the work is ready to push.\n")
+            sys.exit(2)
 
         # The bodyguard first, on every command, whatever else it mentions.
         storage_guard(cmd)
