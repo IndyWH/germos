@@ -85,9 +85,10 @@ for n in $want; do
   case "$n" in
     1) one 1 "Documents and refusals: WITNESS.md read cold, the record, ten refusals named with nothing made and no stub called, the budget mid-rehearsal" --document ;;
     2) one 2 "Agree: the real part at the fixed held-out seed, the regrow (fast, flat) through the stub's json, its first answer not assembling; the stub's text form through ring 8b's grow" --agree ;;
-    3|4)
+    3) one 3 "The planted divergences: (a) a map swap, (b) a planted median, (c) jmp \$ at init, (d) a late drop, (e) slow through the stub, (f) a late drop as the regrow, (g) a seed line with a wrong hash" --planted ;;
+    4)
       ran="$ran $n"
-      echo "Test $n - not written yet (plan items 8 and 9)"
+      echo "Test $n - not written yet (plan item 9)"
       echo "8c test $n: FAIL (0 s)"
       echo
       fails=$((fails + 1))

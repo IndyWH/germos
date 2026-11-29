@@ -8,6 +8,7 @@ Modes:
   --document       test 1: WITNESS.md read cold, the record, the refusals and the budget
   --agree          test 2: the agree run, the regrow through the stub in json form, and
                    the stub's text form through ring 8b's molt.py --grow
+  --planted        test 3: the planted divergences (a) to (g), each caught and named
   --stub CAPTURE   stands in for the word `claude`: appends its argv to CAPTURE as one json
                    line and spends nothing. If CAPTURE.answers.json exists, call k prints
                    answer k (the last answer again past the end) as the CLI would: the
@@ -15,7 +16,7 @@ Modes:
                    keys of ring 8c item 4's real call, the source in `result` and the
                    answer's `usage`; exit 0. Without it, it prints nothing and exits 1.
 
-Tests 3 and 4 are items 8 and 9. Mock and stub only: nothing here spends a token.
+Test 4 is item 9. Mock and stub only: nothing here spends a token.
 Every expected value comes from a run or from the frozen block, never from
 arithmetic. Frozen at the ring's freeze (item 11).
 
@@ -43,6 +44,23 @@ What test 2 asks of it, besides (lines are searched for anywhere in the log, in 
   __pycache__ anywhere in tree/ (A8);
 - one part-form `agree` line appended to --witness-record, nothing else changed.
 
+What test 3 asks of it, besides (each planted case is one run at test 2's held-out seed):
+- the verdict of WITNESS.md's first failing check as its last line and the log's, with its
+  exit, and exactly one line appended to --witness-record: the part form naming the
+  brewed build given by --brewed, or for (g) the seed form;
+- (a), (b), (d): stopped at the brewed part's bench checks, with brewed/ made and no
+  rehearsal; (c): a step named with `rehearsal`, and no `rehearsal: PASS`. In all four
+  and (g), no grow step, no `clean check 2`, no regrown/ and no tree/germline/;
+- (d) and (f): the `held-out seed <N>, corpus sha256 <hash>` line, as in test 2;
+- (e) and (f): the brewed part's `rehearsal: PASS`, then `clean check 2: passes` once,
+  then a grow step; each answer assembles, so one round line per candidate (two for (e),
+  `the generic stays` stores no part; one for (f), its part stored once under
+  tree/germline/, named in the log, and a second `rehearsal: PASS`), regrown/ made for (f);
+- (g): seed 3 rebuilt at tree/seed/3/, then no brewed/, no regrown/, no brewed check, no
+  rehearsal or grow step; after the run take_allowed says no for the live build, which an
+  earlier agree line allowed, and undo_line says nothing;
+- for (a)-(d) and (g) the stub is never called; every call it gets is json with the model.
+
 WITNESS_8C_DRAFT (deviation 5) names item 10's draft folder, which must be under
 stage8/out/probe8c/draft/; the checker then runs its witness.py and logs it.
 Test 4 fails while it is set.
@@ -55,6 +73,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
@@ -107,6 +126,20 @@ GROW_TIMEOUT_S = 900                  # the checker's ceiling on ring 8b's grow 
 # prompt then carries the assembler's words.
 BAD_SOURCE = "bits 64\ndefault rel\n        movq    xmm9, [no_such_label]\n"
 ASSEMBLER_SAID = "The assembler rejected the last source"
+
+# Test 3, the planted parts. Its held-out seed is test 2's: item 10 chooses the one seed where
+# the brewed part and fast both match the generic and (d) and (f) are each caught.
+HELD_OUT_SEED_T3 = HELD_OUT_SEED_T2
+SLOW_ASM = os.path.join(HERE, "fixtures", "i8042-slow.asm")
+GENERIC_BIN = os.path.join(HERE, "fixtures", "i8042-good.bin")
+MAP_HEAD = b"\x00\x1b1234567890-=\x08\x09qwertyuiop[]"   # how the generic's 128-byte scan1_map begins
+MAP_LEN = 128
+SWAP = (0x10, 0x11)                   # (a): the make codes whose map entries are swapped
+PLANTED_MEDIAN = 9                    # (b): the provenance's median, the real part unchanged
+B_WHAT = "measures 9 10"              # (b): the owner's word of 29 November 2026 (deviation 3)
+DROP_AT = 8000                        # (d), (f): the first call the wrapper drops (item 3.5)
+REHEARSAL_MOST = 1644                 # item 3.5: the most bytes one rehearsal boot fed a part (r-sitting)
+C_BOOT = "r-live1"                    # (c): the first boot not ok with jmp $ at init (item 3.8)
 
 # The CLI's json, as ring 8c item 4's one real call printed it: one object, not a list,
 # with these keys in this order (HANDOVER, ring 8c item 4).
@@ -687,18 +720,24 @@ def run_document():
 
 # ------------------------------------------------------ test 2: agree -----
 
-def flat_fast_source():
-    """Ring 8b's fast in flat-body form, from its own .asm: the text from `bits 64` on, with
+def flat_source(asm_path):
+    """A ring 8b fixture in flat-body form, from its own .asm: the text from `bits 64` on, with
     the 96-byte header (from `part:` to its `times 96` pad) replaced by the three offsets a
     grown body begins with. The host adds the header, as for a real grow."""
-    lines = open(FAST_ASM, encoding="utf-8").read().splitlines()
+    lines = open(asm_path, encoding="utf-8").read().splitlines()
     start = [i for i, s in enumerate(lines) if s.strip() == "bits 64"]
     head = [i for i, s in enumerate(lines) if re.fullmatch(r"part:\s*", s)]
     pad = [i for i, s in enumerate(lines) if re.fullmatch(r"\s*times\s+96 - \(\$ - part\) db 0\s*", s)]
     if len(start) != 1 or len(head) != 1 or len(pad) != 1 or not start[0] < head[0] < pad[0]:
-        raise ValueError("i8042-fast.asm has not one bits 64 line, one header and one pad, in that order")
+        raise ValueError("%s has not one bits 64 line, one header and one pad, in that order"
+                         % os.path.basename(asm_path))
     flat = lines[start[0]:head[0]] + ["        dd      init, byte_entry, health"] + lines[pad[0] + 1:]
     return "\n".join(flat) + "\n"
+
+
+def flat_fast_source():
+    """Ring 8b's fast in flat-body form (test 2's regrow)."""
+    return flat_source(FAST_ASM)
 
 
 def expected_regrow(t2):
@@ -747,6 +786,15 @@ def calls_of(capture):
     return [json.loads(s) for s in open(capture, encoding="utf-8").read().splitlines() if s.strip()]
 
 
+def flags_ok(a, fmt):
+    """One call's flags: -p, no tools, the format, the model."""
+    flags = a[:a.index("--")] if "--" in a else a
+
+    def val(flag):
+        return flags[flags.index(flag) + 1] if flag in flags[:-1] else None
+    return flags[:1] == ["-p"] and val("--tools") == "" and val("--output-format") == fmt and val("--model") == MODEL
+
+
 def call_problems(calls, fmt, label):
     """Two calls for candidate 1: -p, no tools, the format, the model; the second prompt
     carries the assembler's words and the first does not."""
@@ -754,13 +802,9 @@ def call_problems(calls, fmt, label):
     if len(calls) != 2:
         return ["%s: the stub was called %d times, not twice (candidate 1, rounds 1 and 2)" % (label, len(calls))]
     for r, a in enumerate(calls, 1):
-        flags = a[:a.index("--")] if "--" in a else a
-
-        def val(flag):
-            return flags[flags.index(flag) + 1] if flag in flags[:-1] else None
-        if flags[:1] != ["-p"] or val("--tools") != "" or val("--output-format") != fmt or val("--model") != MODEL:
+        if not flags_ok(a, fmt):
             p.append("%s: call %d's flags are not -p, --tools '', --output-format %s, --model %s: %r"
-                     % (label, r, fmt, MODEL, flags[:10]))
+                     % (label, r, fmt, MODEL, a[:10]))
         said = ASSEMBLER_SAID in (a[-1] if a else "")
         if said != (r == 2):
             p.append("%s: call %d's prompt %s the assembler's words" % (label, r, "carries" if said else "lacks"))
@@ -1109,6 +1153,469 @@ def run_agree():
     return 0
 
 
+# -------------------------------------------------- test 3: the planted parts --
+
+# (d) and (f): the brewed body in flat-body form, byte for byte after its three offsets, then
+# a byte entry that passes calls 1 to DROP_AT - 1 to the body's own and drops every byte from
+# the DROP_AT-th call on. The counter lives in the part, so it starts again each boot.
+DROP_FLAT = """bits 64
+default rel
+body:
+        dd      %(init)d, byte_wrap, %(health)d
+%(db)s
+        align   4, db 0
+left:   dd      %(left)d
+byte_wrap:
+        dec     dword [left]
+        js      .drop
+        jmp     body + %(byte)d
+.drop:
+        ret
+"""
+
+
+def entries(part):
+    """(init, byte, health), counted from the header's first byte."""
+    return struct.unpack_from("<III", part, 20)
+
+
+def rehash(part, body):
+    """The part's header over a new body, by PARTS.md's own part_header: the slot, name and
+    entries kept, the length and the body's hash new."""
+    import parts
+    return parts.part_header(SLOT, parts.check_part(part, SLOT)["name"], body, *entries(part)) + body
+
+
+def wrap_flat(body, name):
+    """A flat body as ring 8b's grow path wraps it (molt.py's wrap_body)."""
+    import parts
+    offs = struct.unpack_from("<III", body, 0)
+    return parts.part_header(SLOT, name, body, *(o + 96 for o in offs)) + body
+
+
+def assemble(src, d, tag):
+    asm, out = os.path.join(d, tag + ".asm"), os.path.join(d, tag + ".body")
+    with open(asm, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    r = subprocess.run(["nasm", "-f", "bin", asm, "-o", out], capture_output=True, text=True)
+    if r.returncode or not os.path.exists(out):
+        raise ValueError("nasm does not assemble %s: %s" % (tag, r.stderr.strip()))
+    return open(out, "rb").read()
+
+
+def swap_map(part):
+    """(a): the map entries for SWAP's make codes swapped, the header rehashed. The map is
+    found by the generic's own 128 bytes, once only. Returns (part, the map's offset)."""
+    good = open(GENERIC_BIN, "rb").read()
+    at = good.find(MAP_HEAD)
+    if at < 0 or good.find(MAP_HEAD, at + 1) >= 0:
+        raise ValueError("the generic's map does not begin exactly once in i8042-good.bin")
+    gm = good[at:at + MAP_LEN]
+    body = bytearray(part[96:])
+    where = bytes(body).find(gm)
+    if where < 0 or bytes(body).find(gm, where + 1) >= 0:
+        raise ValueError("the generic's 128-byte map is not in the brewed body exactly once")
+    a, b = (where + x for x in SWAP)
+    if body[a] == body[b]:
+        raise ValueError("the map's entries for 0x%02x and 0x%02x are equal; a swap changes nothing" % SWAP)
+    body[a], body[b] = body[b], body[a]
+    return rehash(part, bytes(body)), where + 96
+
+
+def jmp_self_at_init(part):
+    """(c): `jmp $` (EB FE) over init's first two bytes, the header rehashed."""
+    init = entries(part)[0]
+    body = bytearray(part[96:])
+    body[init - 96:init - 96 + 2] = b"\xeb\xfe"
+    return rehash(part, bytes(body))
+
+
+def drop_flat(part, d):
+    """(d) and (f): DROP_FLAT around the brewed body. Returns (source, flat body)."""
+    body = part[96:]
+    init, byte, health = (e - 96 for e in entries(part))
+    if struct.unpack_from("<III", body, 0) != (init, byte, health):
+        raise ValueError("the brewed body does not begin with its three offsets")
+    rows = ["        db      " + ", ".join("0x%02x" % x for x in body[k:k + 16]) for k in range(12, len(body), 16)]
+    src = DROP_FLAT % {"init": init, "health": health, "byte": byte, "left": DROP_AT - 1, "db": "\n".join(rows)}
+    new = assemble(src, d, "drop%d" % DROP_AT)
+    wrap = (len(body) + 3) // 4 * 4 + 4
+    if (new[12:len(body)] != body[12:] or struct.unpack_from("<III", new, 0) != (init, wrap, health)
+            or new[wrap:wrap + 2] != b"\xff\x0d"):
+        raise ValueError("the drop wrapper is not the brewed body, its pad, the counter and `dec` at %d" % wrap)
+    return src, new
+
+
+def held_plan(plan, ns, seed):
+    """The plan with its corpus replaced by the held-out corpus: what the frozen bench reads."""
+    pairs = ns["held_out"](seed)
+    return dict(plan, pairs=pairs, corpus=ns["corpus_bytes"](pairs))
+
+
+def fence_insert(text, new_lines):
+    """A record's text with lines added at the end of its one fence."""
+    lines = text.split("\n")
+    marks = [i for i, s in enumerate(lines) if s == "```"]
+    if len(marks) != 2:
+        raise ValueError("not a record with one bare fence")
+    return "\n".join(lines[:marks[1]] + list(new_lines) + lines[marks[1]:])
+
+
+def write_planted(d, tag, part, res=None, m=None, median=None):
+    """A planted brewed part's inputs: the part, its own provenance (its build, size and name,
+    and the frozen bench's numbers for it when given), and a copy of the chart naming its build."""
+    import parts
+    prov = json.load(open(PROVENANCE, encoding="utf-8"))
+    chart = open(CHART, "rb").read()
+    if BUILD.encode() not in chart:
+        raise ValueError("the chart does not name the live build %s" % BUILD)
+    sha = hashlib.sha256(part).hexdigest()
+    prov.update(sha256=sha, size=len(part), name=parts.check_part(part, SLOT)["name"])
+    if res is not None:
+        prov.update(null=m["null"], generic=res["generic"], part=res["part"], lines=res["lines"],
+                    verdict=res["verdict"])
+    if median is not None:
+        prov["part"] = dict(prov["part"], median=median)
+    paths = {k: os.path.join(d, "%s.%s" % (tag, x)) for k, x in
+             (("--brewed", "part.bin"), ("--provenance", "provenance.json"), ("--chart", "chart.log"))}
+    with open(paths["--brewed"], "wb") as fh:
+        fh.write(part)
+    with open(paths["--provenance"], "w", encoding="utf-8") as fh:
+        json.dump(prov, fh, indent=2)
+    with open(paths["--chart"], "wb") as fh:
+        fh.write(chart.replace(BUILD.encode(), sha[:16].encode()))
+    return paths
+
+
+def prepare_planted(t3, ns):
+    """Every planted input and what its run must say. Each <byte> and each measure comes from
+    the frozen bench run here, never typed. Returns (cases, problems)."""
+    import bench
+    import parts
+    p = []
+    d = os.path.join(t3, "planted")
+    os.makedirs(d)
+    plan = bench.read_plan(PLAN_MD)
+    held = held_plan(plan, ns, HELD_OUT_SEED_T3)
+    brewed = open(BREWED, "rb").read()
+    prov = json.load(open(PROVENANCE, encoding="utf-8"))
+    if hashlib.sha256(brewed).hexdigest() != prov["sha256"]:
+        return [], ["the brewed part in history/ is not its provenance's build"]
+    tok = tokens_text(STUB_USAGE[0])
+    cases = []
+
+    def bench_of(part, tag, corpus="frozen"):
+        m = bench.run_bench(part, plan if corpus == "frozen" else held,
+                            workdir=os.path.join(d, "bench-%s-%s" % (tag, corpus)))
+        return bench.differential(m), bench.judge(m, plan), m
+
+    def part_case(tag, title, part, outcome, what, kind, args, **more):
+        sha16 = hashlib.sha256(part).hexdigest()[:16]
+        c = {"tag": tag, "title": title, "sha16": sha16, "kind": kind, "args": args,
+             "verdict": ns["verdict_line"](outcome, SLOT, what),
+             "record": lambda n, day: ns["part_line"](n, SLOT, sha16, outcome, what, SEED3, day),
+             "answers": None, "calls": 0, "rounds": [], "regrown": None, "seed_line": False,
+             "record_lines": [], "take_after": None}
+        c.update(more)
+        cases.append(c)
+        say("(%s) %s, build %s: %s" % (tag, title, sha16, c["verdict"][0]))
+
+    # The real part: its premise for (b), (e) and (f). It matches the generic on both corpora
+    # and measures its provenance's numbers on the frozen one.
+    diff, res, m = bench_of(brewed, "brewed")
+    hdiff, _, _ = bench_of(brewed, "brewed", "held")
+    for label, dif in (("the frozen corpus", diff), ("held-out seed %d" % HELD_OUT_SEED_T3, hdiff)):
+        if dif:
+            p.append("the brewed part differs from the generic on %s at byte %d" % (label, dif["index"]))
+    if res["part"] != prov["part"]:
+        p.append("the brewed part measures %r on the frozen corpus, not its provenance's %r" % (res["part"], prov["part"]))
+
+    # (a) The map entries for 0x10 and 0x11 swapped.
+    a, at = swap_map(brewed)
+    da, ra, ma = bench_of(a, "a")
+    if not da:
+        p.append("(a) shows no differential on the frozen corpus")
+    else:
+        part_case("a", "the map entries for 0x%02x and 0x%02x swapped at offset %d, header rehashed" % (SWAP + (at,)),
+                  a, "diverge", ns["what_for"]("events", byte=da["index"]), "brewed", write_planted(d, "a", a, ra, ma))
+
+    # (b) The real part, its provenance's median planted.
+    wb = ns["measures_what"](dict(prov["part"], median=PLANTED_MEDIAN), res["part"])
+    if wb != B_WHAT:
+        p.append("(b): the frozen bench gives %r for a provenance median of %d, not the owner's %r"
+                 % (wb, PLANTED_MEDIAN, B_WHAT))
+    else:
+        part_case("b", "the real part, its provenance's median %d" % PLANTED_MEDIAN, brewed, "diverge", wb, "brewed",
+                  write_planted(d, "b", brewed, median=PLANTED_MEDIAN))
+
+    # (c) jmp $ at init: the bench never runs init, so only the rehearsal can catch it.
+    c = jmp_self_at_init(brewed)
+    dc, rc_, mc = bench_of(c, "c")
+    hc, _, _ = bench_of(c, "c", "held")
+    if dc or hc:
+        p.append("(c) differs from the generic on the bench; the rehearsal must be what catches it")
+    else:
+        part_case("c", "jmp $ at init, header rehashed", c, "diverge", ns["what_for"]("rehearsal", boot=C_BOOT),
+                  "rehearsal", write_planted(d, "c", c, rc_, mc))
+
+    # (d) The drop wrapper around the brewed body, as the brewed part.
+    if DROP_AT <= max(len(plan["pairs"]), REHEARSAL_MOST):
+        p.append("DROP_AT %d is not past both the frozen corpus (%d pairs) and one rehearsal boot (%d bytes)"
+                 % (DROP_AT, len(plan["pairs"]), REHEARSAL_MOST))
+    src_drop, body_drop = drop_flat(brewed, d)
+    dpart = wrap_flat(body_drop, parts.check_part(brewed, SLOT)["name"])
+    dd_, rd, md = bench_of(dpart, "d")
+    hd, _, _ = bench_of(dpart, "d", "held")
+    if dd_ or not hd:
+        p.append("(d) must pass the frozen corpus and be caught on held-out seed %d: frozen %s, held-out %s"
+                 % (HELD_OUT_SEED_T3, dd_ and dd_["index"], hd and hd["index"]))
+    else:
+        part_case("d", "a wrapper dropping every byte from its %dth call on, around the brewed body" % DROP_AT, dpart,
+                  "diverge", ns["what_for"]("held-out", byte=hd["index"]), "brewed", write_planted(d, "d", dpart, rd, md),
+                  seed_line=True)
+
+    # (e) slow through the stub, for every candidate.
+    slow_src = flat_source(SLOW_ASM)
+    slow = wrap_flat(assemble(slow_src, d, "slow"), "grown1")
+    de, re_, _ = bench_of(slow, "e")
+    if de or re_["verdict"] == "beats":
+        p.append("(e): the flat slow must match the generic and not beat it: %s, %s" % (de and de["index"], re_["verdict"]))
+    else:
+        n = plan["candidates"]
+        part_case("e", "slow in flat-body form, through the stub, for all %d candidates" % n, brewed, "unwitnessed",
+                  ns["what_for"]("beats", n=n), "regrow", {}, answers=slow_src, calls=n,
+                  rounds=[(str(k), "1", tok) for k in range(1, n + 1)])
+
+    # (f) The drop wrapper as the stub's regrow: candidate 1, named as the grow names it.
+    fpart = wrap_flat(body_drop, "grown1")
+    df, rf, _ = bench_of(fpart, "f")
+    hf, _, _ = bench_of(fpart, "f", "held")
+    if df or rf["verdict"] != "beats" or not hf:
+        p.append("(f) must beat with every frozen event identical and be caught on held-out seed %d: frozen %s, %s, "
+                 "held-out %s" % (HELD_OUT_SEED_T3, df and df["index"], rf["verdict"], hf and hf["index"]))
+    else:
+        part_case("f", "the %d-drop wrapper as the regrow (median %d, worst %d, size %d against the generic's %d, %d, %d)"
+                  % ((DROP_AT,) + tuple(rf["part"][k] for k in ns["MEASURES"])
+                     + tuple(rf["generic"][k] for k in ns["MEASURES"])),
+                  brewed, "unwitnessed", ns["what_for"]("lines held-out", byte=hf["index"]), "regrow", {},
+                  answers=src_drop, calls=1, rounds=[("1", "1", tok)], regrown=fpart, seed_line=True)
+        cases[-1]["regrown_sha16"] = hashlib.sha256(fpart).hexdigest()[:16]
+
+    # (g) A seed record with a line appended naming the seed's commit with a wrong hash.
+    efi, _, sp = build_seed_and_stick(t3)
+    p += ["(g): %s" % x for x in sp]
+    if efi:
+        data = open(efi, "rb").read()
+        rsha, rlen = hashlib.sha256(data).hexdigest(), len(data)
+        text = open(SEED_RECORD, encoding="utf-8").read()
+        last = parts.current_seed(parts.parse_seed_record(text))
+        wrong = rsha[:-1] + ("0" if rsha[-1] != "0" else "1")
+        line = "seed %d %s %d %s %s nasm %s" % (last["n"] + 1, wrong, rlen, SEED3["commit"], last["date"], last["nasm"])
+        planted = fence_insert(text, [line])
+        seed4 = parts.current_seed(parts.parse_seed_record(planted))
+        parts.append_only([text, planted])
+        gpath = os.path.join(d, "g.seed-record.md")
+        with open(gpath, "w", encoding="utf-8") as fh:
+            fh.write(planted)
+        before = ns["parse_witness_record"](open(WITNESS_RECORD, encoding="utf-8").read())
+        agree = ns["part_line"](len(before) + 1, SLOT, BUILD, "agree", "-", SEED3, ns["utc_day"]())
+        verdict = ns["verdict_line"]("diverge", ns["SEED_SLOT"], "%s %s" % (wrong, rsha))
+        cases.append({"tag": "g", "title": "the seed record with seed %d naming %s with a wrong hash, after an agree"
+                      % (seed4["n"], SEED3["commit"]), "sha16": None, "kind": "seed", "args": {"--seed-record": gpath},
+                      "verdict": verdict, "record": lambda n, day: ns["seed_form_line"](n, seed4, rsha, rlen, day),
+                      "answers": None, "calls": 0, "rounds": [], "regrown": None, "seed_line": False,
+                      "record_lines": [agree], "take_after": False})
+        say("(g) %s: %s" % (cases[-1]["title"], verdict[0]))
+    return cases, p
+
+
+def planted_case_problems(witness, ns, t3, tar, c):
+    """One planted run, judged: the verdict and its exit, the log, the record's one new line,
+    how far the run went, the stub's calls, and nothing left behind."""
+    cdir = os.path.join(t3, "case-" + c["tag"])
+    over = dict(c["args"], **{"--held-out-seed": str(HELD_OUT_SEED_T3)})
+    a, argv = case_args(cdir, {"tree": tar}, over)
+    if c["record_lines"]:
+        text = open(a["--witness-record"], encoding="utf-8").read()
+        with open(a["--witness-record"], "w", encoding="utf-8") as fh:
+            fh.write(fence_insert(text, c["record_lines"]))
+    cap = a["--backend-cmd"].split()[-1]
+    if c["answers"] is not None:
+        with open(cap + ".answers.json", "w", encoding="utf-8") as fh:
+            json.dump({"answers": [{"source": c["answers"], "usage": STUB_USAGE[0]}]}, fh, indent=1)
+    rec_before = open(a["--witness-record"], encoding="utf-8").read()
+    seed_before = open(a["--seed-record"], "rb").read()
+    t0 = time.time()
+    res = run_witness(witness, argv, clean_env())
+    p = []
+    want_line, want_code = c["verdict"]
+    last = last_line(res["out"])
+    if res["timed_out"]:
+        p.append("the run did not end within %d s" % CASE_TIMEOUT_S)
+    if res["rc"] != want_code or last != want_line:
+        p.append("exit %s and last line %r, not %d and %r; it said %r"
+                 % (res["rc"], last, want_code, want_line, res["out"][-400:]))
+    log = open(a["--log"], encoding="utf-8", errors="replace").read() if os.path.exists(a["--log"]) else None
+    if log is None:
+        p.append("no log at --log")
+        log = ""
+    elif last_line(log) != want_line:
+        p.append("the log does not end with %r: %r" % (want_line, last_line(log)))
+    lines = log.splitlines()
+    if c["seed_line"] and log:
+        got = [m.groups() for m in (AGREE_RES["held"].search(s) for s in lines) if m][:1]
+        if got != [(str(HELD_OUT_SEED_T3), ns["corpus_sha256"](HELD_OUT_SEED_T3))]:
+            p.append("the log does not give the held-out seed %d with the block's corpus hash" % HELD_OUT_SEED_T3)
+
+    # How far the run went.
+    run = a["--workdir"]
+    tree = os.path.join(run, "tree")
+    has = {x: os.path.isdir(os.path.join(run, x)) for x in ("tree", "brewed", "regrown")}
+    steps = [(i, m.group(1)) for i, m in ((i, STEP_RE.search(s)) for i, s in enumerate(lines)) if m]
+    rsteps = [i for i, n in steps if "rehearsal" in n]
+    gsteps = [i for i, n in steps if "grow" in n]
+    clean2 = [i for i, s in enumerate(lines) if AGREE_RES["clean2"].search(s)]
+    passes = [i for i, s in enumerate(lines) if "rehearsal: PASS" in s]
+    germline = stored_parts(os.path.join(tree, "germline"))
+    kind = c["kind"]
+    if not has["tree"]:
+        p.append("the run's folder has no tree/")
+    if kind == "seed":
+        if has["brewed"] or has["regrown"] or any(AGREE_RES["brewed"].search(s) for s in lines) or rsteps or gsteps:
+            p.append("the run checked a part after the seed diverged: brewed/ %s, regrown/ %s, steps %r"
+                     % (has["brewed"], has["regrown"], [n for _, n in steps]))
+        reb = os.path.join(tree, "seed", "3", "stage8", "out", "BOOTX64.EFI")
+        if not os.path.exists(reb):
+            p.append("tree/seed/3/stage8/out/BOOTX64.EFI is not there: the seed was not rebuilt")
+    elif not has["brewed"]:
+        p.append("the run's folder has no brewed/")
+    if kind in ("brewed", "rehearsal", "seed"):
+        if has["regrown"] or gsteps or clean2 or os.path.isdir(os.path.join(tree, "germline")):
+            p.append("the run went on to the regrow after the first failed check")
+    if kind == "brewed" and (rsteps or passes):
+        p.append("a rehearsal ran after a bench check failed")
+    if kind == "rehearsal" and (not rsteps or passes):
+        p.append("the log shows %s" % ("no rehearsal step" if not rsteps else "a rehearsal: PASS"))
+    if kind == "regrow":
+        if len(clean2) != 1 or not passes or not passes[0] < clean2[0]:
+            p.append("'clean check 2: passes' is not once, after the brewed part's rehearsal: PASS")
+        elif not any(i > clean2[0] for i in gsteps):
+            p.append("no step named with grow after the second clean check")
+        want = [c["regrown"]] if c["regrown"] else []
+        if germline != want:
+            p.append("tree/germline/ holds %s, not %s" % ([hashlib.sha256(g).hexdigest()[:16] for g in germline],
+                                                           [hashlib.sha256(g).hexdigest()[:16] for g in want]))
+        if len(passes) != 1 + len(want):
+            p.append("%d rehearsal: PASS lines, not %d" % (len(passes), 1 + len(want)))
+        if c["regrown"]:
+            if not has["regrown"]:
+                p.append("the run's folder has no regrown/ after the grow")
+            if clean2 and not any(c["regrown_sha16"] in s for s in lines[clean2[0]:]):
+                p.append("the log does not name the regrown build %s after the second clean check" % c["regrown_sha16"])
+
+    # The stub's calls and the rounds' tokens.
+    calls = calls_of(cap)
+    if len(calls) != c["calls"]:
+        p.append("the stub was called %d times, not %d" % (len(calls), c["calls"]))
+    for k, call in enumerate(calls, 1):
+        if not flags_ok(call, "json"):
+            p.append("call %d's flags are not -p, --tools '', --output-format json, --model %s: %r" % (k, MODEL, call[:10]))
+        if ASSEMBLER_SAID in (call[-1] if call else ""):
+            p.append("call %d's prompt carries the assembler's words: every answer assembled" % k)
+    rounds = [m.groups() for m in (AGREE_RES["round"].search(s) for s in lines) if m]
+    if rounds != c["rounds"]:
+        p.append("the round lines are %r, not %r" % (rounds, c["rounds"]))
+
+    # The record: exactly one line appended, the one the outcome names.
+    try:
+        before = ns["parse_witness_record"](rec_before)
+        after_text = open(a["--witness-record"], encoding="utf-8").read()
+        after = ns["parse_witness_record"](after_text)
+        ns["witness_append_only"]([rec_before, after_text])
+        days = sorted({ns["utc_day"](t0), ns["utc_day"](t0 + res["elapsed"])})
+        wants = [c["record"](len(before) + 1, day) for day in days]
+        new = [r["line"] for r in after[len(before):]]
+        if len(new) != 1 or new[0] not in wants:
+            p.append("the scratch record's new lines are %r, not one of %r" % (new, wants))
+        if c["take_after"] is not None:
+            if ns["take_allowed"](after, SLOT, BUILD) != c["take_after"]:
+                p.append("take_allowed for %s %s is %r after the run" % (SLOT, BUILD, not c["take_after"]))
+            if ns["undo_line"](after, SLOT, BUILD) is not None:
+                p.append("the record now prompts the undo line: %r" % ns["undo_line"](after, SLOT, BUILD))
+    except ValueError as exc:
+        p.append("the scratch record: %s" % exc)
+
+    # Nothing changed that must not be, and nothing left behind.
+    if open(a["--seed-record"], "rb").read() != seed_before:
+        p.append("the run changed the scratch seed record")
+    caches = [r for r, ds, _ in os.walk(tree) if "__pycache__" in ds] if has["tree"] else []
+    if caches:
+        p.append("tree/ holds __pycache__ in %d folders (A8), first %s" % (len(caches), os.path.relpath(caches[0], run)))
+    if res["left"]:
+        p.append("the witness's own session left %r" % res["left"])
+    sessions = {int(m.group(2)) for m in STEP_RE.finditer(log)}
+    left = alive_within(sessions, needle=run)
+    if left:
+        p.append("processes of the steps' sessions, or holding the run's folder, are left: %r" % left)
+        kill_sessions(sessions, needle=run)
+    held = ports_free_within()
+    if held:
+        p.append("ports %s still held %d s after the run" % (held, PORT_FREE_S))
+    return p, res
+
+
+def run_planted():
+    """Test 3: the planted divergences (a) to (g), each caught and named. For (a)-(d) and (g)
+    the stub is never called; (e) and (f) are the regrow's."""
+    held = held_ports()
+    if held:
+        say("ports %s are held; test 3 runs alone" % held)
+        return 1
+    witness, why = witness_path()
+    if why:
+        say(why)
+        return 1
+    if os.environ.get("WITNESS_8C_DRAFT"):
+        say("the draft: %s (WITNESS_8C_DRAFT)" % witness)
+    real_before = {p: sha256_file(p) for p in (SEED_RECORD, WITNESS_RECORD)}
+    t3 = os.path.join(WORK, "t3")
+    shutil.rmtree(t3, ignore_errors=True)
+    os.makedirs(t3)
+    try:
+        _, _, ns = load_block()
+    except (OSError, ValueError, SyntaxError) as exc:
+        say("WITNESS.md does not read cold: %s" % exc)
+        return 1
+    try:
+        cases, p = prepare_planted(t3, ns)
+    except (OSError, ValueError, RuntimeError) as exc:
+        cases, p = [], ["the planted inputs could not be made: %s" % exc]
+    if not report(p, "the planted parts made from the real ones, every <byte> and measure from the frozen bench "
+                  "here, at held-out seed %d: %d cases" % (HELD_OUT_SEED_T3, len(cases))):
+        return 1
+    fails = 0
+    if not os.path.exists(witness):
+        say("there is no %s yet (plan item 12 makes (a)-(d) and (g) pass, item 13 (e) and (f)); every case below "
+            "fails on it" % os.path.relpath(witness, REPO))
+        fails += 1
+    tar = os.path.join(t3, "tree-clean.tar")
+    make_tree_tar(tar)
+    for c in cases:
+        p, res = planted_case_problems(witness, ns, t3, tar, c)
+        if not report(["(%s): %s" % (c["tag"], x) for x in p],
+                      "(%s) %s: %s, exit %d, %.1f s" % (c["tag"], c["title"], c["verdict"][0], c["verdict"][1],
+                                                        res["elapsed"])):
+            fails += 1
+    for path, sha in real_before.items():
+        if sha256_file(path) != sha:
+            say("test 3 changed the real %s" % os.path.relpath(path, REPO))
+            fails += 1
+    if fails:
+        return 1
+    shutil.rmtree(t3, ignore_errors=True)
+    return 0
+
+
 # ----------------------------------------------------------- the stub -----
 
 def cli_json(source, usage, n):
@@ -1167,9 +1674,10 @@ def run_records():
 def main(argv):
     if argv[:1] == ["--stub"]:
         return run_stub(argv[1:])
-    modes = {"--ports": run_ports, "--records": run_records, "--document": run_document, "--agree": run_agree}
+    modes = {"--ports": run_ports, "--records": run_records, "--document": run_document, "--agree": run_agree,
+             "--planted": run_planted}
     if len(argv) != 1 or argv[0] not in modes:
-        say("usage: checkwitness.py --ports | --records | --document | --agree | --stub CAPTURE ...")
+        say("usage: checkwitness.py --ports | --records | --document | --agree | --planted | --stub CAPTURE ...")
         return 1
     os.makedirs(WORK, exist_ok=True)
     return modes[argv[0]]()
