@@ -37,6 +37,12 @@ builds a key that holds a part, and refused otherwise. A stray "? x" or
 read by the guest at the request, so a part reaches only the machine it
 was grown for.
 
+Ring 8c (stage8/plan-8c.md item 4): --grow --output-format json asks the
+backend for claude -p's json, reads the source from its `result`, and
+prints one line per call, assembled or not, apart from the verdict:
+"candidate <n> round <r>: tokens in <a> out <b> cache-read <c> cache-write
+<d>, <s> s". Text stays the default, so ring 8b's path is unchanged.
+
 Neither --grow nor anything else in this file ever touches an API key:
 refuse_api_keys ends the process first if one is in the environment.
 
@@ -294,8 +300,16 @@ def candidate(n, plan, key, failure, args):
         if n > len(args.canned):
             return None, "no canned candidate %d" % n
         return open(args.canned[n - 1], "rb").read(), "canned " + os.path.basename(args.canned[n - 1])
-    from claude_backend import grow_part
-    result = grow_part(plan["text"], key, failure, args.timeout or 900.0, args.model, args.backend_cmd)
+    from claude_backend import grow_part, usage_line
+
+    def each_round(r):
+        # Ring 8c: one line per call, in json form, apart from the verdict.
+        # The plan's form exactly: candidate <n> round <r>: tokens in <a> out <b> cache-read <c> cache-write <d>, <s> s
+        say("candidate %d round %d: %s, %.1f s" % (n, r["round"], usage_line(r["usage"]), r["seconds"]))
+
+    result = grow_part(plan["text"], key, failure, args.timeout or 900.0, args.model, args.backend_cmd,
+                       output_format=args.output_format,
+                       on_round=each_round if args.output_format == "json" else None)
     if isinstance(result, str):
         return None, result
     body, src = result
@@ -420,6 +434,9 @@ def main(argv):
     ap.add_argument("--collect", action="store_true", help="serve the germline; call no backend at all")
     ap.add_argument("--canned", action="append", default=[], metavar="PART", help="with --grow: a canned candidate (the gate's)")
     ap.add_argument("--backend-cmd", default=None, help="with --grow: this command in place of the word claude (the gate's stub)")
+    ap.add_argument("--output-format", choices=("text", "json"), default="text",
+                    help="with --grow: claude -p's output format (default text, ring 8b's); json reads the source from "
+                         "the json's result and prints each call's tokens (ring 8c)")
     ap.add_argument("--identity", default=None, help="with --grow: this identity instead of the plan's")
     ap.add_argument("--plan", default=None, help="with --grow: the plan (default plans/parts/<slot>.md)")
     ap.add_argument("--stick", default=os.path.join(STAGE8_OUT, "stick.img"), help="with --grow: the stick the rehearsal boots")

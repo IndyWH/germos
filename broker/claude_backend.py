@@ -19,8 +19,15 @@ the automated gate never runs this file - the tests use the mock - and it
 is exercised only by the owner at test 5, so its flags, its brief and its
 normalisation must stay fixable there. Stage 4's lesson: --bare skips the
 CLI's own login, so it stays off.
+
+Ring 8c (stage8/plan-8c.md item 4): grow_part(..., output_format="json")
+reads the source from the json's `result` and hands each call's `usage`
+to on_round; text stays the default. `python3 broker/claude_backend.py
+--json-shape` makes one real call, one word and no tools, and prints only
+the json's top-level keys and its usage.
 """
 
+import json
 import os
 import re
 import shlex
@@ -28,6 +35,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -449,40 +457,173 @@ def part_prompt(plan_text, key, failure):
     return prompt
 
 
-def grow_part(plan_text, key, failure=None, timeout=900.0, model=None, backend_cmd=None):
+OUTPUT_FORMATS = ("text", "json")
+USAGE_FIELDS = (("in", "input_tokens"), ("out", "output_tokens"),
+                ("cache-read", "cache_read_input_tokens"), ("cache-write", "cache_creation_input_tokens"))
+
+
+def read_json_reply(stdout):
+    """(reply, usage, why) from `claude -p --output-format json`'s stdout:
+    the `result` string, the `usage` dict (or None) and None, or
+    (None, usage-or-None, why) when it is not a successful result. Ring
+    8c item 4: the CLI prints one object; a list of messages is read from
+    its last `result` entry."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return None, None, "the backend's json did not parse"
+    if isinstance(data, list):
+        results = [d for d in data if isinstance(d, dict) and d.get("type") == "result"]
+        data = results[-1] if results else None
+    if not isinstance(data, dict):
+        return None, None, "the backend's json holds no result object"
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else None
+    reply = data.get("result")
+    if data.get("is_error") or not isinstance(reply, str):
+        said = normalise(reply if isinstance(reply, str) else str(data.get("subtype", ""))).splitlines()[-1:] or [""]
+        return None, usage, "the backend reported an error: %s" % said[0]
+    return reply, usage, None
+
+
+def usage_line(usage):
+    """`tokens in <a> out <b> cache-read <c> cache-write <d>` from a usage
+    dict; a field the CLI did not give prints as `?`."""
+    if not isinstance(usage, dict):
+        return "tokens unknown"
+    return "tokens " + " ".join("%s %s" % (word, usage.get(field, "?")) for word, field in USAGE_FIELDS)
+
+
+def grow_part(plan_text, key, failure=None, timeout=900.0, model=None, backend_cmd=None,
+              output_format="text", on_round=None):
     """One candidate: the plan in, a flat body out. Returns (body, source) or
     a refusal string. Never an exception. backend_cmd replaces the word
-    `claude` (the gate's stub); everything after it is the same argv."""
+    `claude` (the gate's stub); everything after it is the same argv.
+
+    output_format "text" (the default, ring 8b's) reads the source from
+    stdout. "json" (ring 8c) reads it from the json's `result` and the
+    call's `usage` with it. on_round, if given, is called once after every
+    call that ran, assembled or not, with {"round", "usage", "seconds",
+    "outcome"}: that is how the usage reaches the caller, round by round
+    and apart from the candidate's verdict (usage is None in text form)."""
     refuse_api_keys()
+    if output_format not in OUTPUT_FORMATS:
+        return "unknown output format %r: want text or json" % (output_format,)
     brief = PART_BRIEF + part_sections()
     base = shlex.split(backend_cmd) if backend_cmd else ["claude"]
     prompt = part_prompt(plan_text, key, failure)
     last_error = "no source produced"
-    for _ in range(ASSEMBLY_ROUNDS):
-        cmd = base + ["-p", "--output-format", "text", "--tools", "",
+
+    def tell(r, usage, seconds, outcome):
+        if on_round:
+            on_round({"round": r, "usage": usage, "seconds": seconds, "outcome": outcome})
+
+    for r in range(1, ASSEMBLY_ROUNDS + 1):
+        cmd = base + ["-p", "--output-format", output_format, "--tools", "",
                       "--no-session-persistence", "--system-prompt", brief]
         if model:
             cmd += ["--model", model]
         cmd += ["--", prompt]
         with tempfile.TemporaryDirectory(prefix="germos-part-") as cwd:
+            started = time.monotonic()
             try:
                 proc = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                       timeout=timeout, env=dict(os.environ, TERM="dumb"))
             except subprocess.TimeoutExpired:
+                tell(r, None, time.monotonic() - started, "no answer within %d s" % int(timeout))
                 return "claude did not answer within %d s" % int(timeout)
             except OSError as exc:
                 return "could not run the backend (%s)" % exc
+            took = time.monotonic() - started
+            usage = why = None
+            reply = proc.stdout
+            if output_format == "json":
+                reply, usage, why = read_json_reply(proc.stdout)
             if proc.returncode != 0:
                 tail = normalise(proc.stderr or proc.stdout).strip().splitlines()[-1:] or [""]
+                if why and (proc.stdout or "").lstrip()[:1] in ("{", "["):
+                    tail = [why]
+                tell(r, usage, took, "the backend failed (%d)" % proc.returncode)
                 return "the backend failed (%d) %s" % (proc.returncode, tail[0])
-            src = extract_source(proc.stdout)
+            if why:
+                tell(r, usage, took, why)
+                return why
+            src = extract_source(reply)
             asm = os.path.join(cwd, "part.asm")
             out = os.path.join(cwd, "part.bin")
             with open(asm, "w", encoding="utf-8") as fh:
                 fh.write(src)
             n = subprocess.run(["nasm", "-f", "bin", asm, "-o", out], capture_output=True, text=True)
             if n.returncode == 0:
+                tell(r, usage, took, "assembled")
                 return open(out, "rb").read(), src
             last_error = n.stderr.strip()
+            tell(r, usage, took, "did not assemble")
             prompt = part_prompt(plan_text, key, failure) + ("\nThe assembler rejected the last source:\n%s\n" % last_error)
     return "the source did not assemble in %d rounds: %s" % (ASSEMBLY_ROUNDS, last_error)
+
+
+# ------------------------------------------------------------- Ring 8c ----
+
+SHAPE_MODEL = "claude-opus-5-5"   # the regrow's model, so the shape is the one the witness reads
+SHAPE_BRIEF = "Answer with exactly one word and nothing else."
+SHAPE_PROMPT = "Reply with the single word: ready"
+
+
+def json_shape(model=SHAPE_MODEL, timeout=120.0):
+    """Ring 8c item 4: ONE real `claude -p --output-format json` call, one
+    word, no tools, and print only the json's top-level keys and its usage -
+    never the reply, the session or anything from the environment. It
+    proves the login reaches a `claude -p` started from inside the session,
+    and shows the shape the witness's stub must print. Exit 0 when the
+    result and the usage are there; 1 otherwise, with the CLI's last line."""
+    refuse_api_keys()
+    cmd = ["claude", "-p", "--output-format", "json", "--tools", "", "--no-session-persistence",
+           "--system-prompt", SHAPE_BRIEF, "--model", model, "--", SHAPE_PROMPT]
+    with tempfile.TemporaryDirectory(prefix="germos-shape-") as cwd:
+        started = time.monotonic()
+        try:
+            proc = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=timeout, env=dict(os.environ, TERM="dumb"))
+        except subprocess.TimeoutExpired:
+            print("json-shape: claude did not answer within %d s" % int(timeout))
+            return 1
+        except OSError as exc:
+            print("json-shape: could not run claude (%s)" % exc)
+            return 1
+    took = time.monotonic() - started
+    print("json-shape: one call, --model %s, exit %d, %.1f s" % (model, proc.returncode, took))
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        tail = normalise(proc.stderr or proc.stdout).strip().splitlines()[-1:] or [""]
+        print("json-shape: stdout is not json; the CLI's last line: %s" % tail[0])
+        return 1
+    if isinstance(data, list):
+        print("json-shape: a list of %d objects; their types %s"
+              % (len(data), ", ".join(str(d.get("type")) if isinstance(d, dict) else type(d).__name__ for d in data)))
+    obj = data if isinstance(data, dict) else next(
+        (d for d in reversed(data) if isinstance(d, dict) and d.get("type") == "result"), None) \
+        if isinstance(data, list) else None
+    if obj is None:
+        print("json-shape: no result object")
+        return 1
+    print("json-shape: keys %s" % ", ".join(obj))
+    usage = obj.get("usage")
+    print("json-shape: usage %s" % json.dumps(usage, sort_keys=True))
+    print("json-shape: %s" % usage_line(usage))
+    reply, _, why = read_json_reply(json.dumps(obj))
+    if why or proc.returncode != 0:
+        print("json-shape: not a successful result: %s" % (why or "exit %d" % proc.returncode))
+        return 1
+    print("json-shape: the result is a string of %d characters (not printed)" % len(reply))
+    return 0
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description="GermOS's Claude backend. Imported by the brokers; run directly only "
+                                 "for ring 8c item 4's one real call.")
+    ap.add_argument("--json-shape", action="store_true", required=True,
+                    help="make ONE real claude -p call, one word, no tools, and print only the json's keys and usage")
+    ap.add_argument("--model", default=SHAPE_MODEL, help="the model for that call (default %s)" % SHAPE_MODEL)
+    sys.exit(json_shape(ap.parse_args().model))
