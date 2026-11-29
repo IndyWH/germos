@@ -6,6 +6,8 @@ The name carries both meanings: the **germline** it grows from, and the benign *
 
 Everything here follows one rule: **nothing that exists for human convenience is allowed to run at runtime.** Human convenience belongs in the conversation, at authorship time. Claude is the last interpreter, moved out of the machine and into the cloud, with English as the source language — the interpretation cost is paid once, at authorship, not on every run. The full design is in [`ai-os-foundation.md`](ai-os-foundation.md), the project's single source of truth. `HANDOVER.md` is the rolling state.
 
+Since 29 November 2026 GermOS is built by an orchestra of Claudes on the owner's Kiln machine: a builder in a sealed account, a reviewer and a researcher, directed by Kiln's own Claude, with the owner's hands and word where only they will do. Why, in [`THE-ORCHESTRA.md`](THE-ORCHESTRA.md); the rules, in [`ORCHESTRATION.md`](ORCHESTRATION.md).
+
 ## The story so far
 
 The project went live on 31 August 2026 with an empty folder. Every stage is a growth ring: small enough to finish, ends with something you can see, and gated by acceptance tests written before the code existed.

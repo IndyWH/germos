@@ -5,9 +5,10 @@ Kiln's reviewer (Opus 5.5, max): review 1 CONCERNS, ten findings, all carried in
 rulings; review 2 CONCERNS, six small points, made amendments A1 to A6 below. The plan text that follows is the
 builder's, unedited; where an amendment and the text differ, the amendment holds.**
 
-**Waiting for the owner before item 5:** the reviewer's finding 9 (`lines held-out` when the regrown part disagrees
-with the generic: the approved table's `diverge`, or `unwitnessed i8042 regrow differs held-out <byte>`). Items 1 to
-4 may run first. The owner's word of 29 November 2026 on `measures 9 10`: "Yes correct it".
+**The owner's word on finding 9, 29 November 2026:** "I would go with your recommendation": when the regrown part
+disagrees with the generic on the held-out corpus, the verdict is `unwitnessed i8042 regrow differs held-out <byte>`,
+not `diverge` (the approved table changes there only). The owner's word on `measures 9 10`, the same day: "Yes
+correct it". Item 5 may now run.
 
 ### Approval amendments
 
