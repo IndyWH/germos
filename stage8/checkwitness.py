@@ -6,10 +6,16 @@ Modes:
   --ports          exit 1 if anything listens on 9999, 9998 or 9997 (the gate's first check)
   --records        print the SHA-256 of the two real records, which no gate run may change
   --document       test 1: WITNESS.md read cold, the record, the refusals and the budget
+  --agree          test 2: the agree run, the regrow through the stub in json form, and
+                   the stub's text form through ring 8b's molt.py --grow
   --stub CAPTURE   stands in for the word `claude`: appends its argv to CAPTURE as one json
-                   line and spends nothing (item 7 gives it its text and json answers)
+                   line and spends nothing. If CAPTURE.answers.json exists, call k prints
+                   answer k (the last answer again past the end) as the CLI would: the
+                   source as text, or with --output-format json one json object with the
+                   keys of ring 8c item 4's real call, the source in `result` and the
+                   answer's `usage`; exit 0. Without it, it prints nothing and exits 1.
 
-Tests 2 to 4 are items 7 to 9. Mock and stub only: nothing here spends a token.
+Tests 3 and 4 are items 8 and 9. Mock and stub only: nothing here spends a token.
 Every expected value comes from a run or from the frozen block, never from
 arithmetic. Frozen at the ring's freeze (item 11).
 
@@ -22,6 +28,20 @@ What test 1 asks of broker/witness.py, besides WITNESS.md:
 - every step it starts in a session of its own (A7) is logged, when it starts,
   as a line `step <name> session <sid>`, and the step's output follows;
 - a refusal makes no step and no workspace, and calls no backend.
+
+What test 2 asks of it, besides (lines are searched for anywhere in the log, in this order):
+- `held-out seed <N>, corpus sha256 <64 hex>`, the seed it was given and the block's hash;
+- `seed <n> rebuilt: <sha256> <bytes> bytes, matches its line` for seed 3, and the
+  rebuilt EFI left at tree/seed/3/stage8/out/BOOTX64.EFI;
+- the clean stick at tree/stage8/out/stick.img, holding that EFI (ring 7c's check_stick);
+- `brewed frozen corpus: median <m> worst <w> size <s>`, equal to the provenance's;
+- a step named with `rehearsal`, then tree/'s `rehearsal: PASS` line passed through;
+- `clean check 2: passes`, then a step named with `grow` (tree/'s molt.py --grow with
+  --output-format json and --model claude-opus-5-5), its `candidate <n> round <r>: tokens
+  ...` lines passed through, and its `rehearsal: PASS`: two PASS lines in all;
+- the regrown build's sha16 named, its part stored once under tree/germline/, and no
+  __pycache__ anywhere in tree/ (A8);
+- one part-form `agree` line appended to --witness-record, nothing else changed.
 
 WITNESS_8C_DRAFT (deviation 5) names item 10's draft folder, which must be under
 stage8/out/probe8c/draft/; the checker then runs its witness.py and logs it.
@@ -73,6 +93,44 @@ SEED3_LINE = ("seed 3 0032884eeb0c5c86f110b673196f664a65eae24c734a9eac1387f8e1d1
 HELD_OUT_SEED_T1 = 1
 BUDGET_S = 60
 BUDGET_SLACK_S = 30
+
+# Test 2's fixed held-out seed (ruling 2): PROVISIONAL until item 10 chooses it from item
+# 3's sweep, where the brewed part and fast both match the generic and (d) and (f) are caught.
+HELD_OUT_SEED_T2 = 1
+SEED3 = dict(zip(("n", "sha256", "bytes", "commit"), (3, SEED3_LINE.split()[2], int(SEED3_LINE.split()[3]),
+                                                       SEED3_LINE.split()[4])))
+FAST_ASM = os.path.join(HERE, "fixtures", "i8042-fast.asm")
+PLAN_MD = os.path.join(REPO, "plans", "parts", "i8042.md")
+MOLT_PY = os.path.join(REPO, "broker", "molt.py")
+GROW_TIMEOUT_S = 900                  # the checker's ceiling on ring 8b's grow through the stub
+# The stub's first answer, which does not assemble (deviation 13); the backend's retry
+# prompt then carries the assembler's words.
+BAD_SOURCE = "bits 64\ndefault rel\n        movq    xmm9, [no_such_label]\n"
+ASSEMBLER_SAID = "The assembler rejected the last source"
+
+# The CLI's json, as ring 8c item 4's one real call printed it: one object, not a list,
+# with these keys in this order (HANDOVER, ring 8c item 4).
+CLI_JSON_KEYS = ("duration_api_ms", "stop_reason", "session_id", "total_cost_usd", "usage", "modelUsage",
+                 "permission_denials", "terminal_reason", "fast_mode_state", "fast_mode_disabled_reason",
+                 "subagent_stats", "safety_stops", "is_error", "num_turns", "subtype", "api_error_status",
+                 "result", "ttft_ms", "type", "duration_ms", "uuid", "ttft_stream_ms", "time_to_request_ms",
+                 "first_content_frame_ms", "queued_turn_count", "result_index")
+# Round 1's usage is item 4's real call's, field for field; round 2's is the stub's own,
+# other numbers in the same shape, so the two rounds' lines can be told apart.
+STUB_USAGE = (
+    {"cache_creation": {"ephemeral_1h_input_tokens": 1765, "ephemeral_5m_input_tokens": 0},
+     "cache_creation_input_tokens": 1765, "cache_read_input_tokens": 0, "fallback_credit": None,
+     "inference_geo": "global", "input_tokens": 2, "iterations": [], "output_tokens": 4,
+     "output_tokens_details": {"thinking_tokens": 0},
+     "server_tool_use": {"web_fetch_requests": 0, "web_search_requests": 0},
+     "service_tier": "standard", "speed": "standard"},
+    {"cache_creation": {"ephemeral_1h_input_tokens": 2318, "ephemeral_5m_input_tokens": 0},
+     "cache_creation_input_tokens": 2318, "cache_read_input_tokens": 1765, "fallback_credit": None,
+     "inference_geo": "global", "input_tokens": 3, "iterations": [], "output_tokens": 1406,
+     "output_tokens_details": {"thinking_tokens": 0},
+     "server_tool_use": {"web_fetch_requests": 0, "web_search_requests": 0},
+     "service_tier": "standard", "speed": "standard"},
+)
 
 sys.path.insert(0, HERE)
 
@@ -627,15 +685,467 @@ def run_document():
     return 0
 
 
+# ------------------------------------------------------ test 2: agree -----
+
+def flat_fast_source():
+    """Ring 8b's fast in flat-body form, from its own .asm: the text from `bits 64` on, with
+    the 96-byte header (from `part:` to its `times 96` pad) replaced by the three offsets a
+    grown body begins with. The host adds the header, as for a real grow."""
+    lines = open(FAST_ASM, encoding="utf-8").read().splitlines()
+    start = [i for i, s in enumerate(lines) if s.strip() == "bits 64"]
+    head = [i for i, s in enumerate(lines) if re.fullmatch(r"part:\s*", s)]
+    pad = [i for i, s in enumerate(lines) if re.fullmatch(r"\s*times\s+96 - \(\$ - part\) db 0\s*", s)]
+    if len(start) != 1 or len(head) != 1 or len(pad) != 1 or not start[0] < head[0] < pad[0]:
+        raise ValueError("i8042-fast.asm has not one bits 64 line, one header and one pad, in that order")
+    flat = lines[start[0]:head[0]] + ["        dd      init, byte_entry, health"] + lines[pad[0] + 1:]
+    return "\n".join(flat) + "\n"
+
+
+def expected_regrow(t2):
+    """(source, flat body, part, problems): the flat source assembled by nasm here, and the
+    part ring 8b's grow path makes of candidate 1's body, by PARTS.md's own header."""
+    import parts
+    src = flat_fast_source()
+    asm, out = os.path.join(t2, "flat-fast.asm"), os.path.join(t2, "flat-fast.body")
+    with open(asm, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    r = subprocess.run(["nasm", "-f", "bin", asm, "-o", out], capture_output=True, text=True)
+    if r.returncode or not os.path.exists(out):
+        return src, None, None, ["nasm does not assemble the flat fast: %s" % r.stderr.strip()]
+    body = open(out, "rb").read()
+    offs = [int.from_bytes(body[k:k + 4], "little") for k in (0, 4, 8)]
+    part = parts.part_header(SLOT, "grown1", body, *(o + 96 for o in offs)) + body
+    try:
+        name = parts.check_part(part, SLOT)["name"]
+    except ValueError as exc:
+        return src, body, part, ["the flat fast, wrapped, fails the door: %s" % exc]
+    p = [] if name == "grown1" else ["the wrapped flat fast is named %r" % name]
+    if hashlib.sha256(part).hexdigest()[:16] == BUILD:
+        p.append("the flat fast's build is the brewed part's")
+    return src, body, part, p
+
+
+def write_answers(capture, src):
+    """The stub's two answers for one capture: round 1 does not assemble, round 2 is src."""
+    with open(capture + ".answers.json", "w", encoding="utf-8") as fh:
+        json.dump({"answers": [{"source": BAD_SOURCE, "usage": STUB_USAGE[0]},
+                               {"source": src, "usage": STUB_USAGE[1]}]}, fh, indent=1)
+
+
+def stub_cmd(capture):
+    return "%s %s --stub %s" % (sys.executable, os.path.abspath(__file__), capture)
+
+
+def tokens_text(u):
+    return "tokens in %d out %d cache-read %d cache-write %d" % (
+        u["input_tokens"], u["output_tokens"], u["cache_read_input_tokens"], u["cache_creation_input_tokens"])
+
+
+def calls_of(capture):
+    if not os.path.exists(capture):
+        return []
+    return [json.loads(s) for s in open(capture, encoding="utf-8").read().splitlines() if s.strip()]
+
+
+def call_problems(calls, fmt, label):
+    """Two calls for candidate 1: -p, no tools, the format, the model; the second prompt
+    carries the assembler's words and the first does not."""
+    p = []
+    if len(calls) != 2:
+        return ["%s: the stub was called %d times, not twice (candidate 1, rounds 1 and 2)" % (label, len(calls))]
+    for r, a in enumerate(calls, 1):
+        flags = a[:a.index("--")] if "--" in a else a
+
+        def val(flag):
+            return flags[flags.index(flag) + 1] if flag in flags[:-1] else None
+        if flags[:1] != ["-p"] or val("--tools") != "" or val("--output-format") != fmt or val("--model") != MODEL:
+            p.append("%s: call %d's flags are not -p, --tools '', --output-format %s, --model %s: %r"
+                     % (label, r, fmt, MODEL, flags[:10]))
+        said = ASSEMBLER_SAID in (a[-1] if a else "")
+        if said != (r == 2):
+            p.append("%s: call %d's prompt %s the assembler's words" % (label, r, "carries" if said else "lacks"))
+    return p
+
+
+def stub_forms_problems(t2, src, body):
+    """The stub in both forms, read by the backend's own grow_part: the same body each way,
+    the rounds told apart, the usage in json form only, and the json is item 4's shape."""
+    import bench
+    import parts
+    sys.path.insert(0, os.path.join(REPO, "broker"))
+    import claude_backend
+    p = []
+    bad = sorted(k for k in os.environ if "API_KEY" in k.upper() or k == "ANTHROPIC_AUTH_TOKEN")
+    if bad:
+        return ["%s is set in the gate's environment; the backend would refuse" % ", ".join(bad)]
+    d = os.path.join(t2, "forms")
+    os.makedirs(d)
+    cap = os.path.join(d, "shape.jsonl")
+    write_answers(cap, src)
+    for k in (1, 2):
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--stub", cap, "-p", "--output-format", "json",
+                            "--", "x"], capture_output=True, text=True)
+        try:
+            obj = json.loads(r.stdout)
+        except ValueError:
+            p.append("the stub's json answer %d does not parse: %r" % (k, r.stdout[:200]))
+            continue
+        if r.returncode or not isinstance(obj, dict) or tuple(obj) != CLI_JSON_KEYS:
+            p.append("the stub's json answer %d is not one object with item 4's keys in order" % k)
+            continue
+        if (obj["type"], obj["subtype"], obj["is_error"], obj["result"], obj["usage"]) != (
+                "result", "success", False, (BAD_SOURCE, src)[k - 1], STUB_USAGE[k - 1]):
+            p.append("the stub's json answer %d does not carry its source and usage" % k)
+    plan = bench.read_plan(PLAN_MD)
+    key = parts.molt_key(SLOT, plan["identity"])
+    for fmt in ("text", "json"):
+        cap = os.path.join(d, "%s.jsonl" % fmt)
+        write_answers(cap, src)
+        rounds = []
+        got = claude_backend.grow_part(plan["text"], key, None, 60.0, MODEL, stub_cmd(cap), output_format=fmt,
+                                       on_round=rounds.append)
+        if isinstance(got, str) or got[0] != body:
+            p.append("%s form: grow_part did not return the flat fast's body: %r" % (fmt, got if isinstance(got, str)
+                                                                                     else len(got[0])))
+        p += call_problems(calls_of(cap), fmt, "%s form" % fmt)
+        outcomes = [r["outcome"] for r in rounds]
+        if outcomes != ["did not assemble", "assembled"]:
+            p.append("%s form: the rounds were %r" % (fmt, outcomes))
+        want = list(STUB_USAGE) if fmt == "json" else [None, None]
+        if [r["usage"] for r in rounds] != want:
+            p.append("%s form: the rounds' usage is not %s" % (fmt, "the stub's" if fmt == "json" else "None"))
+    return p
+
+
+def run_session(cmd, cwd, env, timeout):
+    """One command in a session of its own: exit, output, time; nothing left in the session."""
+    t0 = time.time()
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+    timed_out = False
+    try:
+        out, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_sessions({p.pid})
+        out, _ = p.communicate()
+    left = alive_within({p.pid})
+    kill_sessions({p.pid})
+    return {"rc": p.returncode, "out": out, "elapsed": time.time() - t0, "timed_out": timed_out, "left": left}
+
+
+def build_seed_and_stick(t2):
+    """The checker's own clean stick: seed 3 archived at the repo root and built by its own
+    mkimage.sh, then packed by mkstick.py's recipe into t2/stick.img. (efi, stick, problems)."""
+    import mkstick
+    d = os.path.join(t2, "seed")
+    os.makedirs(d)
+    r = subprocess.run(["git", "archive", "--format=tar", SEED3["commit"]], cwd=REPO, capture_output=True)
+    if r.returncode:
+        return None, None, ["git archive %s at the repo root failed" % SEED3["commit"]]
+    subprocess.run(["tar", "-x", "-C", d], input=r.stdout, check=True)
+    env = clean_env({"GIT_CEILING_DIRECTORIES": os.path.abspath(t2), "PYTHONDONTWRITEBYTECODE": "1"})
+    res = run_session([os.path.join(d, "stage8", "mkimage.sh")], d, env, 600)
+    efi = os.path.join(d, "stage8", "out", "BOOTX64.EFI")
+    if res["rc"] != 0 or not os.path.exists(efi):
+        return None, None, ["seed 3 does not build here: exit %s: %s" % (res["rc"], res["out"][-300:])]
+    data = open(efi, "rb").read()
+    if (hashlib.sha256(data).hexdigest(), len(data)) != (SEED3["sha256"], SEED3["bytes"]):
+        return None, None, ["seed 3 rebuilt here is %s %d bytes, not its line's" % (
+            hashlib.sha256(data).hexdigest(), len(data))]
+    stick = os.path.join(t2, "stick.img")
+    saved = (mkstick.EFI, mkstick.STICK, mkstick.OUT)
+    mkstick.EFI, mkstick.STICK, mkstick.OUT = efi, stick, t2
+    try:
+        rc = mkstick.main()
+    finally:
+        mkstick.EFI, mkstick.STICK, mkstick.OUT = saved
+    if rc:
+        return efi, None, ["mkstick.py's recipe failed on the seed's EFI"]
+    return efi, stick, stick_problems(stick, efi, "the checker's stick")
+
+
+def stick_problems(stick, efi, label):
+    import checkmolt
+    if not os.path.exists(stick):
+        return ["%s: there is no %s" % (label, stick)]
+    return ["%s: %s" % (label, x) for x in checkmolt.checkmetal.check_stick(stick, efi)]
+
+
+def stored_parts(germline):
+    out = []
+    for root, _, files in os.walk(germline):
+        if "part.bin" in files:
+            out.append(open(os.path.join(root, "part.bin"), "rb").read())
+    return out
+
+
+def text_form_problems(t2, src, part, stick):
+    """The stub's text form through the repo's molt.py --grow: ring 8b's path, unchanged,
+    stores the same part, and prints no round lines (text is the default)."""
+    d = os.path.join(t2, "text")
+    os.makedirs(d)
+    cap = os.path.join(d, "stub.jsonl")
+    write_answers(cap, src)
+    held = held_ports()
+    if held:
+        return ["ports %s are held before the text-form grow" % held]
+    cmd = [sys.executable, MOLT_PY, "--grow", SLOT, "--backend-cmd", stub_cmd(cap), "--model", MODEL,
+           "--germline", os.path.join(d, "germline"), "--workdir-grow", os.path.join(d, "grow"), "--stick", stick]
+    res = run_session(cmd, REPO, clean_env({"PYTHONDONTWRITEBYTECODE": "1"}), GROW_TIMEOUT_S)
+    with open(os.path.join(d, "grow.out"), "w", encoding="utf-8") as fh:
+        fh.write(res["out"])
+    p = []
+    if res["timed_out"] or res["rc"] != 0:
+        p.append("molt.py --grow through the stub's text: exit %s, %s" % (res["rc"], res["out"][-400:]))
+    lines = res["out"].splitlines()
+    for want in ("verdict: beats", "differential: every event identical"):
+        if want not in lines:
+            p.append("the text-form grow does not say %r" % want)
+    if not any(s.startswith("rehearsal: PASS") for s in lines):
+        p.append("the text-form grow's rehearsal did not PASS")
+    if any(re.match(r"candidate \d+ round \d+:", s) for s in lines):
+        p.append("the text-form grow prints round lines; text is ring 8b's, unchanged")
+    p += call_problems(calls_of(cap), "text", "the text-form grow")
+    got = stored_parts(os.path.join(d, "germline"))
+    if got != [part]:
+        p.append("the text-form grow stored %s, not the flat fast's part %s"
+                 % ([hashlib.sha256(g).hexdigest()[:16] for g in got], hashlib.sha256(part).hexdigest()[:16]))
+    if res["left"]:
+        p.append("the text-form grow's session left %r" % res["left"])
+    held = ports_free_within()
+    if held:
+        p.append("ports %s still held %d s after the text-form grow" % (held, PORT_FREE_S))
+    return p
+
+
+AGREE_RES = {
+    "held": re.compile(r"held-out seed (\d+), corpus sha256 ([0-9a-f]{64})"),
+    "seed": re.compile(r"seed (\d+) rebuilt: ([0-9a-f]{64}) (\d+) bytes, matches its line"),
+    "brewed": re.compile(r"brewed frozen corpus: median (\d+) worst (\d+) size (\d+)"),
+    "clean2": re.compile(r"clean check 2: passes"),
+    "round": re.compile(r"candidate (\d+) round (\d+): (tokens in \S+ out \S+ cache-read \S+ cache-write \S+), "
+                        r"[0-9.]+ s"),
+}
+
+
+def agree_log_problems(log, ns, prov, sha16):
+    """The agree run's log, line by line and in order (the docstring's list)."""
+    p = []
+    lines = log.splitlines()
+
+    def first(pred, after=-1):
+        return next((i for i, s in enumerate(lines) if i > after and pred(s)), None)
+
+    def found(key):
+        return [(i, m) for i, m in ((i, AGREE_RES[key].search(s)) for i, s in enumerate(lines)) if m]
+
+    held = found("held")
+    if [m.groups() for _, m in held][:1] != [(str(HELD_OUT_SEED_T2), ns["corpus_sha256"](HELD_OUT_SEED_T2))]:
+        p.append("the log does not give the held-out seed %d with the block's corpus hash" % HELD_OUT_SEED_T2)
+    seed = [m.groups() for _, m in found("seed")]
+    if (str(SEED3["n"]), SEED3["sha256"], str(SEED3["bytes"])) not in seed:
+        p.append("the log does not say seed 3 rebuilt and matched its line: %r" % seed)
+    brewed = [tuple(int(x) for x in m.groups()) for _, m in found("brewed")]
+    want = tuple(prov["part"][k] for k in ("median", "worst", "size"))
+    if brewed != [want]:
+        p.append("the brewed part's frozen-corpus measures are %r, not the provenance's %r" % (brewed, want))
+    passes = [i for i, s in enumerate(lines) if "rehearsal: PASS" in s]
+    if len(passes) != 2:
+        p.append("%d rehearsal: PASS lines, not 2 (the brewed part's and the regrow's)" % len(passes))
+        return p
+    steps = [(i, m.group(1)) for i, m in ((i, STEP_RE.search(s)) for i, s in enumerate(lines)) if m]
+    if not any("rehearsal" in n for i, n in steps if i < passes[0]):
+        p.append("no step named with rehearsal before the brewed part's rehearsal: PASS")
+    clean2 = [i for i, _ in found("clean2")]
+    if len(clean2) != 1 or not passes[0] < clean2[0] < passes[1]:
+        p.append("'clean check 2: passes' is not once between the two rehearsals")
+        return p
+    grow = [i for i, n in steps if "grow" in n and clean2[0] < i < passes[1]]
+    if not grow:
+        p.append("no step named with grow between the second clean check and the regrow's rehearsal")
+    rounds = [(i, m.groups()) for i, m in found("round")]
+    want = [("1", "1", tokens_text(STUB_USAGE[0])), ("1", "2", tokens_text(STUB_USAGE[1]))]
+    if [g for _, g in rounds] != want or not all(grow and grow[0] < i < passes[1] for i, _ in rounds):
+        p.append("the regrow's round lines are %r, not candidate 1's rounds 1 and 2 with the stub's tokens, "
+                 "inside the grow step" % [g for _, g in rounds])
+    if first(lambda s: sha16 in s, passes[0]) is None:
+        p.append("the log does not name the regrown build %s after the brewed rehearsal" % sha16)
+    return p
+
+
+def run_agree():
+    """Test 2: agree at the fixed held-out seed. The real part, provenance and chart; the
+    regrow is ring 8b's fast in flat-body form, built here from fast.asm, through the stub's
+    json; its first answer does not assemble. Then the stub's text form through ring 8b's
+    molt.py --grow stores the same part."""
+    held = held_ports()
+    if held:
+        say("ports %s are held; test 2 runs alone" % held)
+        return 1
+    witness, why = witness_path()
+    if why:
+        say(why)
+        return 1
+    if os.environ.get("WITNESS_8C_DRAFT"):
+        say("the draft: %s (WITNESS_8C_DRAFT)" % witness)
+    real_before = {p: sha256_file(p) for p in (SEED_RECORD, WITNESS_RECORD)}
+    t2 = os.path.join(WORK, "t2")
+    shutil.rmtree(t2, ignore_errors=True)
+    os.makedirs(t2)
+    try:
+        _, _, ns = load_block()
+    except (OSError, ValueError, SyntaxError) as exc:
+        say("WITNESS.md does not read cold: %s" % exc)
+        return 1
+    fails = 0
+    src, body, part, p = expected_regrow(t2)
+    if p or part is None:
+        report(p or ["no part"], "")
+        return 1
+    sha16 = hashlib.sha256(part).hexdigest()[:16]
+    if not report(stub_forms_problems(t2, src, body),
+                  "the stub, both forms, through the backend's grow_part: ring 8b's fast from its .asm in flat-body "
+                  "form, round 1 not assembling and round 2 the body (%d bytes); json is item 4's one object with "
+                  "its keys, the usage per round; text has none" % len(body)):
+        fails += 1
+    efi, stick, p = build_seed_and_stick(t2)
+    if not report(p, "the checker's own clean stick: seed 3 archived at %s, rebuilt to its line, packed by mkstick.py's "
+                  "recipe" % SEED3["commit"]):
+        return 1
+    if not report(text_form_problems(t2, src, part, stick),
+                  "the stub's text form through ring 8b's molt.py --grow: two calls in text, the retry naming the "
+                  "assembler, beats, rehearses, and stores the flat fast's part %s; no round lines" % sha16):
+        fails += 1
+
+    if not os.path.exists(witness):
+        say("there is no %s yet (plan item 13 makes this pass); the agree run below fails on it"
+            % os.path.relpath(witness, REPO))
+        fails += 1
+    tar = os.path.join(t2, "tree-clean.tar")
+    make_tree_tar(tar)
+    a, argv = case_args(os.path.join(t2, "case"), {"tree": tar}, {"--held-out-seed": str(HELD_OUT_SEED_T2)})
+    cap = a["--backend-cmd"].split()[-1]
+    write_answers(cap, src)
+    rec_before = open(a["--witness-record"], encoding="utf-8").read()
+    seed_before = open(a["--seed-record"], "rb").read()
+    t0 = time.time()
+    res = run_witness(witness, argv, clean_env())
+    p = []
+    want_line, want_code = ns["verdict_line"]("agree", SLOT, BUILD)
+    last = last_line(res["out"])
+    if res["timed_out"]:
+        p.append("the run did not end within %d s" % CASE_TIMEOUT_S)
+    if res["rc"] != want_code or last != want_line:
+        p.append("exit %s and last line %r, not %d and %r; it said %r"
+                 % (res["rc"], last, want_code, want_line, res["out"][-400:]))
+    log = open(a["--log"], encoding="utf-8", errors="replace").read() if os.path.exists(a["--log"]) else None
+    if log is None:
+        p.append("no log at --log")
+        log = ""
+    elif last_line(log) != want_line:
+        p.append("the log does not end with %r: %r" % (want_line, last_line(log)))
+    prov = json.load(open(PROVENANCE, encoding="utf-8"))
+    if log:
+        p += agree_log_problems(log, ns, prov, sha16)
+    p += call_problems(calls_of(cap), "json", "the regrow")
+    run = a["--workdir"]
+    tree = os.path.join(run, "tree")
+    for d in ("tree", "brewed", "regrown"):
+        if not os.path.isdir(os.path.join(run, d)):
+            p.append("the run's folder has no %s/" % d)
+    reb = os.path.join(tree, "seed", "3", "stage8", "out", "BOOTX64.EFI")
+    if not os.path.exists(reb) or open(reb, "rb").read() != open(efi, "rb").read():
+        p.append("tree/seed/3/stage8/out/BOOTX64.EFI is not seed 3 rebuilt")
+    p += stick_problems(os.path.join(tree, "stage8", "out", "stick.img"), efi, "the witness's clean stick")
+    got = stored_parts(os.path.join(tree, "germline"))
+    if got != [part]:
+        p.append("tree/germline/ holds %s, not the regrown part %s once"
+                 % ([hashlib.sha256(g).hexdigest()[:16] for g in got], sha16))
+    caches = [r for r, ds, _ in os.walk(tree) if "__pycache__" in ds] if os.path.isdir(tree) else []
+    if caches:
+        p.append("tree/ holds __pycache__ in %d folders (A8), first %s" % (len(caches), os.path.relpath(caches[0], run)))
+    # The record: one part-form agree line appended, nothing else changed.
+    try:
+        before = ns["parse_witness_record"](rec_before)
+        after_text = open(a["--witness-record"], encoding="utf-8").read()
+        after = ns["parse_witness_record"](after_text)
+        ns["witness_append_only"]([rec_before, after_text])
+        days = {ns["utc_day"](t0), ns["utc_day"](t0 + res["elapsed"])}
+        wants = {ns["part_line"](len(before) + 1, SLOT, BUILD, "agree", "-", SEED3, d) for d in days}
+        if len(after) != len(before) + 1 or after[-1]["line"] not in wants:
+            p.append("the scratch record's new lines are %r, not one of %r" % ([r["line"] for r in after[len(before):]],
+                                                                               sorted(wants)))
+        elif not ns["take_allowed"](after, SLOT, BUILD):
+            p.append("take_allowed says no after the agree line")
+    except ValueError as exc:
+        p.append("the scratch record: %s" % exc)
+    if open(a["--seed-record"], "rb").read() != seed_before:
+        p.append("the run changed the scratch seed record")
+    if res["left"]:
+        p.append("the witness's own session left %r" % res["left"])
+    sessions = {int(m.group(2)) for m in STEP_RE.finditer(log)}
+    left = alive_within(sessions, needle=run)
+    if left:
+        p.append("processes of the steps' sessions, or holding the run's folder, are left: %r" % left)
+        kill_sessions(sessions, needle=run)
+    held = ports_free_within()
+    if held:
+        p.append("ports %s still held %d s after the run" % (held, PORT_FREE_S))
+    if not report(["the agree run: %s" % x for x in p],
+                  "the agree run: %s, exit %d, %.1f s; seed 3 rebuilt, the brewed part at %d, %d and %d, both "
+                  "rehearsals PASS on the clean stick, the second clean check, the regrow %s through the stub's json in "
+                  "two rounds with their tokens, one agree line in the scratch record"
+                  % (want_line, want_code, res["elapsed"], prov["part"]["median"], prov["part"]["worst"],
+                     prov["part"]["size"], sha16)):
+        fails += 1
+    for path, sha in real_before.items():
+        if sha256_file(path) != sha:
+            say("test 2 changed the real %s" % os.path.relpath(path, REPO))
+            fails += 1
+    if fails:
+        return 1
+    shutil.rmtree(t2, ignore_errors=True)
+    return 0
+
+
 # ----------------------------------------------------------- the stub -----
 
+def cli_json(source, usage, n):
+    """One json object as `claude -p --output-format json` prints it (ring 8c item 4)."""
+    sid = "00000000-0000-4000-8000-%012d" % n
+    values = {"duration_api_ms": 0, "stop_reason": "end_turn", "session_id": sid, "total_cost_usd": 0,
+              "usage": usage, "modelUsage": {}, "permission_denials": [], "terminal_reason": None,
+              "fast_mode_state": None, "fast_mode_disabled_reason": None, "subagent_stats": None,
+              "safety_stops": [], "is_error": False, "num_turns": 1, "subtype": "success",
+              "api_error_status": None, "result": source, "ttft_ms": 0, "type": "result", "duration_ms": 0,
+              "uuid": sid, "ttft_stream_ms": 0, "time_to_request_ms": 0, "first_content_frame_ms": 0,
+              "queued_turn_count": 0, "result_index": 0}
+    return {k: values[k] for k in CLI_JSON_KEYS}
+
+
 def run_stub(argv):
-    """Stands in for `claude`: records its argv, and answers nothing yet (item 7)."""
+    """Stands in for `claude`: records its argv; answers from CAPTURE.answers.json if there
+    is one (the module docstring), else prints nothing and exits 1. Standard library only,
+    and nothing imported from the repo, so it leaves no bytecode anywhere."""
     if not argv:
         return 2
-    with open(argv[0], "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(argv[1:]) + "\n")
-    return 1
+    capture, args = argv[0], argv[1:]
+    with open(capture, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(args) + "\n")
+    answers_file = capture + ".answers.json"
+    if not os.path.exists(answers_file):
+        return 1
+    n = len([s for s in open(capture, encoding="utf-8").read().splitlines() if s.strip()])
+    answers = json.load(open(answers_file, encoding="utf-8"))["answers"]
+    ans = answers[min(n, len(answers)) - 1]
+    flags = args[:args.index("--")] if "--" in args else args
+    fmt = flags[flags.index("--output-format") + 1] if "--output-format" in flags[:-1] else "text"
+    if fmt == "json":
+        sys.stdout.write(json.dumps(cli_json(ans["source"], ans.get("usage"), n)) + "\n")
+    else:
+        sys.stdout.write(ans["source"])
+    return 0
 
 
 def run_ports():
@@ -657,9 +1167,9 @@ def run_records():
 def main(argv):
     if argv[:1] == ["--stub"]:
         return run_stub(argv[1:])
-    modes = {"--ports": run_ports, "--records": run_records, "--document": run_document}
+    modes = {"--ports": run_ports, "--records": run_records, "--document": run_document, "--agree": run_agree}
     if len(argv) != 1 or argv[0] not in modes:
-        say("usage: checkwitness.py --ports | --records | --document | --stub CAPTURE ...")
+        say("usage: checkwitness.py --ports | --records | --document | --agree | --stub CAPTURE ...")
         return 1
     os.makedirs(WORK, exist_ok=True)
     return modes[argv[0]]()
