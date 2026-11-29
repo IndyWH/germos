@@ -72,7 +72,10 @@ HP runs on code it grew itself.
 
 ## What we are watching
 
-- **Correlated mistakes.** The builder and the reviewer share a model. The generic drivers stay the independent
-  referee, and the owner's trials stay human.
+- **Correlated mistakes.** The builder and the reviewer share a model. The seed's generic drivers stay the
+  independent referee, and the owner's trials stay human. A referee, not a replacement: once a grown part has
+  earned its place, it is the driver in use. The HP's keyboard and mouse have run on a grown part since
+  9 November 2026; the generic stays underneath only as the safety net the watchdog falls back to, and as the
+  yardstick the next part is measured against.
 - **Usage.** Real calls and the builder's own runs share the owner's plan. The morning report counts them.
 - **The fence's own bugs.** It has had one already. It is tested every time it changes.
