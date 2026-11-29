@@ -116,7 +116,9 @@ The hook and its table are frozen against the builder, so a ring's freeze goes t
   owner's yes, after a scan for private details, and after checking `.git/config` and `.git/hooks`.
 - Flash a stick, write any real disk, or open the serial port.
 - Send anything to the HP through `broker/probe.py`'s socket (127.0.0.1:9995), and never `molt take` or `molt
-  undo`, or a word piped into `stage8/hp-day.py`. Those stay with the owner's day.
+  undo`, or a word piped into `stage8/hp-day.py` on the real HP. Those stay with the owner's day. In the twin
+  only, a gate may pipe a word into `hp-day.py --twin` over a unix-socket replay; its checker refuses to start
+  hp-day.py any other way (ring 8c plan review, 29 November 2026).
 - Edit a frozen test, or work around any hook of this repo or of Kiln.
 
 ## Stop and report
