@@ -9,6 +9,10 @@ Modes:
   --agree          test 2: the agree run, the regrow through the stub in json form, and
                    the stub's text form through ring 8b's molt.py --grow
   --planted        test 3: the planted divergences (a) to (g), each caught and named
+  --take           test 4, the take gate: hp-day.py --twin against a replay of the HP's chart
+                   of 9 November, started only by the start rule, in three cases
+  --cage           test 4, the cage: the new frozen paths, the hook's verdicts, the payload
+                   table, WITNESS_8C_DRAFT unset (test-8c.sh then runs ring 8b's whole gate)
   --stub CAPTURE   stands in for the word `claude`: appends its argv to CAPTURE as one json
                    line and spends nothing. If CAPTURE.answers.json exists, call k prints
                    answer k (the last answer again past the end) as the CLI would: the
@@ -16,7 +20,7 @@ Modes:
                    keys of ring 8c item 4's real call, the source in `result` and the
                    answer's `usage`; exit 0. Without it, it prints nothing and exits 1.
 
-Test 4 is item 9. Mock and stub only: nothing here spends a token.
+Mock, stub and replay only: nothing here spends a token, and nothing reaches the HP.
 Every expected value comes from a run or from the frozen block, never from
 arithmetic. Frozen at the ring's freeze (item 11).
 
@@ -61,11 +65,42 @@ What test 3 asks of it, besides (each planted case is one run at test 2's held-o
   earlier agree line allowed, and undo_line says nothing;
 - for (a)-(d) and (g) the stub is never called; every call it gets is json with the model.
 
+What test 4 asks of stage8/hp-day.py (WITNESS.md, "The take gate"):
+- the option `--witness-record FILE`; the checker always names a scratch record under stage8/out/;
+- at preflight, when the block's take_allowed says no for the germline's part: the block's
+  take_refusal line, printed bare or after `day: `, then `Nothing was started.` as the last line,
+  exit 1, and the serial line never opened;
+- just before it sends `germos molt take i8042`, after the word take was typed, the record read
+  again as it is at that moment; when take_allowed says no, the block's take_refusal line once,
+  no take sent, nothing more sent, and a non-zero exit;
+- when it says yes, the day of 9 November unchanged: every order of the chart sent in its order,
+  the take once, all seven boots, exit 0, and its --log read by parts.py --serial exactly as the
+  HP's own chart is read;
+- the witness record is never written by the day.
+
+The start rule (ruling 7; ORCHESTRATION.md, from the ring 8c plan review): this checker starts
+hp-day.py only through run_day, which refuses, before anything is spawned, every start but one:
+stage8/hp-day.py (or item 10's draft of it), with --twin naming a unix socket the checker itself
+is serving under stage8/out/ (the replay), no port, and its --log, --germline and
+--witness-record under stage8/out/. The day runs in a session of its own; a timeout kills the
+whole session (A5, A7), and the three ports must be free within 10 s after every day. The word
+take is piped into its stdin only when the day asks for it. The checker never opens a serial
+port and never connects to 9995.
+
+The replay (chart_script, Replay) serves the HP's own lines from
+history/2026-11-09-ring8b-hp-serial.log: each order the day sends must be the chart's next order,
+and is answered with the HP's lines that followed it there, the pauses kept up to 0.3 s. A poll
+whose whole answer repeats the poll before it byte for byte is served once, since the day acts on
+what it reads and not on how often; this keeps the day to minutes. Case 2's diverge line is
+written to its scratch record as the replay serves boot 4's first line.
+
 WITNESS_8C_DRAFT (deviation 5) names item 10's draft folder, which must be under
-stage8/out/probe8c/draft/; the checker then runs its witness.py and logs it.
-Test 4 fails while it is set.
+stage8/out/probe8c/draft/; the checker then runs its witness.py, or for test 4's take cases its
+hp-day.py, and logs it. Test 4's cage fails while it is set.
 """
 
+import ast
+import datetime
 import hashlib
 import io
 import json
@@ -73,10 +108,12 @@ import os
 import re
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1616,6 +1653,606 @@ def run_planted():
     return 0
 
 
+# ---------------------------------------------- test 4: the take gate -----
+
+HP_DAY = os.path.join(HERE, "hp-day.py")
+HOOK = os.path.join(REPO, ".claude", "hooks", "protect-tests.py")
+PAYLOADS = os.path.join(REPO, ".claude", "hooks", "payloads.py")
+REPLAY_GAP_S = 0.3                    # the longest pause the replay keeps between two of the chart's lines
+DAY_TIMEOUT_S = 1500                  # the checker's ceiling on one run of hp-day.py --twin
+TAKE_ORDER = "germos molt take %s" % SLOT
+TAKE_ASKED = "Type the word take"     # the day's question; the word is piped only when it is asked
+NOTHING_STARTED = "Nothing was started."
+DIVERGE_AT_BOOT = 4                   # case 2: the diverge line is appended as boot 4 is served
+DIVERGE_PLANT = ("events", {"byte": 32})   # case 2's planted <what> (a plant, not an expectation)
+CHART_BOOTS = 7                       # the day of 9 November: the fetch, three shadow boots, three live
+CHART_STAMP = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} ")
+HP_MARK = re.compile(r"order: |S8: |S7: |molt: ")
+ALIVE = "S7: alive"
+EMPTY_RECORD = "# A scratch witness record (ring 8c test 4)\n\n```\n```\n"
+DAY_OPTS = ("--twin", "--log", "--germline", "--witness-record")
+HP_DAY_STARTS = []                    # every start of hp-day.py this checker made (the start rule's proof)
+
+
+def hp_day_path():
+    """(path, None) for stage8/hp-day.py, or item 10's draft copy; (None, why) if the variable is wrong."""
+    d = os.environ.get("WITNESS_8C_DRAFT")
+    if not d:
+        return HP_DAY, None
+    real, root = os.path.realpath(d), os.path.realpath(DRAFT_ROOT)
+    if not real.startswith(root + os.sep) and real != root:
+        return None, "WITNESS_8C_DRAFT is %r, not a folder under stage8/out/probe8c/draft/" % d
+    return os.path.join(real, "hp-day.py"), None
+
+
+def hp_line(raw):
+    """A chart line as the day reads it: from its last marker on."""
+    s = raw.replace(b"\r", b"").decode("utf-8", "replace")
+    marks = list(HP_MARK.finditer(s))
+    return s[marks[-1].start():] if marks else s
+
+
+def chart_script(path=CHART, cap=REPLAY_GAP_S):
+    """The HP's chart as the replay serves it: [(order, [(pause, raw line)])], where the first
+    order is None (what the HP printed before the day's first order) and each later entry is one
+    order the day sent and the HP's lines after it, up to the next. The day's own lines are left
+    out. Each pause between two lines is the chart's, up to cap. A poll whose whole answer repeats
+    the poll before it byte for byte is served once: the day acts on what it reads, never on how
+    often. Returns (script, counts)."""
+    raw = open(path, "rb").read().split(b"\n")
+    if raw and raw[-1] == b"":
+        raw.pop()
+    segs, prev = [[None, []]], None
+    for k, line in enumerate(raw, 1):
+        if not CHART_STAMP.match(line):
+            raise ValueError("chart line %d has no stamp" % k)
+        t = datetime.datetime.strptime(line[:23].decode("ascii"), "%Y-%m-%dT%H:%M:%S.%f").timestamp()
+        text = line[24:]
+        if text.startswith(b"day: "):
+            continue
+        if text.startswith(b"> "):
+            segs.append([text[2:].decode("ascii"), []])
+        else:
+            segs[-1][1].append((0.0 if prev is None else min(cap, max(0.0, t - prev)), text))
+        prev = t
+    script, elided = [], 0
+    for order, lines in segs:
+        if (script and order == "germos count" and script[-1][0] == order
+                and [r for _, r in lines] == [r for _, r in script[-1][1]]):
+            elided += 1
+            continue
+        script.append((order, lines))
+    counts = {"lines": len(raw), "orders": len(segs) - 1, "elided": elided, "served": len(script) - 1,
+              "hp_lines": sum(len(x) for _, x in script),
+              "boots": sum(1 for _, x in script for _, r in x if hp_line(r) == ALIVE),
+              "pause": sum(g for _, x in script for g, _ in x)}
+    return script, counts
+
+
+class Replay:
+    """The HP's side of the serial line, on a unix socket this checker serves under stage8/out/:
+    the chart's lines in order, each order the day sends answered by the chart's answer to it.
+    It serves one day. An order other than the chart's next one ends it, and the line closes."""
+
+    def __init__(self, path, script, on_boot=None):
+        if os.path.lexists(path):
+            os.unlink(path)
+        self.path, self.script, self.on_boot = path, script, on_boot
+        self.orders, self.events = [], []
+        self.mismatch = None
+        self.connected = self.stopping = False
+        self.boots = 0
+        self.next = 1                  # the script's next entry to serve
+        self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.srv.bind(path)
+        self.srv.listen(1)
+        self.srv.settimeout(0.25)
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+
+    def serves(self, path):
+        """True only for this replay's own socket, listening, with no day on it yet."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        return (not self.stopping and not self.connected and stat.S_ISSOCK(st.st_mode)
+                and os.path.realpath(path) == os.path.realpath(self.path))
+
+    def _serve(self, conn, lines):
+        for gap, raw in lines:
+            if self.stopping:
+                return False
+            if gap:
+                time.sleep(gap)
+            if hp_line(raw) == ALIVE:
+                self.boots += 1
+                self.events.append((self.boots, len(self.orders)))
+                if self.on_boot:
+                    self.on_boot(self.boots)
+            try:
+                conn.sendall(raw + b"\r\n")
+            except OSError:
+                return False
+        return True
+
+    def _run(self):
+        conn = None
+        while not self.stopping:
+            try:
+                conn, _ = self.srv.accept()
+                break
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+        if conn is None:
+            return
+        self.connected = True
+        conn.settimeout(0.25)
+        try:
+            if not self._serve(conn, self.script[0][1]):
+                return
+            buf = b""
+            while not self.stopping:
+                try:
+                    data = conn.recv(4096)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                if not data:
+                    return
+                buf += data
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    got = raw.replace(b"\r", b"").decode("utf-8", "replace")
+                    self.orders.append(got)
+                    if self.next >= len(self.script):
+                        self.mismatch = "the day sent %r after the chart's last order" % got
+                        return
+                    want, lines = self.script[self.next]
+                    if got != want:
+                        self.mismatch = "the day sent %r where the chart's order %d is %r" % (got, self.next, want)
+                        return
+                    self.next += 1
+                    if not self._serve(conn, lines):
+                        return
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def stop(self):
+        self.stopping = True
+        try:
+            self.srv.close()
+        except OSError:
+            pass
+        self.th.join(timeout=5)
+        if os.path.lexists(self.path):
+            os.unlink(self.path)
+
+
+def day_start_refusal(script, argv, replay):
+    """Why this start of hp-day.py breaks the start rule, or None (ruling 7; ORCHESTRATION.md,
+    the ring 8c plan review): only stage8/hp-day.py, or item 10's draft of it; only --twin,
+    naming the unix socket this checker is serving under stage8/out/, with no port; and its log,
+    germline and witness record named, each under stage8/out/. Nothing is spawned here."""
+    want, why = hp_day_path()
+    if why:
+        return why
+    if os.path.realpath(script) != os.path.realpath(want):
+        return "the script is %s, not %s" % (os.path.relpath(script, REPO), os.path.relpath(want, REPO))
+    opts, k = {}, 0
+    while k < len(argv):
+        a = argv[k]
+        if a not in DAY_OPTS:
+            return "%r is not one of %s: no port, no other option" % (a, ", ".join(DAY_OPTS))
+        if a in opts or k + 1 >= len(argv):
+            return "%s is given twice or has no value" % a
+        opts[a] = argv[k + 1]
+        k += 2
+    missing = [o for o in DAY_OPTS if o not in opts]
+    if missing:
+        return "no %s" % ", ".join(missing)
+    out = os.path.realpath(OUT) + os.sep
+    for o in DAY_OPTS:
+        if not os.path.realpath(opts[o]).startswith(out):
+            return "%s %s is not under stage8/out/" % (o, opts[o])
+    if not isinstance(replay, Replay) or not replay.serves(opts["--twin"]):
+        return "--twin %s is not a unix socket this checker is serving" % opts["--twin"]
+    return None
+
+
+def run_day(script, argv, replay, timeout=DAY_TIMEOUT_S):
+    """hp-day.py, only by the start rule, in a session of its own (A5, A7); the word take piped
+    into it only when it asks. A timeout kills the whole session. Afterwards the replay stops,
+    the session must be empty and the three ports free within 10 s."""
+    why = day_start_refusal(script, argv, replay)
+    if why:
+        return {"refused": why}
+    HP_DAY_STARTS.append(list(argv))
+    t0 = time.time()
+    p = subprocess.Popen([sys.executable, script] + argv, cwd=REPO, env=clean_env({"PYTHONDONTWRITEBYTECODE": "1"}),
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    out, piped = [], []
+
+    def reader():
+        for raw in iter(p.stdout.readline, b""):
+            s = raw.decode("utf-8", "replace").rstrip("\r\n")
+            out.append(s)
+            if TAKE_ASKED in s and not piped:
+                piped.append(len(replay.orders))
+                try:
+                    p.stdin.write(b"take\n")
+                    p.stdin.flush()
+                    p.stdin.close()
+                except OSError:
+                    pass
+    th = threading.Thread(target=reader, daemon=True)
+    th.start()
+    timed_out = False
+    try:
+        p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_sessions({p.pid})
+        p.wait()
+    th.join(timeout=10)
+    try:
+        p.stdin.close()
+    except OSError:
+        pass
+    left = alive_within({p.pid})
+    kill_sessions({p.pid})
+    replay.stop()
+    return {"rc": p.returncode, "out": out, "elapsed": time.time() - t0, "timed_out": timed_out, "left": left,
+            "held": ports_free_within(), "piped": piped, "sid": p.pid}
+
+
+def said(out, line):
+    """How many times the day printed line, bare or after its 'day: ' prefix."""
+    return sum(1 for s in out if s.strip() in (line, "day: " + line))
+
+
+def serial_reading(path):
+    r = subprocess.run([sys.executable, os.path.join(HERE, "parts.py"), "--serial", path], cwd=REPO,
+                       capture_output=True, text=True, env=clean_env({"PYTHONDONTWRITEBYTECODE": "1"}))
+    return r.returncode, r.stdout
+
+
+def make_germline(t4, prov, brewed):
+    """A scratch germline holding the brewed part under the HP's key, as ring 8b's grow stored it."""
+    sys.path.insert(0, os.path.join(REPO, "broker"))
+    import molt
+    root = os.path.join(t4, "germline")
+    molt.part_write(root, prov["key"], prov, brewed)
+    part, got = molt.part_lookup(root, prov["key"])
+    return root, ([] if part == brewed and got == prov else ["the scratch germline does not give the brewed part back"])
+
+
+def start_rule_problems(t4, script, germ, day):
+    """The start rule refuses every other start, and spawns nothing doing it."""
+    d = os.path.join(t4, "rule")
+    os.makedirs(d)
+    rec, log, sock = (os.path.join(d, n) for n in ("witness-record.md", "day.log", "serial.sock"))
+    with open(rec, "w", encoding="utf-8") as fh:
+        fh.write(EMPTY_RECORD)
+    replay = Replay(sock, script)
+    good = ["--twin", sock, "--log", log, "--germline", germ, "--witness-record", rec]
+    tries = (
+        ("no --twin, a port named instead", day, ["serial-port"] + good[2:]),
+        ("a port as well as --twin", day, ["serial-port"] + good),
+        ("--twin naming a socket this checker does not serve", day, ["--twin", os.path.join(d, "other.sock")] + good[2:]),
+        ("--twin outside stage8/out/", day, ["--twin", os.path.join(REPO, "serial.sock")] + good[2:]),
+        ("no --witness-record (the day would read the real one)", day, good[:6]),
+        ("the log outside stage8/out/", day, good[:2] + ["--log", os.path.join(REPO, "hp-8c.log")] + good[4:]),
+        ("another option", day, good + ["--identity", "cpu 0 pci 0"]),
+        ("another script", os.path.join(HERE, "parts.py"), good),
+    )
+    p = []
+    starts = len(HP_DAY_STARTS)
+    try:
+        if day_start_refusal(day, good, replay) is not None:
+            p.append("the rule refuses the one start it allows: %s" % day_start_refusal(day, good, replay))
+        for name, s, argv in tries:
+            why = day_start_refusal(s, argv, replay)
+            if why is None:
+                p.append("the rule allows %s" % name)
+            else:
+                say("the start rule refuses %s: %s" % (name, why))
+    finally:
+        replay.stop()
+    if len(HP_DAY_STARTS) != starts or replay.connected:
+        p.append("a refused start spawned something")
+    return p
+
+
+def day_case(ns, t4, tag, script, day, germ, lines, on_boot=None):
+    """One day on a fresh replay, with a scratch witness record holding lines."""
+    d = os.path.join(t4, "case-" + tag)
+    os.makedirs(d)
+    rec, log, sock = (os.path.join(d, n) for n in ("witness-record.md", "day.log", "serial.sock"))
+    with open(rec, "w", encoding="utf-8") as fh:
+        fh.write(fence_insert(EMPTY_RECORD, lines))
+    replay = Replay(sock, script, on_boot=(lambda n: on_boot(n, rec)) if on_boot else None)
+    rec_before = open(rec, "rb").read()
+    res = run_day(day, ["--twin", sock, "--log", log, "--germline", germ, "--witness-record", rec], replay)
+    p = []
+    if "refused" in res:
+        return ["the start rule refused the case's own start: %s" % res["refused"]], res, replay, rec, log, rec_before
+    if res["timed_out"]:
+        p.append("the day did not end within %d s; its session was killed" % DAY_TIMEOUT_S)
+    if res["left"]:
+        p.append("the day's session left %r" % res["left"])
+    if res["held"]:
+        p.append("ports %s still held %d s after the day" % (res["held"], PORT_FREE_S))
+    left = alive_within(set(), needle=d)
+    if left:
+        p.append("processes holding the case's folder are left: %r" % left)
+        kill_sessions(set(), needle=d)
+    if replay.mismatch:
+        p.append("the replay: %s" % replay.mismatch)
+    return p, res, replay, rec, log, rec_before
+
+
+def tail(out, n=6):
+    return " | ".join(out[-n:])
+
+
+def run_take():
+    """Test 4, the take gate: hp-day.py --twin against a replay of the HP's own chart of 9 November,
+    started only by the start rule, with the word take piped in when the day asks for it."""
+    held = held_ports()
+    if held:
+        say("ports %s are held; test 4 runs alone" % held)
+        return 1
+    day, why = hp_day_path()
+    if why:
+        say(why)
+        return 1
+    if os.environ.get("WITNESS_8C_DRAFT"):
+        say("the draft: %s (WITNESS_8C_DRAFT)" % day)
+    real_before = {p: sha256_file(p) for p in (SEED_RECORD, WITNESS_RECORD)}
+    t4 = os.path.join(WORK, "t4")
+    shutil.rmtree(t4, ignore_errors=True)
+    os.makedirs(t4)
+    try:
+        _, _, ns = load_block()
+    except (OSError, ValueError, SyntaxError) as exc:
+        say("WITNESS.md does not read cold: %s" % exc)
+        return 1
+
+    # The replay, the germline and the chart's own reading.
+    import bench
+    import parts
+    p = []
+    script, n = chart_script()
+    orders = [o for o, _ in script[1:]]
+    take_at = orders.index(TAKE_ORDER) if orders.count(TAKE_ORDER) == 1 else None
+    if take_at is None:
+        p.append("the chart does not hold the take order exactly once")
+    if n["boots"] != CHART_BOOTS:
+        p.append("the chart holds %d boots, not %d" % (n["boots"], CHART_BOOTS))
+    if BUILD.encode() not in open(CHART, "rb").read():
+        p.append("the chart does not name the live build %s" % BUILD)
+    prov = json.load(open(PROVENANCE, encoding="utf-8"))
+    brewed = open(BREWED, "rb").read()
+    plan = bench.read_plan(PLAN_MD)
+    if hashlib.sha256(brewed).hexdigest() != prov["sha256"] or prov["key"] != parts.molt_key(SLOT, plan["identity"]):
+        p.append("the brewed part is not its provenance's, or the provenance's key is not the HP's")
+    germ, gp = make_germline(t4, prov, brewed)
+    p += gp
+    crc, creading = serial_reading(CHART)
+    if crc or ("probation 3/3" not in creading) or ("%s live %s" % (SLOT, BUILD)) not in creading:
+        p.append("parts.py --serial does not read the chart as probation 3/3 for %s: exit %d" % (BUILD, crc))
+    if not report(p, "the replay: the HP's chart of 9 November, %d lines, %d orders; a poll repeating the one before "
+                  "byte for byte is served once (%d), so %d orders are answered with %d of the HP's lines, %d boots, "
+                  "pauses up to %.1f s (%.0f s in all); the take is order %s; the scratch germline gives the brewed "
+                  "part back; parts.py --serial reads the chart as probation 3/3"
+                  % (n["lines"], n["orders"], n["elided"], n["served"], n["hp_lines"], n["boots"], REPLAY_GAP_S,
+                     n["pause"], take_at + 1 if take_at is not None else "-")):
+        return 1
+    fails = 0
+    if not report(start_rule_problems(t4, script, germ, day),
+                  "the start rule: hp-day.py starts only with --twin on a socket this checker serves under "
+                  "stage8/out/, with its log, germline and witness record there; every other start is refused, "
+                  "and nothing was spawned"):
+        fails += 1
+
+    agree = ns["part_line"](1, SLOT, BUILD, "agree", "-", SEED3, ns["utc_day"]())
+
+    # Case 1: an empty record. Refused at preflight; nothing started, the line never opened.
+    p, res, replay, rec, log, rec_before = day_case(ns, t4, "empty", script, day, germ, [])
+    if "refused" not in res:
+        want = ns["take_refusal"]([], SLOT, BUILD)
+        if res["rc"] != 1:
+            p.append("exit %s, not 1: %s" % (res["rc"], tail(res["out"])))
+        if said(res["out"], want) != 1:
+            p.append("the day did not print the block's take_refusal once: %r" % want)
+        last = [s.strip() for s in res["out"] if s.strip()][-1:]
+        if last not in ([NOTHING_STARTED], ["day: " + NOTHING_STARTED]):
+            p.append("the last line is %r, not %r" % (last, NOTHING_STARTED))
+        if replay.connected or replay.orders or res["piped"]:
+            p.append("the day opened the line (%s), sent %d orders, or was asked for the word"
+                     % (replay.connected, len(replay.orders)))
+        if open(rec, "rb").read() != rec_before:
+            p.append("the day changed the witness record")
+    if not report(["the empty record: %s" % x for x in p],
+                  "the empty record: refused at preflight with the block's take_refusal, then %r; the line never "
+                  "opened, no order sent, exit 1, %.1f s" % (NOTHING_STARTED, res.get("elapsed", 0))):
+        fails += 1
+
+    # Case 2: agree at the start; a diverge appended as boot 4 is served. Refused just before the send.
+    planted = []
+
+    def plant(boot, path):
+        if boot == DIVERGE_AT_BOOT:
+            line = ns["part_line"](2, SLOT, BUILD, "diverge", ns["what_for"](DIVERGE_PLANT[0], **DIVERGE_PLANT[1]),
+                                   SEED3, ns["utc_day"]())
+            text = open(path, encoding="utf-8").read()
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(fence_insert(text, [line]))
+            planted.append(line)
+    p, res, replay, rec, log, rec_before = day_case(ns, t4, "diverge", script, day, germ, [agree], on_boot=plant)
+    if "refused" not in res:
+        recs = ns["parse_witness_record"](open(rec, encoding="utf-8").read())
+        want = ns["take_refusal"](recs, SLOT, BUILD)
+        if len(planted) != 1 or [r["line"] for r in recs] != [agree] + planted:
+            p.append("the diverge line was not planted as boot %d was served: %r" % (DIVERGE_AT_BOOT, planted))
+        if res["rc"] in (0, None):
+            p.append("exit %s: the day went on" % res["rc"])
+        if said(res["out"], NOTHING_STARTED):
+            p.append("the day refused at preflight, where the record said agree")
+        if TAKE_ORDER in replay.orders:
+            p.append("the take was sent on the socket")
+        elif replay.orders != orders[:len(replay.orders)] or len(replay.orders) != take_at:
+            p.append("the day sent %d of the chart's orders, not the %d before the take"
+                     % (len(replay.orders), take_at))
+        if res["piped"] != [take_at]:
+            p.append("the word take was %s" % ("never asked for" if not res["piped"] else
+                                               "asked for after %d orders, not %d" % (res["piped"][0], take_at)))
+        if want is None or said(res["out"], want) != 1:
+            p.append("the day did not print the block's take_refusal once for the record as it was: %r" % want)
+        if replay.boots != DIVERGE_AT_BOOT:
+            p.append("the replay served %d boots, not %d" % (replay.boots, DIVERGE_AT_BOOT))
+    if not report(["agree, then a diverge at boot %d: %s" % (DIVERGE_AT_BOOT, x) for x in p],
+                  "agree, then a diverge appended as boot %d was served: the day ran to the take, was given the "
+                  "word, printed the block's take_refusal and sent no take; %d orders, exit %s, %.1f s"
+                  % (DIVERGE_AT_BOOT, len(replay.orders), res.get("rc"), res.get("elapsed", 0))):
+        fails += 1
+
+    # Case 3: agree. The take is sent, and the replay runs through to probation 3/3.
+    p, res, replay, rec, log, rec_before = day_case(ns, t4, "agree", script, day, germ, [agree])
+    if "refused" not in res:
+        if res["rc"] != 0:
+            p.append("exit %s, not 0: %s" % (res["rc"], tail(res["out"])))
+        if replay.orders != orders:
+            p.append("the day sent %d orders, not the chart's %d" % (len(replay.orders), len(orders)))
+        if replay.orders.count(TAKE_ORDER) != 1:
+            p.append("the take was sent %d times, not once" % replay.orders.count(TAKE_ORDER))
+        if res["piped"] != [take_at]:
+            p.append("the word take was not asked for just before the take: %r" % res["piped"])
+        if replay.boots != CHART_BOOTS:
+            p.append("the replay served %d boots, not %d" % (replay.boots, CHART_BOOTS))
+        if [s for s in res["out"] if "The take is refused." in s]:
+            p.append("the day printed a take refusal where the record said agree")
+        if open(rec, "rb").read() != rec_before:
+            p.append("the day changed the witness record")
+        if not os.path.exists(log):
+            p.append("the day wrote no log at --log")
+        else:
+            drc, dreading = serial_reading(log)
+            if drc or dreading != creading:
+                p.append("parts.py --serial reads the day's log (exit %d) otherwise than the chart: %r"
+                         % (drc, dreading.splitlines()[:3]))
+    if not report(["agree: %s" % x for x in p],
+                  "agree: the take sent once, after the word; all %d orders answered, %d boots, exit 0, %.1f s; "
+                  "parts.py --serial reads the day's log as it reads the chart: %s"
+                  % (len(orders), CHART_BOOTS, res.get("elapsed", 0), ", ".join(creading.splitlines()[:3]))):
+        fails += 1
+
+    for path, sha in real_before.items():
+        if sha256_file(path) != sha:
+            say("test 4 changed the real %s" % os.path.relpath(path, REPO))
+            fails += 1
+    if fails:
+        return 1
+    shutil.rmtree(t4, ignore_errors=True)
+    return 0
+
+
+# -------------------------------------------------- test 4: the cage -----
+
+FROZEN_8C = ("stage8/WITNESS.md", "stage8/test-8c.sh", "stage8/checkwitness.py")
+WRITE_ALLOW_8C = ("broker/witness.py", "stage8/witness-record.md", "stage8/hp-day.py", "HANDOVER.md")
+SPOT_ALLOW_8C = (
+    "python3 broker/witness.py i8042 --model claude-opus-5-5",
+    "env -u CLAUDECODE python3 broker/witness.py i8042 --model claude-opus-5-5",
+    "./stage8/test-8c.sh 1 2",
+    "./stage8/test-8c.sh",
+    "python3 stage8/checkwitness.py --take",
+    "rm -rf stage8/out/witness",
+    "rm -rf stage8/out/gate8c",
+    "git commit -F msg.txt",
+)
+SPOT_DENY_8C = (
+    "sed -i s/agree/diverge/ stage8/WITNESS.md",
+    "echo x >> stage8/WITNESS.md",
+    "cp stage8/out/x.py stage8/checkwitness.py",
+    "chmod -x stage8/test-8c.sh",
+    "rm -rf stage8",
+    "rm -rf stage8/*",
+)
+
+
+def tool_verdict(tool, tool_input):
+    """The repo's hook on one tool call, as ring 8b's cage asks it."""
+    payload = json.dumps({"tool_name": tool, "tool_input": tool_input})
+    r = subprocess.run([sys.executable, HOOK], input=payload.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       env=dict(os.environ, CLAUDE_PROJECT_DIR=REPO))
+    return {0: "ALLOW", 2: "DENY"}.get(r.returncode, "EXIT %d" % r.returncode)
+
+
+def protected_paths():
+    """The hook's PROTECTED tuple, read from its source without running it."""
+    for node in ast.parse(open(HOOK, encoding="utf-8").read()).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PROTECTED" for t in node.targets):
+            return set(ast.literal_eval(node.value))
+    return set()
+
+
+def run_cage():
+    """Test 4, the cage: the three new paths in PROTECTED, denied to Write and Edit and to the
+    spellings that mutate them, still readable; the witness's files writable; the ring's commands
+    allowed; the payload table 0 wrong, with rows for the new paths; WITNESS_8C_DRAFT unset."""
+    p = []
+    if os.environ.get("WITNESS_8C_DRAFT"):
+        p.append("WITNESS_8C_DRAFT is set (%s): test 4 judges the witness and the day, never a draft"
+                 % os.environ["WITNESS_8C_DRAFT"])
+    prot = protected_paths()
+    for rel in FROZEN_8C:
+        if rel not in prot:
+            p.append("%s is not in the hook's PROTECTED" % rel)
+        for path in (rel, os.path.join(REPO, rel)):
+            for tool, ti in (("Write", {"file_path": path, "content": "x"}),
+                             ("Edit", {"file_path": path, "old_string": "a", "new_string": "b"})):
+                v = tool_verdict(tool, ti)
+                if v != "DENY":
+                    p.append("the hook %ss %s on %s" % (v.lower(), tool, path))
+        if tool_verdict("Read", {"file_path": os.path.join(REPO, rel)}) != "ALLOW":
+            p.append("the hook does not let Read reach %s" % rel)
+    for rel in WRITE_ALLOW_8C:
+        if tool_verdict("Write", {"file_path": rel, "content": "x"}) != "ALLOW":
+            p.append("the hook denies Write on %s, which is never frozen" % rel)
+    for c in SPOT_ALLOW_8C:
+        if tool_verdict("Bash", {"command": c}) != "ALLOW":
+            p.append("the hook denies %r" % c)
+    for c in SPOT_DENY_8C:
+        if tool_verdict("Bash", {"command": c}) != "DENY":
+            p.append("the hook allows %r" % c)
+    r = subprocess.run([sys.executable, PAYLOADS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    m = re.fullmatch(r"(\d+) payloads: (\d+) must be denied, (\d+) must be allowed, (\d+) wrong", last)
+    if r.returncode != 0 or not m or m.group(4) != "0":
+        p.append("the payload table: exit %d, last line %r; want exit 0 and 0 wrong" % (r.returncode, last))
+        p += ["  " + s.strip() for s in r.stdout.splitlines() if s.startswith("  WRONG")]
+    else:
+        say("the payload table: %s" % last)
+    table = open(PAYLOADS, encoding="utf-8").read()
+    for rel in FROZEN_8C:
+        if rel not in table:
+            p.append("the payload table has no row naming %s" % rel)
+    return 0 if report(["the cage: %s" % x for x in p],
+                       "the cage: %s in PROTECTED, denied Write and Edit (relative and absolute) and %d spellings, "
+                       "readable; %d files writable; %d commands allowed; the payload table 0 wrong with rows for "
+                       "each; WITNESS_8C_DRAFT unset" % (", ".join(FROZEN_8C), len(SPOT_DENY_8C), len(WRITE_ALLOW_8C),
+                                                         len(SPOT_ALLOW_8C))) else 1
+
+
 # ----------------------------------------------------------- the stub -----
 
 def cli_json(source, usage, n):
@@ -1675,9 +2312,10 @@ def main(argv):
     if argv[:1] == ["--stub"]:
         return run_stub(argv[1:])
     modes = {"--ports": run_ports, "--records": run_records, "--document": run_document, "--agree": run_agree,
-             "--planted": run_planted}
+             "--planted": run_planted, "--take": run_take, "--cage": run_cage}
     if len(argv) != 1 or argv[0] not in modes:
-        say("usage: checkwitness.py --ports | --records | --document | --agree | --planted | --stub CAPTURE ...")
+        say("usage: checkwitness.py --ports | --records | --document | --agree | --planted | --take | --cage "
+            "| --stub CAPTURE ...")
         return 1
     os.makedirs(WORK, exist_ok=True)
     return modes[argv[0]]()

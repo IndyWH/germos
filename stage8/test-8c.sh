@@ -18,7 +18,9 @@
 # Mock and stub only: the regrow is `python3 stage8/checkwitness.py --stub`,
 # which spends nothing. This gate never spends a token and never needs the
 # internet. It refuses to run at all while anything is listening on 9999,
-# 9998 or 9997, and it runs alone.
+# 9998 or 9997, and it runs alone. Test 4 starts stage8/hp-day.py only with
+# --twin, on a unix socket under stage8/out/ that the checker serves itself
+# with a replay of the HP's chart; never a serial port, never 9995.
 #
 # The real stage8/witness-record.md and stage8/seed-record.md must be byte
 # for byte unchanged by any run of it. A passing test removes its workspaces
@@ -88,10 +90,24 @@ for n in $want; do
     3) one 3 "The planted divergences: (a) a map swap, (b) a planted median, (c) jmp \$ at init, (d) a late drop, (e) slow through the stub, (f) a late drop as the regrow, (g) a seed line with a wrong hash" --planted ;;
     4)
       ran="$ran $n"
-      echo "Test $n - not written yet (plan item 9)"
-      echo "8c test $n: FAIL (0 s)"
+      echo "Test 4 - The take gate, the cage and the regressions: hp-day.py --twin on a replay of the HP's chart (an empty record, a diverge at boot 4, agree), started only by the start rule; the new frozen paths and the payload table; then ring 8b's whole gate (8t, 8a, 7d, 7c, 7b and 7a inside it)"
+      t0=$(date +%s)
+      t4=0
+      python3 "$CHECK" --take || t4=1
+      python3 "$CHECK" --cage || t4=1
+      if [ "$t4" -eq 0 ]; then
+        echo "    --- ./stage8/test-8b.sh ---"
+        "$REPO/stage8/test-8b.sh" || t4=1
+      else
+        echo "    ring 8b's gate is not run: the take gate or the cage failed"
+      fi
+      if [ "$t4" -eq 0 ]; then
+        echo "8c test 4: PASS ($(( $(date +%s) - t0 )) s)"
+      else
+        echo "8c test 4: FAIL ($(( $(date +%s) - t0 )) s)"
+        fails=$((fails + 1))
+      fi
       echo
-      fails=$((fails + 1))
       ;;
     *)
       ran="$ran $n"
