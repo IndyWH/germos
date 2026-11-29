@@ -25,6 +25,13 @@ correct it". Item 5 may now run.
   whole group on a timeout, and the ten-second port rule applies after those runs too.
 - **A6 (the budget case).** Test 1's budget case also checks the log shows the rehearsal had started before
   `no verdict budget`, so the group kill is really exercised.
+- **A7 (the kill, from item 3's probe 3.9, 29 November 2026).** GNU `timeout` moves itself and QEMU into a
+  process group of their own, so `os.killpg` on a step's group leaves them running. Each witness step starts in a
+  session of its own (`start_new_session=True`), and a timeout or failure kills every process in that session
+  (`pkill -KILL -s <sid>`, or the same by reading `/proc/*/stat`), then the ten-second port rule applies. Test 1's
+  budget case shows no process of the step's session left.
+- **A8 (the workspace's bytecode, from probe 3.4).** Every Python step in a witness workspace runs with
+  `PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` is left in `tree/`; the clean check stays strict.
 - **On the plan's questions:** Q2 agreed (fails safe), with a worked recovery example (agree, a seed-form line,
   agree gives yes), the parser refusing a part-form line whose slot is `seed`, and the undo decision inside the
   frozen block so test 3(g) checks "no undo line". Q3 agreed: keep the stop; choose the drop point from a run with
