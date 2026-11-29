@@ -32,6 +32,11 @@ correct it". Item 5 may now run.
   budget case shows no process of the step's session left.
 - **A8 (the workspace's bytecode, from probe 3.4).** Every Python step in a witness workspace runs with
   `PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` is left in `tree/`; the clean check stays strict.
+- **A9 (from the reviewer of item 4, 29 November 2026; done in item 13, the watched-tool stop then covers it).**
+  `json_shape` exits 0 only when the usage is there too, as its docstring says. `grow_part`'s `nasm` call gets a
+  timeout and a try/except, so a missing or hung assembler returns a refusal string instead of raising or hanging
+  ("Never an exception"). Item 4's deviation is accepted on record: usage reaches the caller through `on_round`,
+  so `grow_part`'s return contract is ring 8b's.
 - **On the plan's questions:** Q2 agreed (fails safe), with a worked recovery example (agree, a seed-form line,
   agree gives yes), the parser refusing a part-form line whose slot is `seed`, and the undo decision inside the
   frozen block so test 3(g) checks "no undo line". Q3 agreed: keep the stop; choose the drop point from a run with
