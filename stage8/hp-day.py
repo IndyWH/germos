@@ -17,10 +17,13 @@ no backend: broker/molt.py --collect only serves the germline.
 
 Ring 8c's take gate (stage8/plan-8c.md, item 14; WITNESS.md, "The take
 gate"): the take is refused unless the witness record says agree for the
-build, at preflight and again just before germos molt take is sent. The
+build, at preflight and again just before every send of germos molt take,
+a re-send after busy, a garbled answer or silence included (item 14b). The
 rules are WITNESS.md's own Python block, executed here into a dict of this
-program's own; broker/witness.py is never imported or run. --witness-record
-names the record (by default the block's WITNESS_RECORD, in this repo).
+program's own; broker/witness.py is never imported or run. A WITNESS.md
+that is missing, or whose block does not load or run, stops the program in
+one plain line. --witness-record names the record (by default the block's
+WITNESS_RECORD, in this repo); another record is refused without --twin.
 """
 
 import argparse
@@ -57,19 +60,53 @@ LIVE_BOOTS = 3
 MARK = re.compile(r"order: |S8: |S7: |molt: ")
 
 
-def _witness_block():
-    """WITNESS.md's Python block, executed as this program's own definitions (ring 8c, ruling 5)."""
-    path = os.path.join(HERE, "WITNESS.md")
-    text = open(path, encoding="utf-8").read()
-    py = [b for i, b in parts._fences(parts._section(text, "Parsing it cold")) if i == "python"]
+WITNESS_MD = os.path.join(HERE, "WITNESS.md")
+W_NAMES = ("parse_witness_record", "take_allowed", "take_refusal", "undo_line")
+W = None                # WITNESS.md's block, loaded by main() before anything starts
+
+
+class BlockError(Exception):
+    """WITNESS.md's block is missing, does not load, or does not run: in plain words."""
+
+
+def _why(exc):
+    return "%s: %s" % (type(exc).__name__, exc) if str(exc) else type(exc).__name__
+
+
+def _witness_block(path):
+    """WITNESS.md's Python block, executed as this program's own definitions (ring 8c, ruling 5).
+    Every way it can fail is a BlockError, never a traceback."""
+    try:
+        text = open(path, encoding="utf-8").read()
+    except (OSError, ValueError) as exc:
+        raise BlockError("%s does not read: %s" % (os.path.relpath(path, REPO), getattr(exc, "strerror", None) or _why(exc)))
+    try:
+        py = [b for i, b in parts._fences(parts._section(text, "Parsing it cold")) if i == "python"]
+    except Exception as exc:
+        raise BlockError("its section Parsing it cold does not read: %s" % _why(exc))
     if len(py) != 1:
-        raise SystemExit("hp-day.py: WITNESS.md's Parsing it cold does not hold one python fence")
+        raise BlockError("its section Parsing it cold holds %d python fences, not one" % len(py))
     ns = {}
-    exec(compile(py[0], path, "exec"), ns)
+    try:
+        exec(compile(py[0], path, "exec"), ns)
+    except (Exception, SystemExit) as exc:
+        raise BlockError("the block does not run: %s" % _why(exc))
+    missing = [n for n in W_NAMES if not callable(ns.get(n))]
+    if not isinstance(ns.get("WITNESS_RECORD"), str):
+        missing.insert(0, "WITNESS_RECORD")
+    if missing:
+        raise BlockError("the block does not define %s" % ", ".join(missing))
     return ns
 
 
-W = _witness_block()
+def witness(name, *args):
+    """One of the block's functions; anything it raises, bar the record's ValueError, is a BlockError."""
+    try:
+        return W[name](*args)
+    except Exception as exc:
+        if name == "parse_witness_record" and isinstance(exc, ValueError):
+            raise
+        raise BlockError("%s does not run: %s" % (name, _why(exc)))
 
 
 class Stop(Exception):
@@ -195,10 +232,13 @@ class Day:
             with open(self.log_path, "a", encoding="utf-8") as fh:
                 fh.write("%s > %s\n" % (stamp(), text))
 
-    def ask(self, text):
-        """One order and its first answer; retried while unanswered."""
+    def ask(self, text, before=None):
+        """One order and its first answer; retried while unanswered. before(), when given,
+        runs just before every send of the order, the first and each retry (item 14b)."""
         for _ in range(ORDER_TRIES):
             self.answer = None
+            if before is not None:
+                before()
             self.send(text)
             end = time.time() + ANSWER_S
             while self.answer is None and time.time() < end:
@@ -207,10 +247,11 @@ class Day:
                 return self.answer
         self.stop("the HP did not answer %s" % text)
 
-    def word(self, text):
-        """A molt order: retried while the guest is busy or the line was garbled."""
+    def word(self, text, before=None):
+        """A molt order: retried while the guest is busy or the line was garbled.
+        before() is handed to ask(), so it runs just before every send."""
         while True:
-            a = self.ask(text)
+            a = self.ask(text, before)
             if a == "done":
                 return
             if a == "busy":
@@ -282,8 +323,8 @@ class Day:
                 self.say("Please stop typing on the HP. Type the word take here and press Enter.")
                 self.wait_take()
                 self.pump(1.0)
-                self.take_gate()
-                self.word("germos molt take %s" % SLOT)
+                # The take gate runs just before every send of the take, re-sends included.
+                self.word("germos molt take %s" % SLOT, before=self.take_gate)
                 self.pump(2.0)
                 if self.taken == expect:
                     break
@@ -326,19 +367,23 @@ class Day:
     def witness_records(self):
         """(records, None) for the witness record as it is now, or (None, why)."""
         try:
-            return W["parse_witness_record"](open(self.a.witness_record, encoding="utf-8").read()), None
+            return witness("parse_witness_record", open(self.a.witness_record, encoding="utf-8").read()), None
         except (OSError, ValueError) as exc:
             return None, str(exc)
 
     def take_gate(self):
-        """WITNESS.md's take gate, just before the take is sent: the record read again."""
-        recs, err = self.witness_records()
-        if err is not None:
-            self.say("The witness record does not read (%s). The take is refused." % err)
-            self.stop("the witness record does not read; no take is sent")
-        if not W["take_allowed"](recs, SLOT, self.sha):
-            self.say(W["take_refusal"](recs, SLOT, self.sha))
-            self.stop("the witness has not agreed with %s %s; no take is sent" % (SLOT, self.sha))
+        """WITNESS.md's take gate, just before each send of the take: the record read again."""
+        try:
+            recs, err = self.witness_records()
+            if err is not None:
+                self.say("The witness record does not read (%s). The take is refused." % err)
+                self.stop("the witness record does not read; no take is sent")
+            if not witness("take_allowed", recs, SLOT, self.sha):
+                self.say(witness("take_refusal", recs, SLOT, self.sha))
+                self.stop("the witness has not agreed with %s %s; no take is sent" % (SLOT, self.sha))
+        except BlockError as why:
+            self.say("WITNESS.md's block does not run (%s). The take is refused." % why)
+            self.stop("WITNESS.md's block does not run; no take is sent")
 
     def finish(self):
         r = subprocess.run([sys.executable, os.path.join(HERE, "parts.py"), "--serial", self.log_path],
@@ -383,9 +428,9 @@ class Day:
             recs, err = self.witness_records()
             if err is not None:
                 problems.append("The witness record does not read (%s). The take is refused." % err)
-            elif not W["take_allowed"](recs, SLOT, self.sha):
-                problems.append(W["take_refusal"](recs, SLOT, self.sha))
-                undo = W["undo_line"](recs, SLOT, self.sha)
+            elif not witness("take_allowed", recs, SLOT, self.sha):
+                problems.append(witness("take_refusal", recs, SLOT, self.sha))
+                undo = witness("undo_line", recs, SLOT, self.sha)
                 if undo:
                     problems.append(undo)
         if problems:
@@ -451,6 +496,13 @@ class Day:
 
 
 def main(argv):
+    global W
+    try:
+        W = _witness_block(WITNESS_MD)
+    except BlockError as why:
+        print("hp-day.py: WITNESS.md's block does not load (%s); nothing was started." % why, flush=True)
+        return 1
+    default_record = os.path.join(REPO, W["WITNESS_RECORD"])
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("port", nargs="?", default=None, help="the serial adapter, as broker/chart.py names it")
     ap.add_argument("--twin", default=None, metavar="SOCK", help="the guest's serial on this QEMU socket instead of a port")
@@ -458,14 +510,23 @@ def main(argv):
     ap.add_argument("--germline", default=os.path.join(REPO, "germline"))
     ap.add_argument("--iface", default="eno2")
     ap.add_argument("--log", default=os.path.join(OUT, "hp-8b.log"))
-    ap.add_argument("--witness-record", default=os.path.join(REPO, W["WITNESS_RECORD"]),
-                    help="the witness record the take gate reads (WITNESS.md)")
+    ap.add_argument("--witness-record", default=default_record,
+                    help="the witness record the take gate reads (WITNESS.md); another than the default only with --twin")
     args = ap.parse_args(argv)
+    if not args.twin and os.path.realpath(args.witness_record) != os.path.realpath(default_record):
+        print("hp-day.py: --witness-record %s is not the witness record %s. Another record is for the twin only "
+              "(--twin); nothing was started." % (args.witness_record, os.path.relpath(default_record, REPO)), flush=True)
+        return 1
     if not args.port and not args.twin:
         print("usage: python3 stage8/hp-day.py <serial port>", flush=True)
         return 1
     day = Day(args)
-    if not day.preflight():
+    try:
+        ready = day.preflight()
+    except BlockError as why:
+        print("hp-day.py: WITNESS.md's block does not run (%s); nothing was started." % why, flush=True)
+        return 1
+    if not ready:
         return 1
     try:
         day.start_services()
