@@ -14,6 +14,13 @@ The port is the adapter's, exactly as broker/chart.py names it; no path is
 spelled here. --twin SOCK is the proof in the twin: the guest's serial on a
 QEMU socket in place of the port. Unfrozen: a tool, not a criterion. It calls
 no backend: broker/molt.py --collect only serves the germline.
+
+Ring 8c's take gate (stage8/plan-8c.md, item 14; WITNESS.md, "The take
+gate"): the take is refused unless the witness record says agree for the
+build, at preflight and again just before germos molt take is sent. The
+rules are WITNESS.md's own Python block, executed here into a dict of this
+program's own; broker/witness.py is never imported or run. --witness-record
+names the record (by default the block's WITNESS_RECORD, in this repo).
 """
 
 import argparse
@@ -48,6 +55,21 @@ ORDER_TRIES = 3         # orders unanswered before the day stops
 SHADOW_BOOTS = 3
 LIVE_BOOTS = 3
 MARK = re.compile(r"order: |S8: |S7: |molt: ")
+
+
+def _witness_block():
+    """WITNESS.md's Python block, executed as this program's own definitions (ring 8c, ruling 5)."""
+    path = os.path.join(HERE, "WITNESS.md")
+    text = open(path, encoding="utf-8").read()
+    py = [b for i, b in parts._fences(parts._section(text, "Parsing it cold")) if i == "python"]
+    if len(py) != 1:
+        raise SystemExit("hp-day.py: WITNESS.md's Parsing it cold does not hold one python fence")
+    ns = {}
+    exec(compile(py[0], path, "exec"), ns)
+    return ns
+
+
+W = _witness_block()
 
 
 class Stop(Exception):
@@ -260,6 +282,7 @@ class Day:
                 self.say("Please stop typing on the HP. Type the word take here and press Enter.")
                 self.wait_take()
                 self.pump(1.0)
+                self.take_gate()
                 self.word("germos molt take %s" % SLOT)
                 self.pump(2.0)
                 if self.taken == expect:
@@ -299,6 +322,23 @@ class Day:
             if line.strip() == "take":
                 return
             print("Type the word take, or press Ctrl-C to stop.", flush=True)
+
+    def witness_records(self):
+        """(records, None) for the witness record as it is now, or (None, why)."""
+        try:
+            return W["parse_witness_record"](open(self.a.witness_record, encoding="utf-8").read()), None
+        except (OSError, ValueError) as exc:
+            return None, str(exc)
+
+    def take_gate(self):
+        """WITNESS.md's take gate, just before the take is sent: the record read again."""
+        recs, err = self.witness_records()
+        if err is not None:
+            self.say("The witness record does not read (%s). The take is refused." % err)
+            self.stop("the witness record does not read; no take is sent")
+        if not W["take_allowed"](recs, SLOT, self.sha):
+            self.say(W["take_refusal"](recs, SLOT, self.sha))
+            self.stop("the witness has not agreed with %s %s; no take is sent" % (SLOT, self.sha))
 
     def finish(self):
         r = subprocess.run([sys.executable, os.path.join(HERE, "parts.py"), "--serial", self.log_path],
@@ -340,6 +380,14 @@ class Day:
                 ": its finding was " + str(prov.get("verdict")) if prov else ""))
         else:
             self.sha = parts.sha16(hashlib.sha256(part).hexdigest())
+            recs, err = self.witness_records()
+            if err is not None:
+                problems.append("The witness record does not read (%s). The take is refused." % err)
+            elif not W["take_allowed"](recs, SLOT, self.sha):
+                problems.append(W["take_refusal"](recs, SLOT, self.sha))
+                undo = W["undo_line"](recs, SLOT, self.sha)
+                if undo:
+                    problems.append(undo)
         if problems:
             for p in problems:
                 print(p, flush=True)
@@ -410,6 +458,8 @@ def main(argv):
     ap.add_argument("--germline", default=os.path.join(REPO, "germline"))
     ap.add_argument("--iface", default="eno2")
     ap.add_argument("--log", default=os.path.join(OUT, "hp-8b.log"))
+    ap.add_argument("--witness-record", default=os.path.join(REPO, W["WITNESS_RECORD"]),
+                    help="the witness record the take gate reads (WITNESS.md)")
     args = ap.parse_args(argv)
     if not args.port and not args.twin:
         print("usage: python3 stage8/hp-day.py <serial port>", flush=True)
