@@ -60,7 +60,8 @@ What test 3 asks of it, besides (each planted case is one run at test 2's held-o
   then a grow step; each answer assembles, so one round line per candidate (two for (e),
   `the generic stays` stores no part; one for (f), its part stored once under
   tree/germline/, named in the log, and a second `rehearsal: PASS`), regrown/ made for (f);
-- (g): seed 3 rebuilt at tree/seed/3/, then no brewed/, no regrown/, no brewed check, no
+- (g): the record's last line, the planted seed 4, rebuilt at tree/seed/4/ (the rebuild goes
+  into tree/seed/<n>/ for the line it rebuilds; item 10), then no brewed/, no regrown/, no brewed check, no
   rehearsal or grow step; after the run take_allowed says no for the live build, which an
   earlier agree line allowed, and undo_line says nothing;
 - for (a)-(d) and (g) the stub is never called; every call it gets is json with the model.
@@ -144,15 +145,19 @@ SEED3_LINE = ("seed 3 0032884eeb0c5c86f110b673196f664a65eae24c734a9eac1387f8e1d1
               "65536 a6f78c3 2026-11-08 nasm 3.02")
 
 # Test 1's budget case: a held-out seed the brewed part matches the generic on
-# (item 3's sweep), and a budget that expires mid-rehearsal. PROVISIONAL until
-# item 10's run sets BUDGET_S; the slack is how long past it the run may last.
+# (item 3's sweep), and a budget that expires mid-rehearsal. Item 10's draft run
+# (30 November 2026) started the brewed part's rehearsal at 7.9 s and saw r-shadow
+# ok at 38.7 s, r-live1 ok at 103.3 s and its PASS at 192.3 s: 70 s falls inside
+# r-live1, about 31 s after the last boot before it and 33 s before its end. The
+# slack is how long past the budget the run may last.
 HELD_OUT_SEED_T1 = 1
-BUDGET_S = 60
+BUDGET_S = 70
 BUDGET_SLACK_S = 30
 
-# Test 2's fixed held-out seed (ruling 2): PROVISIONAL until item 10 chooses it from item
-# 3's sweep, where the brewed part and fast both match the generic and (d) and (f) are caught.
-HELD_OUT_SEED_T2 = 1
+# Test 2's fixed held-out seed (ruling 2), chosen at item 10 from item 3's sweep: at
+# 2026112900 the brewed part and fast both match the generic, and the 8,000 drop of (d) and
+# (f) is caught (at byte 7999). It is also WITNESS.md's second worked example.
+HELD_OUT_SEED_T2 = 2026112900
 SEED3 = dict(zip(("n", "sha256", "bytes", "commit"), (3, SEED3_LINE.split()[2], int(SEED3_LINE.split()[3]),
                                                        SEED3_LINE.split()[4])))
 FAST_ASM = os.path.join(HERE, "fixtures", "i8042-fast.asm")
@@ -1461,7 +1466,7 @@ def prepare_planted(t3, ns):
                       % (seed4["n"], SEED3["commit"]), "sha16": None, "kind": "seed", "args": {"--seed-record": gpath},
                       "verdict": verdict, "record": lambda n, day: ns["seed_form_line"](n, seed4, rsha, rlen, day),
                       "answers": None, "calls": 0, "rounds": [], "regrown": None, "seed_line": False,
-                      "record_lines": [agree], "take_after": False})
+                      "record_lines": [agree], "take_after": False, "seed_n": seed4["n"]})
         say("(g) %s: %s" % (cases[-1]["title"], verdict[0]))
     return cases, p
 
@@ -1521,9 +1526,9 @@ def planted_case_problems(witness, ns, t3, tar, c):
         if has["brewed"] or has["regrown"] or any(AGREE_RES["brewed"].search(s) for s in lines) or rsteps or gsteps:
             p.append("the run checked a part after the seed diverged: brewed/ %s, regrown/ %s, steps %r"
                      % (has["brewed"], has["regrown"], [n for _, n in steps]))
-        reb = os.path.join(tree, "seed", "3", "stage8", "out", "BOOTX64.EFI")
+        reb = os.path.join(tree, "seed", str(c["seed_n"]), "stage8", "out", "BOOTX64.EFI")
         if not os.path.exists(reb):
-            p.append("tree/seed/3/stage8/out/BOOTX64.EFI is not there: the seed was not rebuilt")
+            p.append("tree/seed/%d/stage8/out/BOOTX64.EFI is not there: the seed was not rebuilt" % c["seed_n"])
     elif not has["brewed"]:
         p.append("the run's folder has no brewed/")
     if kind in ("brewed", "rehearsal", "seed"):
