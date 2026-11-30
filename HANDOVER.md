@@ -5865,9 +5865,40 @@ json-shape: the result is a string of 5 characters (not printed)
 - The second run also gave `8c test 1: PASS (71 s)` on the draft and `8b gate: PASS (tests 1)`. They were not repeated, because the diff touches neither test 1 nor ring 8b.
 - No real call was made and no token was spent. The HP, the serial port and 9995 were never touched.
 
+**Item 12 (30 November 2026): `broker/witness.py`, the refusals to the brewed checks and the record.** The new file is mode 644, run as `python3 broker/witness.py`, SHA-256 `c881aef95415579b9e4346285e2010a7d357fe18959bf61dc002791d6f56f593`, 27,924 bytes.
+- **First, as its own command, `python3 stage8/checkwitness.py --cage`:** `the payload table: 2544 payloads: 1768 must be denied, 776 must be allowed, 0 wrong`. Then `the cage: stage8/WITNESS.md, stage8/test-8c.sh, stage8/checkwitness.py in PROTECTED, denied Write and Edit (relative and absolute) and 6 spellings, readable; 4 files writable; 8 commands allowed; the payload table 0 wrong with rows for each; WITNESS_8C_DRAFT unset`. The freeze is in place, and the count matches item 11's prediction.
+- **What it does.** It is item 10's draft, cut to item 12's scope:
+  - steps 1 to 5 of the design: the refusals, the workspace and clean check 1, the seed and its seed-form record, the stick, and the brewed checks (door, frozen corpus, held-out corpus, measures, rehearsal);
+  - then clean check 2, and the record.
+  - Until item 13, a run whose brewed checks all pass ends `witness: no verdict the regrow is not written yet (plan item 13)`, exit 3, and writes nothing to the record.
+- **How it runs its steps:**
+  - Every step starts in a session of its own (`start_new_session=True`) and is logged as `step <name> session <sid>` (A7).
+  - Every process in that session is SIGKILLed, found by reading `/proc/*/stat`. So is every process whose command line names the run's folder, and the match includes the trailing separator, so `witness/1` never matches `witness/12`. This happens on a timeout, on the budget, and also on any exception or interrupt during the wait (a `finally`). Then the ports must be free within 10 s.
+  - `GIT_CEILING_DIRECTORIES` is the run's folder, absolute (A2), and `PYTHONDONTWRITEBYTECODE=1` (A8) is set in every step. The tree's door and bench driver also runs with `-B`.
+  - Every git step runs at the repo root through `parts.py`'s helpers: the archive, the two records' histories, commit resolution and dates.
+- **Where things live.** `brewed/` is made before the door runs, beside `tree/`, never inside it.
+- **Frozen files.** WITNESS.md's block is executed into a dict of its own. `stage8/parts.py` and `stage8/bench.py` are imported read-only with `sys.dont_write_bytecode` set first. Nothing is written beside a frozen file, and `checkwitness.py` is never imported.
+- **The private NASM** was gone from `stage8/out/toolchain/nasm-3.02/`; only the source was there. `./stage8/mknasm.sh` rebuilt it from the placed tarball, whose SHA-256 `87336eba…b712f0d` matches the pin and `/srv/germos/inputs/`. Nothing was downloaded. It gave `NASM version 3.02 compiled on Nov 30 2026` and `mknasm: built at stage8/out/toolchain/nasm-3.02`. Both gates below ran with that `bin/` first on PATH.
+- **Test 1, alone:** `PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH ./stage8/test-8c.sh 1` gave `8c test 1: PASS (72 s)` and `8c gate: PASS (tests 1)`.
+  - All ten refusals were named, each in 0.0 to 0.1 s.
+  - In the budget case: `witness: no verdict budget after 70.3 s, the rehearsal killed after r-blank, r-fetch, r-shadow, steps seed-3, stick, door, events, held-out, rehearsal-brewed, no process of their sessions left, the ports free`.
+- **Test 3, alone:** `./stage8/test-8c.sh 3` gave `8c test 3: FAIL (510 s)` and `8c gate: FAIL (1 of tests 3)`, as the plan says for item 12.
+  - (a) `events 32` 4.1 s; (b) `measures 9 10` 8.0 s; (c) `rehearsal r-live1` 68.9 s; (d) `held-out 7999` 7.8 s; (g) `diverge seed …d650 …d651` 0.6 s; and (h) `door` 0.8 s. Each **passes**.
+  - (e) and (f) fail only on the missing regrow. Each reached the brewed part's `rehearsal: PASS` and `clean check 2: passes`, then ended `witness: no verdict the regrow is not written yet (plan item 13)`. So there is no grow step, no stub call, no round line, no regrown part and no record line. That is item 13.
+  - The failing test kept its workspace, `stage8/out/gate8c/` (1.6 GB), for diagnosis.
+- Afterwards the ports are free. `git status` shows only `broker/witness.py`, and no `__pycache__` outside the ignored ones the frozen checkers' imports leave. Neither real record changed (the gate's own check).
+- No real call was made and no token was spent. The HP, the serial port and 9995 were never touched.
+
 ## Next action
 
-**The ring 8c freeze is APPLIED (30 November 2026, by the orchestrator, ORCHESTRATION.md "Freezing a ring's
+**Ring 8c item 12 is DONE (30 November 2026): `broker/witness.py`** (the record above).
+- `8c gate: PASS (tests 1)` with `8c test 1: PASS (72 s)`.
+- Test 3 gave `8c test 3: FAIL (510 s)`, as planned. (a)-(d), (g) and (h) pass, and (e) and (f) fail only on the regrow item 13 writes.
+- The cage check first: `2544 payloads: 1768 must be denied, 776 must be allowed, 0 wrong`.
+- **Next: item 13,** the regrow, the lines, `unwitnessed` and the budget, for tests 1 to 3 green.
+- **For the item's review** (the points below): `brewed/` is made before the door, as `brewed_checks`' first line. The witness executes WITNESS.md's block into its own dict and never imports `checkwitness.py`. `WITNESS_RECORD` is resolved against the repo root through `parts.git`. A step's session is killed on any exit from its wait, not only on a timeout.
+
+Earlier — **The ring 8c freeze is APPLIED (30 November 2026, by the orchestrator, ORCHESTRATION.md "Freezing a ring's
 tests").** The reviewer (Kiln's, Opus 5.5 max) gave CONCERNS on the first proposal (`154c5bab…`; test 4 lacked a
 diverge-with-undo case and an agree-then-seed-form case), taken as amendments A10 and A11 (and the optional door
 case (h)); GO on the re-made proposal `stage8/out/probe8c/freeze/freeze-8c.md`, SHA-256
