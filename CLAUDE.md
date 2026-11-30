@@ -28,6 +28,7 @@ ruling 1, ORCHESTRATION.md), after the day's policy check.
 ./stage8/test-8a.sh      # about 43 min; ports free: 9999 9998 9997
 ./trials/test-trial2.sh  # ring 8t; about 66 min; ports free: 9999 9998 9997
 ./stage8/test-8b.sh      # about 86 min; ports free: 9999 9998 9997
+./stage8/test-8c.sh      # about 119 min; ports free: 9999 9998 9997; private NASM 3.02 first on PATH
 python3 .claude/hooks/payloads.py # the hook's table; 0 wrong or exit 1; on Kiln the gates or the owner run it
 ```
 

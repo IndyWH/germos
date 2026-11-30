@@ -266,6 +266,41 @@ PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH python3 stage8/parts.py --see
                        # every seed rebuilt; the private 3.02 from stage8/mknasm.sh
 ```
 
+## Stage 8 ring 8c
+
+```bash
+# Stage 8 ring 8c - the witness; seed 3 rebuilt, the live part checked, the part regrown
+PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH ./stage8/test-8c.sh
+                       # acceptance tests 1-4, every run appended to
+                       # stage8/out/gate-8c.log with "8c test <n>: PASS|FAIL"
+                       # lines and a last "8c gate: PASS|FAIL": WITNESS.md read
+                       # cold, ten refusals with nothing made, the budget killed
+                       # mid-rehearsal; agree on the real part with the regrow
+                       # through the stub; the planted divergences (a)-(h); the
+                       # take gate in hp-day.py --twin on a replay of the HP's
+                       # chart, the cage, the payload table, then ring 8b's whole
+                       # gate (8t, 8a, 7d, 7c, 7b and 7a inside it). Mock and
+                       # stub only, no token. Needs 9999, 9998 and 9997 free;
+                       # never touches 9995. The real stage8/witness-record.md
+                       # and seed-record.md stay byte for byte. A passing test
+                       # removes its workspaces under stage8/out/gate8c/.
+                       # About 119 min (7,154 s at ring 8c item 15): test 1
+                       # 71 s, 2 576 s, 3 711 s, 4 5,796 s.
+python3 stage8/checkwitness.py --cage   # the freeze and the payload table alone
+env -u CLAUDECODE PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH python3 broker/witness.py i8042 --model claude-opus-5-5
+                       # REAL claude -p (the regrow, at most 6 calls), after the
+                       # day's policy check; refuses an API key, a held port, a
+                       # dirty tracked tree. Works in stage8/out/witness/<n>/;
+                       # appends to stage8/out/witness.log and one line to
+                       # stage8/witness-record.md. Exit 0 agree, 1 diverge,
+                       # 2 unwitnessed, 3 no verdict. The gate's seams
+                       # (--tree-tar, --brewed, --backend-cmd, ...) are its own
+python3 stage8/hp-day.py <serial port>   # the HP's day refuses the take unless the
+                       # witness record's last line for the live build is agree
+                       # with no seed-form line after it; --witness-record FILE
+                       # only with --twin
+```
+
 ## The mock brokers
 
 ```bash
