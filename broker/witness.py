@@ -26,11 +26,13 @@ The order (the plan's design, "One witness run, in order"):
  6. clean check 2, then the regrow: tree/'s broker/molt.py --grow <slot> --output-format json
     --model <model>, with its germline, grow folder and stick all in tree/, at most the plan's
     candidates (2), each with up to 3 assembly rounds, 900 s a call, every round's tokens
-    logged apart from the candidate's verdict; `the generic stays` is
-    `unwitnessed <slot> no candidate beats in <n>` only when a candidate was really judged;
-    when every candidate ended `no candidate:` for the backend's or the host's reason (the
-    backend failed, no answer in time, could not run it, a json error), the run could not
-    finish: `no verdict` with that reason, and nothing in the record (item 15b)
+    logged apart from the candidate's verdict; exit 1 is `the generic stays` only when the
+    grow printed its own `verdict: the generic stays` line, and that is
+    `unwitnessed <slot> no candidate beats in <n>` only when every candidate it asked for was
+    really judged (by the model's answers, the size rule, the door, or the bench measured);
+    any other exit 1, a grow that asked for none, or a candidate that ended for the backend's,
+    the host's or the bench's reason, is `no verdict` with the reason, and nothing in the
+    record (items 15b and 15c; Run.grow_unfinished)
  7. the lines: the regrown part, read from tree/germline/ and copied into regrown/, through
     the frozen corpus (step lines-frozen) and the held-out corpus (step lines-held-out); a
     differential on the held-out corpus is `unwitnessed <slot> regrow differs held-out <byte>`
@@ -100,16 +102,15 @@ STEP_S = {"seed": 600, "stick": 120, "door": 60, "bench": 300, "rehearsal": 1200
 BOOT_RE = re.compile(r"rehearsal: boot (r-[a-z0-9]+)(?:, [0-9.]+ s,|:) (.*)$")
 # molt.py --grow's per-candidate lines (`candidate <n>: ...`; not the `candidate <n> round <r>:` ones).
 GROW_CAND_RE = re.compile(r"candidate ([0-9]+): (.*)$")
-# The backend's and the host's reasons for no candidate, as claude_backend.grow_part and
-# read_json_reply word them (item 15b): none of them judges a candidate.
-BACKEND_WHY_RE = re.compile(r"claude did not answer within [0-9]+ s$"
-                            r"|could not run the backend \("
-                            r"|the backend failed \(-?[0-9]+\)"
-                            r"|the backend's json did not parse$"
-                            r"|the backend's json holds no result object$"
-                            r"|the backend reported an error: "
-                            r"|could not run nasm"
-                            r"|unknown output format ")
+# Item 15c: the only `no candidate:` reasons that judge a candidate, by the model's answers:
+# a source that did not assemble in its rounds (claude_backend.grow_part), and the body's
+# size rule (molt.py's wrap_body). Every other reason (the backend's, the host's, one nobody
+# foresaw) judges nothing. A whitelist, so an unknown reason is no verdict, never a wrong one.
+JUDGED_NO_CANDIDATE_RE = re.compile(r"the source did not assemble in [0-9]+ rounds: "
+                                    r"|the body is too short to hold its three offsets$"
+                                    r"|the body's three offsets do not lie inside it: ")
+GROW_STAYS = "verdict: the generic stays"           # molt.py's own line, before its finding line
+GROW_FINDING = "grow: the finding is recorded at "
 
 # The tree's own door and bench, loaded by path in a process of its own (a step).
 DRIVER = r'''
@@ -559,7 +560,7 @@ class Run:
         if rc == 1:
             unfinished = self.grow_unfinished(lines)
             if unfinished:
-                raise NoVerdict("the regrow could not finish: %s" % unfinished)
+                raise NoVerdict(unfinished)
             raise self.part_verdict("unwitnessed", W["what_for"]("beats", n=self.plan["candidates"]))
         if rc != 0:
             raise NoVerdict("the regrow gave no verdict (exit %s)" % rc)
@@ -582,32 +583,56 @@ class Run:
 
     @staticmethod
     def grow_unfinished(lines):
-        """Item 15b: when molt.py --grow said `the generic stays` but no candidate was really
-        judged (assembled and benched, or refused by the size rule or the door), because every
-        candidate it asked for ended `candidate <n>: no candidate: <reason>` for a reason of the
-        backend's or the host's (claude_backend.grow_part and read_json_reply), the run could
-        not finish: the reasons, in plain words; so is a grow that asked for no candidate at all.
-        None when at least one candidate was judged."""
-        asked = set()
+        """After molt.py --grow exits 1: None when its `the generic stays` is a verdict, else
+        the no-verdict reason, in plain words (items 15b and 15c).
+
+        1. Exit 1 is `the generic stays` only when the grow printed its own verdict line, with
+           nothing after it but its finding line. Any other exit 1 (a traceback: a full disk,
+           an mtools failure, part_write failing) gave no verdict: the reason is its last line.
+        2. A grow that asked for no candidate gave no verdict.
+        3. Every candidate it asked for must have been judged: by the model's answers (a source
+           that did not assemble in its rounds), the body's size rule, the door, or the bench
+           measured (its `bench: corpus` line). A candidate that ended for the backend's or the
+           host's reason (could not run nasm, an unknown output format included), the bench
+           failing (`candidate <n>: the bench: ...`, bench.py's own contract), or with no
+           ending at all, judged nothing, and the run could not finish."""
+        stays = [i for i, s in enumerate(lines) if s == GROW_STAYS]
+        if not stays or not all(s.startswith(GROW_FINDING) for s in lines[stays[-1] + 1:]):
+            said = [s.strip() for s in lines if s.strip()]
+            last = said[-1].replace(REPO + os.sep, "") if said else "no output"
+            return "the regrow gave no verdict (exit 1): %s" % (last[:200] + ("..." if len(last) > 200 else ""))
+        asked = []
+        judged = set()
         why = {}
-        for s in lines:
+        current = None
+        for s in lines[:stays[-1]]:
+            if s.startswith("bench: corpus ") and current is not None:
+                judged.add(current)                    # the bench measured the current candidate
+                continue
             m = GROW_CAND_RE.match(s)
             if not m:
                 continue
             n, said = int(m.group(1)), m.group(2)
             if said == "asking":
-                asked.add(n)
-            elif said.startswith("no candidate: ") and BACKEND_WHY_RE.match(said[len("no candidate: "):]):
-                why[n] = said[len("no candidate: "):]
+                asked.append(n)
+                current = n
+            elif said.startswith("the door refused it: "):
+                judged.add(n)
+            elif said.startswith("no candidate: "):
+                if JUDGED_NO_CANDIDATE_RE.match(said[len("no candidate: "):]):
+                    judged.add(n)
+                else:
+                    why[n] = said
+            elif said.startswith("the bench: "):
+                why[n] = said
         if not asked:
-            return "it asked for no candidate"
-        if asked != set(why):
+            return "the regrow could not finish: it asked for no candidate"
+        unjudged = [n for n in asked if n not in judged]
+        if not unjudged:
             return None
-        reasons = []
-        for n in sorted(why):
-            if why[n] not in reasons:
-                reasons.append(why[n])
-        return "every candidate (%d) ended no candidate: %s" % (len(asked), "; ".join(reasons))
+        return "the regrow could not finish: %d of %d candidates not judged: %s" % (
+            len(unjudged), len(asked),
+            "; ".join("candidate %d: %s" % (n, why.get(n, "it ended without a judgement")) for n in unjudged))
 
     # -- 7: the lines, the regrown part against the generic on both corpora
     def lines(self, part):
