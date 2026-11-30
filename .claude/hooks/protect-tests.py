@@ -342,6 +342,16 @@ PROTECTED = (
     "stage8/fixtures/i8042-slow.bin",
     "stage8/fixtures/i8042-sick.asm",
     "stage8/fixtures/i8042-sick.bin",
+    # Ring 8c (stage8/plan-8c.md item 11): the witness's one text, its gate and its
+    # checker. WITNESS.md's block is executed by broker/witness.py and stage8/hp-day.py
+    # and read cold by the checker, so an editable document would be an editable
+    # verdict; the checker holds every expected value. Deliberately NOT frozen:
+    # broker/witness.py (the thing under test), stage8/hp-day.py (a watched tool, held
+    # to the block by test 4), stage8/witness-record.md (append-only by WITNESS.md's
+    # rule, and watched), stage8/plan-8c.md and stage8/spec-8c.md (paperwork).
+    "stage8/WITNESS.md",
+    "stage8/test-8c.sh",
+    "stage8/checkwitness.py",
     # 29 November 2026, the orchestrator's freeze (ORCHESTRATION.md): the builder
     # runs unattended now, so its own guards, the plan gate and the team's rules
     # are out of its reach. Only the orchestrator, outside this session, edits them.

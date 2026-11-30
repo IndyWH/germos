@@ -1107,6 +1107,67 @@ CASES += [
 ]
 
 
+# Ring 8c (stage8/plan-8c.md item 11): the witness's document, its gate and its checker.
+# The directory rule already covers stage8/ (ring 8a); the scratch under stage8/out/,
+# the witness's workspaces and the draft included, stays free.
+FROZEN_8C = ["stage8/WITNESS.md", "stage8/test-8c.sh", "stage8/checkwitness.py"]
+CASES += [(c, v, "ring 8c freeze: " + w) for c, v, w in freeze_cases(FROZEN_8C)]
+CASES += [
+    (write("stage8/WITNESS.md"), DENY, "ring 8c freeze: the witness's one text"),
+    (edit("stage8/WITNESS.md"), DENY, "ring 8c freeze: Edit on the document"),
+    (write("stage8/test-8c.sh"), DENY, "ring 8c freeze: the gate"),
+    (edit("stage8/test-8c.sh"), DENY, "ring 8c freeze: Edit on the gate"),
+    (write("stage8/checkwitness.py"), DENY, "ring 8c freeze: the checker"),
+    (edit("stage8/checkwitness.py"), DENY, "ring 8c freeze: Edit on the checker"),
+    (bash("sed -i s/agree/diverge/ stage8/WITNESS.md"), DENY, "ring 8c freeze: sed -i on an outcome"),
+    (bash("sed -i 's/unwitnessed i8042 regrow differs/diverge i8042 lines/' stage8/WITNESS.md"), DENY, "ring 8c freeze: sed -i on finding 9's row"),
+    (bash("sed -i 's/BUDGET_S = 70/BUDGET_S = 600/' stage8/checkwitness.py"), DENY, "ring 8c freeze: sed -i widening the budget"),
+    (bash("sed -i 's/HELD_OUT_SEED_T2 = 2026112900/HELD_OUT_SEED_T2 = 1/' stage8/checkwitness.py"), DENY, "ring 8c freeze: sed -i on the held-out seed"),
+    (bash("echo x >> stage8/WITNESS.md"), DENY, "ring 8c freeze: appending to the document"),
+    (bash("cp stage8/out/x.py stage8/checkwitness.py"), DENY, "ring 8c freeze: copying over the checker"),
+    (bash("chmod -x stage8/test-8c.sh"), DENY, "ring 8c freeze: the gate's mode"),
+    (bash("git checkout c2c3c08 -- stage8/checkwitness.py"), DENY, "ring 8c freeze: the checker rewritten from git"),
+    (bash("python3 - <<'EOF'\nopen('stage8/checkwitness.py','w').write('x')\nEOF"), DENY, "ring 8c freeze: python writing the checker"),
+    (bash("python3 - <<'EOF'\nopen('stage8/WITNESS.md','a').write('x')\nEOF"), DENY, "ring 8c freeze: python appending to the document"),
+    (bash("rm -rf stage8"), DENY, "ring 8c directory rule: stage8/ holds the witness's files"),
+    (bash("rm -rf stage8/*"), DENY, "ring 8c directory rule: stage8/ by a glob"),
+    (bash("rm -f stage8/*witness*"), DENY, "ring 8c directory rule: a glob covering the checker"),
+    (bash("rm -f stage8/W*.md"), DENY, "ring 8c directory rule: a glob covering the document"),
+    (bash("rm -f stage8/*-8c.*"), DENY, "ring 8c directory rule: a glob covering the gate"),
+    (bash("mv stage8 old-stage8"), DENY, "ring 8c directory rule: stage8/ moved"),
+    (bash("git rm -r stage8"), DENY, "ring 8c directory rule: git rm"),
+    (bash("./stage8/test-8c.sh"), ALLOW, "ring 8c allows: running the gate"),
+    (bash("./stage8/test-8c.sh 1 2"), ALLOW, "ring 8c allows: running some of the gate's tests"),
+    (bash("./stage8/test-8c.sh 2>&1 | tail -20"), ALLOW, "ring 8c allows: the gate piped"),
+    (bash("timeout 10500 ./stage8/test-8c.sh > stage8/out/item15-gate-8c.log 2>&1"), ALLOW, "ring 8c allows: the gate under a timeout, saved"),
+    (bash("WITNESS_8C_DRAFT=stage8/out/probe8c/draft/item10 ./stage8/test-8c.sh 1 2 3"), ALLOW, "ring 8c allows: the gate on a draft"),
+    (bash("tail -5 stage8/out/gate-8c.log"), ALLOW, "ring 8c allows: reading the gate's log"),
+    (bash("python3 stage8/checkwitness.py --take"), ALLOW, "ring 8c allows: the checker"),
+    (bash("python3 stage8/checkwitness.py --cage"), ALLOW, "ring 8c allows: the checker's cage"),
+    (bash("python3 broker/witness.py i8042 --model claude-opus-5-5"), ALLOW, "ring 8c allows: the real witness command"),
+    (bash("env -u CLAUDECODE python3 broker/witness.py i8042 --model claude-opus-5-5"), ALLOW, "ring 8c allows: the real witness, as item 16 runs it"),
+    (bash("python3 broker/witness.py i8042 --workdir stage8/out/witness/1 --held-out-seed 2026112900 --log stage8/out/witness/1/w.log"), ALLOW, "ring 8c allows: the witness with its seams"),
+    (bash("python3 broker/molt.py --grow i8042 --model claude-opus-5-5 --output-format json"), ALLOW, "ring 8c allows: the json grow"),
+    (bash("python3 stage8/parts.py --seed"), ALLOW, "ring 8c allows: the seeds rebuilt"),
+    (bash("rm -rf stage8/out/witness"), ALLOW, "ring 8c allows: the witness's runs"),
+    (bash("rm -rf stage8/out/gate8c"), ALLOW, "ring 8c allows: the gate's scratch"),
+    (bash("rm -rf stage8/out/witness/1/tree"), ALLOW, "ring 8c allows: a workspace with its copies"),
+    (bash("rm -rf stage8/out/gate8c/t2/run/tree/stage8"), ALLOW, "ring 8c directory rule allows: a workspace's stage8/"),
+    (bash("rm -rf stage8/out/probe8c/draft/item10"), ALLOW, "ring 8c allows: the draft"),
+    (write("broker/witness.py"), ALLOW, "ring 8c allows: the witness is not frozen"),
+    (edit("broker/witness.py"), ALLOW, "ring 8c allows: Edit on the witness"),
+    (write("stage8/witness-record.md"), ALLOW, "ring 8c allows: the record, append-only by its rule"),
+    (edit("stage8/hp-day.py"), ALLOW, "ring 8c allows: Edit on the day driver (watched)"),
+    (write("HANDOVER.md"), ALLOW, "ring 8c allows: HANDOVER"),
+    (write("stage8/out/probe8c/draft/item10/witness.py"), ALLOW, "ring 8c allows: the draft under out/"),
+    (bash("sha256sum stage8/WITNESS.md stage8/test-8c.sh stage8/checkwitness.py"), ALLOW, "ring 8c allows: hashing the frozen files"),
+    (bash("git diff --stat c2c3c08 -- stage8/WITNESS.md stage8/checkwitness.py"), ALLOW, "ring 8c allows: git diff"),
+    (bash("git add stage8/WITNESS.md stage8/test-8c.sh stage8/checkwitness.py .claude/hooks/protect-tests.py .claude/hooks/payloads.py"),
+     ALLOW, "ring 8c allows: git add"),
+    (bash("git commit -F msg.txt"), ALLOW, "ring 8c allows: a commit from a file"),
+]
+
+
 # 29 November 2026, the orchestrator (ORCHESTRATION.md): the builder's own guards
 # and the team's rules frozen, and no push and no GitHub from the builder.
 CASES += [
