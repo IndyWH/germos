@@ -37,6 +37,13 @@ correct it". Item 5 may now run.
   timeout and a try/except, so a missing or hung assembler returns a refusal string instead of raising or hanging
   ("Never an exception"). Item 4's deviation is accepted on record: usage reaches the caller through `on_round`,
   so `grow_part`'s return contract is ring 8b's.
+- **A10 (the freeze review of item 11, 30 November 2026).** Test 4's take cases also cover, before the freeze:
+  a part-form `diverge` for the build (refused at preflight with `take_refusal` and the block's `undo_line`, once
+  each, exit 1, the line never opened, the record unchanged) and an `agree` followed by a seed-form line (refused at
+  preflight with `take_refusal` and no undo line). Shown on item 10's draft day; the proposal is re-made with the new
+  hash; the PROTECTED lines and payload rows are unchanged.
+- **A11 (the same review, optional point taken).** Test 3 gains case (h): the brewed part with one body byte flipped
+  and the header not rehashed, expecting `witness: diverge i8042 door`, with no bench and no rehearsal run.
 - **On the plan's questions:** Q2 agreed (fails safe), with a worked recovery example (agree, a seed-form line,
   agree gives yes), the parser refusing a part-form line whose slot is `seed`, and the undo decision inside the
   frozen block so test 3(g) checks "no undo line". Q3 agreed: keep the stop; choose the drop point from a run with
