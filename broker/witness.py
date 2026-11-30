@@ -27,7 +27,10 @@ The order (the plan's design, "One witness run, in order"):
     --model <model>, with its germline, grow folder and stick all in tree/, at most the plan's
     candidates (2), each with up to 3 assembly rounds, 900 s a call, every round's tokens
     logged apart from the candidate's verdict; `the generic stays` is
-    `unwitnessed <slot> no candidate beats in <n>`
+    `unwitnessed <slot> no candidate beats in <n>` only when a candidate was really judged;
+    when every candidate ended `no candidate:` for the backend's or the host's reason (the
+    backend failed, no answer in time, could not run it, a json error), the run could not
+    finish: `no verdict` with that reason, and nothing in the record (item 15b)
  7. the lines: the regrown part, read from tree/germline/ and copied into regrown/, through
     the frozen corpus (step lines-frozen) and the held-out corpus (step lines-held-out); a
     differential on the held-out corpus is `unwitnessed <slot> regrow differs held-out <byte>`
@@ -95,6 +98,18 @@ BUDGET_S = 3600                 # 60 minutes a run, wall clock
 CALL_S = 900                    # per claude -p call, passed to molt.py --grow --timeout
 STEP_S = {"seed": 600, "stick": 120, "door": 60, "bench": 300, "rehearsal": 1200}
 BOOT_RE = re.compile(r"rehearsal: boot (r-[a-z0-9]+)(?:, [0-9.]+ s,|:) (.*)$")
+# molt.py --grow's per-candidate lines (`candidate <n>: ...`; not the `candidate <n> round <r>:` ones).
+GROW_CAND_RE = re.compile(r"candidate ([0-9]+): (.*)$")
+# The backend's and the host's reasons for no candidate, as claude_backend.grow_part and
+# read_json_reply word them (item 15b): none of them judges a candidate.
+BACKEND_WHY_RE = re.compile(r"claude did not answer within [0-9]+ s$"
+                            r"|could not run the backend \("
+                            r"|the backend failed \(-?[0-9]+\)"
+                            r"|the backend's json did not parse$"
+                            r"|the backend's json holds no result object$"
+                            r"|the backend reported an error: "
+                            r"|could not run nasm"
+                            r"|unknown output format ")
 
 # The tree's own door and bench, loaded by path in a process of its own (a step).
 DRIVER = r'''
@@ -223,11 +238,16 @@ def ports_free_within(seconds=PORT_FREE_S):
         time.sleep(0.25)
 
 
+def record_history(rel):
+    """[(commit, text)] for every committed version of the repo file rel, oldest first."""
+    return [(c, parts.git("show", "%s:%s" % (c, rel))[1] + "\n")
+            for c in parts.git("log", "--format=%H", "--reverse", "--", rel)[1].split()]
+
+
 def record_versions(rel, now_text):
     """Every committed version of the repo file rel, oldest first, from the repo-root git
     history, then now_text when it differs from the last (append-only's input)."""
-    versions = [parts.git("show", "%s:%s" % (c, rel))[1] + "\n"
-                for c in parts.git("log", "--format=%H", "--reverse", "--", rel)[1].split()]
+    versions = [t for _, t in record_history(rel)]
     if not versions or versions[-1].strip() != now_text.strip():
         versions.append(now_text)
     return versions
@@ -339,6 +359,17 @@ class Run:
             self.seed_full = parts.resolve_commit(self.seed["commit"])
         except ValueError as exc:
             raise NoVerdict("the seed record: seed %d: %s" % (self.seed["n"], exc))
+        # Ancestry, as parts.py --seed checks it: the seed's commit is an ancestor of the commit
+        # that adds its line (and not that commit), or of HEAD while the line is uncommitted.
+        try:
+            adder = next((c for c, t in record_history(parts.RECORD)
+                          if any(x.startswith("seed %d " % self.seed["n"]) for x in parts.record_lines(t))), None)
+        except ValueError as exc:
+            raise NoVerdict("the seed record: %s" % exc)
+        if not (parts.is_ancestor(self.seed_full, "HEAD") if adder is None
+                else parts.is_ancestor(self.seed_full, adder) and self.seed_full != adder):
+            raise NoVerdict("the seed record: seed %d: %s is not an ancestor of the commit that adds its line"
+                            % (self.seed["n"], self.seed["commit"]))
         if parts.commit_date(self.seed_full) != self.seed["date"]:
             raise NoVerdict("the seed record: seed %d's commit is dated %s, the line says %s"
                             % (self.seed["n"], parts.commit_date(self.seed_full), self.seed["date"]))
@@ -524,8 +555,11 @@ class Run:
         if self.a.backend_cmd:
             argv += ["--backend-cmd", self.a.backend_cmd]
         # The grow's timeout is the time left: past it, the budget kills the grow's session.
-        rc, _ = self.step("grow", argv, self.tree, self.deadline - time.time() + 1)
+        rc, lines = self.step("grow", argv, self.tree, self.deadline - time.time() + 1)
         if rc == 1:
+            unfinished = self.grow_unfinished(lines)
+            if unfinished:
+                raise NoVerdict("the regrow could not finish: %s" % unfinished)
             raise self.part_verdict("unwitnessed", W["what_for"]("beats", n=self.plan["candidates"]))
         if rc != 0:
             raise NoVerdict("the regrow gave no verdict (exit %s)" % rc)
@@ -545,6 +579,35 @@ class Run:
                  % (parts.sha16(hashlib.sha256(regrown).hexdigest()), len(regrown),
                     os.path.relpath(found[0], self.run)))
         return part
+
+    @staticmethod
+    def grow_unfinished(lines):
+        """Item 15b: when molt.py --grow said `the generic stays` but no candidate was really
+        judged (assembled and benched, or refused by the size rule or the door), because every
+        candidate it asked for ended `candidate <n>: no candidate: <reason>` for a reason of the
+        backend's or the host's (claude_backend.grow_part and read_json_reply), the run could
+        not finish: the reasons, in plain words; so is a grow that asked for no candidate at all.
+        None when at least one candidate was judged."""
+        asked = set()
+        why = {}
+        for s in lines:
+            m = GROW_CAND_RE.match(s)
+            if not m:
+                continue
+            n, said = int(m.group(1)), m.group(2)
+            if said == "asking":
+                asked.add(n)
+            elif said.startswith("no candidate: ") and BACKEND_WHY_RE.match(said[len("no candidate: "):]):
+                why[n] = said[len("no candidate: "):]
+        if not asked:
+            return "it asked for no candidate"
+        if asked != set(why):
+            return None
+        reasons = []
+        for n in sorted(why):
+            if why[n] not in reasons:
+                reasons.append(why[n])
+        return "every candidate (%d) ended no candidate: %s" % (len(asked), "; ".join(reasons))
 
     # -- 7: the lines, the regrown part against the generic on both corpora
     def lines(self, part):
