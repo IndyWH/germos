@@ -12,4 +12,5 @@ The record starts empty (ring 8c item 5, 29 November 2026). Its first line
 comes from the ring's real witness run (item 16).
 
 ```
+witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-11-30
 ```

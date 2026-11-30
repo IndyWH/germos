@@ -1,0 +1,94 @@
+
+=== witness 2026-11-30T10:26:32Z, i8042, model claude-opus-5-5 ===
+held-out seed 2177269744, corpus sha256 20de1408fa85f56f52921434f52454ba8bb25cca73990e74891dea3df83ae666
+budget: 3600 s; the run's folder stage8/out/witness/1
+workspace: tree/ from git archive HEAD (06d3adbc7de8), without history/
+clean check 1: passes
+step seed-3 session 886824
+  mkimage: BOOTX64.EFI 65536 bytes, packed into esp.img
+step seed-3: exit 0, 0.01 min (0.4 s)
+seed 3 rebuilt: 0032884eeb0c5c86f110b673196f664a65eae24c734a9eac1387f8e1d108d651 65536 bytes, matches its line
+step stick session 886839
+  mkstick: stick.img 69206016 bytes (135168 sectors); the ESP at LBA 2048..133119 holds EFI/BOOT/BOOTX64.EFI, 65536 bytes
+step stick: exit 0, 0.00 min (0.1 s)
+stick: tree/stage8/out/stick.img, 69206016 bytes, holding seed 3
+brewed: build dd052b56e8cee593, 1038 bytes, copied into brewed/
+step door session 886845
+  door: part.bin passes, name grown2
+  RESULT {"ok": true, "name": "grown2"}
+step door: exit 0, 0.00 min (0.1 s)
+step events session 886847
+  bench: the frozen corpus, 7896 pairs, null 13, generic {"median": 17, "worst": 27, "size": 1152}, part {"median": 10, "worst": 17, "size": 1038}, verdict beats, differential none, 3.2 s
+  RESULT {"ok": true, "n": 7896, "null": 13, "wall": 3.2, "differential": null, "generic": {"median": 17, "worst": 27, "size": 1152}, "part": {"median": 10, "worst": 17, "size": 1038}, "verdict": "beats"}
+step events: exit 0, 0.05 min (3.3 s)
+brewed frozen corpus: median 10 worst 17 size 1038
+step held-out session 886858
+  bench: held-out seed 2177269744, 20000 pairs, null 13, generic {"median": 18, "worst": 27, "size": 1152}, part {"median": 12, "worst": 17, "size": 1038}, verdict beats, differential none, 3.8 s
+  RESULT {"ok": true, "n": 20000, "null": 13, "wall": 3.8, "differential": null, "generic": {"median": 18, "worst": 27, "size": 1152}, "part": {"median": 12, "worst": 17, "size": 1038}, "verdict": "beats"}
+step held-out: exit 0, 0.07 min (3.9 s)
+brewed held-out corpus: every event identical
+brewed measures: the provenance's, exactly
+step rehearsal-brewed session 886871
+      --- boot r-blank: -smp 4, ../brewed/rehearsal/disk.r.img, nothing listening ---
+  rehearsal: boot r-blank, 3.5 s, ok
+      --- boot r-fetch: -smp 4, ../brewed/rehearsal/disk.r.img, the relay and molt.py --mock --part good ---
+  rehearsal: boot r-fetch, 7.2 s, ok
+      --- boot r-shadow: -smp 4, ../brewed/rehearsal/disk.r.img, nothing listening ---
+  rehearsal: boot r-shadow, 20.1 s, ok
+      --- boot r-live1: -smp 4, ../brewed/rehearsal/disk.r.img, nothing listening ---
+  rehearsal: boot r-live1, 64.5 s, ok
+  rehearsal: boot r-sitting: ok
+  rehearsal: PASS 184.1 s
+step rehearsal-brewed: exit 0, 3.07 min (184.3 s)
+brewed rehearsal: every boot ok
+clean check 2: passes
+step grow session 887076
+  grow: slot i8042, identity 'cpu 000306a9 pci 8086:1e47:04', key 'molt i8042|abi3|cpu 000306a9 pci 8086:1e47:04'
+  grow: plan plans/parts/i8042.md, sha256 151fac3c9c913620e9e126cdd80fc66d3a29f1db72468d0f334dbfafa89c60b4, corpus 7896 bytes 26895e47a12d3cf5880d35f63caa80605a953502c3e193f61a0c35e2f5d20499, at most 2 candidates, model claude -p 2.1.332 --model claude-opus-5-5
+  candidate 1: asking
+  candidate 1 round 1: tokens in 2 out 9437 cache-read 0 cache-write 9922, 84.7 s
+  candidate 1: 900 bytes from the backend, 4248 bytes of source, sha256 41fc3b51993a3a3ea12702f5ae773bf6ab45627227fcf84adb108621cd40d129
+  candidate 1: the door passed it, name grown1
+  bench: corpus 7896 bytes, null decoder 13 instructions, 3.2 s
+  differential: the differential failed at corpus byte 110: the generic gave [], the part gave ['k 2a 6f00']
+  candidate 2: asking
+  candidate 2 round 1: tokens in 2 out 6962 cache-read 3914 cache-write 6070, 62.0 s
+  candidate 2: 974 bytes from the backend, 4359 bytes of source, sha256 fd0dacb0a2fe993dfe53338a19730ce5e17da69f3c5cb002b8421077b4b1569d
+  candidate 2: the door passed it, name grown2
+  bench: corpus 7896 bytes, null decoder 13 instructions, 3.2 s
+  differential: every event identical
+  measure: primary: median 12 against 17, at least 5% lower: yes
+  measure: secondary worst: 17 against 27, no more than 5% higher: yes
+  measure: secondary size: 974 against 1152, no more than 5% higher: yes
+  rehearsal: starting (the twin; the spec's gates 1 and 3)
+  rehearsal: boot r-blank, 3.5 s, ok
+  rehearsal: boot r-fetch, 7.2 s, ok
+  rehearsal: boot r-shadow, 20.1 s, ok
+  rehearsal: boot r-live1, 64.5 s, ok
+  rehearsal: boot r-sitting: ok
+  rehearsal: PASS 184.2 s
+  verdict: beats
+  grow: stored at germline/molt-35d7499b36033b1b
+step grow: exit 0, 5.63 min (337.5 s)
+regrown build fd0dacb0a2fe993d, 974 bytes, stored at tree/germline/molt-35d7499b36033b1b/part.bin, copied into regrown/
+step lines-frozen session 887536
+  bench: the frozen corpus, 7896 pairs, null 13, generic {"median": 17, "worst": 27, "size": 1152}, part {"median": 12, "worst": 17, "size": 974}, verdict beats, differential none, 3.2 s
+  RESULT {"ok": true, "n": 7896, "null": 13, "wall": 3.2, "differential": null, "generic": {"median": 17, "worst": 27, "size": 1152}, "part": {"median": 12, "worst": 17, "size": 974}, "verdict": "beats"}
+step lines-frozen: exit 0, 0.05 min (3.3 s)
+step lines-held-out session 887549
+  bench: held-out seed 2177269744, 20000 pairs, null 13, generic {"median": 18, "worst": 27, "size": 1152}, part {"median": 12, "worst": 17, "size": 974}, verdict beats, differential none, 3.8 s
+  RESULT {"ok": true, "n": 20000, "null": 13, "wall": 3.8, "differential": null, "generic": {"median": 18, "worst": 27, "size": 1152}, "part": {"median": 12, "worst": 17, "size": 974}, "verdict": "beats"}
+step lines-held-out: exit 0, 0.07 min (3.9 s)
+regrown lines: every event identical to the generic's on both corpora
+record: witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-11-30
+minutes: seed-3 0.01
+minutes: stick 0.00
+minutes: door 0.00
+minutes: events 0.05
+minutes: held-out 0.07
+minutes: rehearsal-brewed 3.07
+minutes: grow 5.63
+minutes: lines-frozen 0.05
+minutes: lines-held-out 0.07
+minutes: the run 8.95
+witness: agree i8042 dd052b56e8cee593
