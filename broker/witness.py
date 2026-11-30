@@ -23,13 +23,25 @@ The order (the plan's design, "One witness run, in order"):
  5. the brewed part, in brewed/ (made before the door runs): the door, the frozen corpus, the
     held-out corpus, the measures from the frozen-corpus boot, the five-boot rehearsal on the
     clean stick; the first check that fails is the verdict
- 6. clean check 2, then the regrow                        (item 13)
- 7. the lines: the regrown part, in regrown/              (item 13)
+ 6. clean check 2, then the regrow: tree/'s broker/molt.py --grow <slot> --output-format json
+    --model <model>, with its germline, grow folder and stick all in tree/, at most the plan's
+    candidates (2), each with up to 3 assembly rounds, 900 s a call, every round's tokens
+    logged apart from the candidate's verdict; `the generic stays` is
+    `unwitnessed <slot> no candidate beats in <n>`
+ 7. the lines: the regrown part, read from tree/germline/ and copied into regrown/, through
+    the frozen corpus (step lines-frozen) and the held-out corpus (step lines-held-out); a
+    differential on the held-out corpus is `unwitnessed <slot> regrow differs held-out <byte>`
+    (the owner's word on finding 9); none on either is `agree <slot> <sha16>`
  8. the record: one line, or none for no verdict
 
-Item 12 writes steps 1 to 5, clean check 2 and the record. Until item 13 a run whose brewed
-checks all pass ends `witness: no verdict the regrow is not written yet (plan item 13)`, and
-writes nothing to the record.
+Item 12 wrote steps 1 to 5, clean check 2 and the record; item 13 the regrow, the lines,
+unwitnessed and the budget's reach into the grow. No step but the brewed part's rehearsal has
+`rehearsal` in its name, and none but the grow has `grow`, so the regrown part's benches are
+lines-frozen and lines-held-out (item 10's note).
+
+The budget: 60 minutes a run, wall clock (--budget-s for the gate). Every step's timeout is
+cut to the time left; the grow's is the time left itself, so a grow past the cap is killed
+with its whole session and the run ends `witness: no verdict budget`.
 
 How every step runs (ruling 4, A2, A7, A8):
 - each subprocess starts in a session of its own, logged as `step <name> session <sid>` when it
@@ -80,9 +92,9 @@ DEFAULTS = {
     "chart": os.path.join(HISTORY, "2026-11-09-ring8b-hp-serial.log"),
 }
 BUDGET_S = 3600                 # 60 minutes a run, wall clock
+CALL_S = 900                    # per claude -p call, passed to molt.py --grow --timeout
 STEP_S = {"seed": 600, "stick": 120, "door": 60, "bench": 300, "rehearsal": 1200}
 BOOT_RE = re.compile(r"rehearsal: boot (r-[a-z0-9]+)(?:, [0-9.]+ s,|:) (.*)$")
-ITEM_13 = "the regrow is not written yet (plan item 13)"
 
 # The tree's own door and bench, loaded by path in a process of its own (a step).
 DRIVER = r'''
@@ -499,10 +511,57 @@ class Run:
                 return name
         return boots[-1][0] if boots else "start"
 
-    # -- 6: the clean check again, then the regrow (item 13)
+    # -- 6: the clean check again, then the regrow
     def regrow(self):
+        """tree/'s molt.py --grow, ring 8b's grow path, in json form. Returns the regrown
+        part's path in regrown/."""
         self.clean_check(2)
-        raise NoVerdict(ITEM_13)
+        germline = os.path.join(self.tree, "germline")
+        argv = [sys.executable, os.path.join(self.tree, "broker", "molt.py"), "--grow", self.slot,
+                "--model", self.a.model, "--output-format", "json", "--germline", germline,
+                "--workdir-grow", os.path.join(self.tree, "stage8", "out", "grow"),
+                "--stick", self.stick, "--timeout", str(CALL_S)]
+        if self.a.backend_cmd:
+            argv += ["--backend-cmd", self.a.backend_cmd]
+        # The grow's timeout is the time left: past it, the budget kills the grow's session.
+        rc, _ = self.step("grow", argv, self.tree, self.deadline - time.time() + 1)
+        if rc == 1:
+            raise self.part_verdict("unwitnessed", W["what_for"]("beats", n=self.plan["candidates"]))
+        if rc != 0:
+            raise NoVerdict("the regrow gave no verdict (exit %s)" % rc)
+        found = []
+        for root, _, files in os.walk(germline):
+            if "part.bin" in files:
+                found.append(os.path.join(root, "part.bin"))
+        if len(found) != 1:
+            raise NoVerdict("the regrow said beats and stored %d parts" % len(found))
+        with open(found[0], "rb") as fh:
+            regrown = fh.read()
+        os.makedirs(self.regrown_dir)
+        part = os.path.join(self.regrown_dir, "part.bin")
+        with open(part, "wb") as fh:
+            fh.write(regrown)
+        self.log("regrown build %s, %d bytes, stored at %s, copied into regrown/"
+                 % (parts.sha16(hashlib.sha256(regrown).hexdigest()), len(regrown),
+                    os.path.relpath(found[0], self.run)))
+        return part
+
+    # -- 7: the lines, the regrown part against the generic on both corpora
+    def lines(self, part):
+        fr = self.driver("lines-frozen", "frozen", part, os.path.join(self.regrown_dir, "bench-frozen"),
+                         STEP_S["bench"])
+        if not fr["ok"]:
+            raise NoVerdict("the bench failed on the regrown part: %s" % fr["why"])
+        if fr["differential"]:
+            raise self.part_verdict("diverge", W["what_for"]("lines frozen", byte=fr["differential"]["index"]))
+        ho = self.driver("lines-held-out", "held", part, os.path.join(self.regrown_dir, "bench-held-out"),
+                         STEP_S["bench"])
+        if not ho["ok"]:
+            raise NoVerdict("the bench failed on the regrown part's held-out corpus: %s" % ho["why"])
+        if ho["differential"]:
+            raise self.part_verdict("unwitnessed",
+                                    W["what_for"]("lines held-out", byte=ho["differential"]["index"]))
+        self.log("regrown lines: every event identical to the generic's on both corpora")
 
     def main(self):
         a = self.a
@@ -519,7 +578,8 @@ class Run:
                 self.workspace()
                 self.seed_and_stick()
                 self.brewed_checks()
-                self.regrow()
+                self.lines(self.regrow())
+                raise self.part_verdict("agree", None)
             except (NoVerdict, Verdict):
                 raise
             except Exception as exc:          # anything unforeseen is no verdict, never a wrong one

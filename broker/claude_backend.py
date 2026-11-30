@@ -42,6 +42,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GERMLINE_DOC = os.path.join(REPO, "stage5", "GERMLINE.md")
 BLOB_MAX = 1048576
 ASSEMBLY_ROUNDS = 3
+NASM_TIMEOUT_S = 60     # grow_part's assembler call (A9, ring 8c), as the app path's
 
 BRIEF = (
     "You are answering a single line typed at the prompt of GermOS, a tiny "
@@ -552,7 +553,16 @@ def grow_part(plan_text, key, failure=None, timeout=900.0, model=None, backend_c
             out = os.path.join(cwd, "part.bin")
             with open(asm, "w", encoding="utf-8") as fh:
                 fh.write(src)
-            n = subprocess.run(["nasm", "-f", "bin", asm, "-o", out], capture_output=True, text=True)
+            try:
+                # A9 (ring 8c): a missing or hung assembler is a refusal string, never an exception.
+                n = subprocess.run(["nasm", "-f", "bin", asm, "-o", out], capture_output=True, text=True,
+                                   timeout=NASM_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                tell(r, usage, took, "nasm did not finish within %d s" % NASM_TIMEOUT_S)
+                return "could not run nasm: it did not finish within %d s" % NASM_TIMEOUT_S
+            except OSError as exc:
+                tell(r, usage, took, "could not run nasm")
+                return "could not run nasm (%s)" % exc
             if n.returncode == 0:
                 tell(r, usage, took, "assembled")
                 return open(out, "rb").read(), src
@@ -614,6 +624,9 @@ def json_shape(model=SHAPE_MODEL, timeout=120.0):
     reply, _, why = read_json_reply(json.dumps(obj))
     if why or proc.returncode != 0:
         print("json-shape: not a successful result: %s" % (why or "exit %d" % proc.returncode))
+        return 1
+    if not isinstance(usage, dict):          # A9 (ring 8c): exit 0 only with the usage there too
+        print("json-shape: the result has no usage object")
         return 1
     print("json-shape: the result is a string of %d characters (not printed)" % len(reply))
     return 0
