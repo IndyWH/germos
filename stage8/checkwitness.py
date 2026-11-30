@@ -8,9 +8,9 @@ Modes:
   --document       test 1: WITNESS.md read cold, the record, the refusals and the budget
   --agree          test 2: the agree run, the regrow through the stub in json form, and
                    the stub's text form through ring 8b's molt.py --grow
-  --planted        test 3: the planted divergences (a) to (g), each caught and named
+  --planted        test 3: the planted divergences (a) to (h), each caught and named
   --take           test 4, the take gate: hp-day.py --twin against a replay of the HP's chart
-                   of 9 November, started only by the start rule, in three cases
+                   of 9 November, started only by the start rule, in five cases
   --cage           test 4, the cage: the new frozen paths, the hook's verdicts, the payload
                    table, WITNESS_8C_DRAFT unset (test-8c.sh then runs ring 8b's whole gate)
   --stub CAPTURE   stands in for the word `claude`: appends its argv to CAPTURE as one json
@@ -64,13 +64,20 @@ What test 3 asks of it, besides (each planted case is one run at test 2's held-o
   into tree/seed/<n>/ for the line it rebuilds; item 10), then no brewed/, no regrown/, no brewed check, no
   rehearsal or grow step; after the run take_allowed says no for the live build, which an
   earlier agree line allowed, and undo_line says nothing;
-- for (a)-(d) and (g) the stub is never called; every call it gets is json with the model.
+- (h): the brewed part with bit 0 of its body's first byte flipped and the header not rehashed
+  (A10, from the freeze review), with its own provenance and chart: `witness: diverge i8042
+  door`, brewed/ made, no bench (no `brewed frozen corpus` line, and no candidate.bin, corpus.dat
+  or bench.log anywhere in the run's folder), no rehearsal step and no grow;
+- for (a)-(d), (g) and (h) the stub is never called; every call it gets is json with the model.
 
 What test 4 asks of stage8/hp-day.py (WITNESS.md, "The take gate"):
 - the option `--witness-record FILE`; the checker always names a scratch record under stage8/out/;
 - at preflight, when the block's take_allowed says no for the germline's part: the block's
   take_refusal line, printed bare or after `day: `, then `Nothing was started.` as the last line,
   exit 1, and the serial line never opened;
+- the same at preflight for a record whose last line for the build is a part-form `diverge`, and
+  then the block's undo_line once too; and for `agree` followed by a seed-form line, where the
+  undo line is never printed (A10, the freeze review of item 11);
 - just before it sends `germos molt take i8042`, after the word take was typed, the record read
   again as it is at that moment; when take_allowed says no, the block's take_refusal line once,
   no take sent, nothing more sent, and a non-zero exit;
@@ -182,6 +189,7 @@ B_WHAT = "measures 9 10"              # (b): the owner's word of 29 November 202
 DROP_AT = 8000                        # (d), (f): the first call the wrapper drops (item 3.5)
 REHEARSAL_MOST = 1644                 # item 3.5: the most bytes one rehearsal boot fed a part (r-sitting)
 C_BOOT = "r-live1"                    # (c): the first boot not ok with jmp $ at init (item 3.8)
+BENCH_SCRATCH = ("candidate.bin", "corpus.dat", "bench.log")   # (h): the files a bench boot writes (bench.py)
 
 # The CLI's json, as ring 8c item 4's one real call printed it: one object, not a list,
 # with these keys in this order (HANDOVER, ring 8c item 4).
@@ -1264,6 +1272,21 @@ def swap_map(part):
     return rehash(part, bytes(body)), where + 96
 
 
+def flip_body_byte(part):
+    """(h): bit 0 of the body's first byte (the part's byte 96, as PARTS.md's liar flips it),
+    the header NOT rehashed, so the door refuses it. Returns (part, the door's word for it)."""
+    import parts
+    flipped = bytearray(part)
+    flipped[96] ^= 0x01
+    flipped = bytes(flipped)
+    try:
+        parts.check_part(flipped, SLOT)
+        why = None
+    except ValueError as exc:
+        why = str(exc)
+    return flipped, why
+
+
 def jmp_self_at_init(part):
     """(c): `jmp $` (EB FE) over init's first two bytes, the header rehashed."""
     init = entries(part)[0]
@@ -1303,16 +1326,17 @@ def fence_insert(text, new_lines):
     return "\n".join(lines[:marks[1]] + list(new_lines) + lines[marks[1]:])
 
 
-def write_planted(d, tag, part, res=None, m=None, median=None):
+def write_planted(d, tag, part, res=None, m=None, median=None, name=None):
     """A planted brewed part's inputs: the part, its own provenance (its build, size and name,
-    and the frozen bench's numbers for it when given), and a copy of the chart naming its build."""
+    and the frozen bench's numbers for it when given), and a copy of the chart naming its build.
+    name is given only for a part the door refuses, whose header check_part cannot read."""
     import parts
     prov = json.load(open(PROVENANCE, encoding="utf-8"))
     chart = open(CHART, "rb").read()
     if BUILD.encode() not in chart:
         raise ValueError("the chart does not name the live build %s" % BUILD)
     sha = hashlib.sha256(part).hexdigest()
-    prov.update(sha256=sha, size=len(part), name=parts.check_part(part, SLOT)["name"])
+    prov.update(sha256=sha, size=len(part), name=name if name is not None else parts.check_part(part, SLOT)["name"])
     if res is not None:
         prov.update(null=m["null"], generic=res["generic"], part=res["part"], lines=res["lines"],
                     verdict=res["verdict"])
@@ -1468,6 +1492,15 @@ def prepare_planted(t3, ns):
                       "answers": None, "calls": 0, "rounds": [], "regrown": None, "seed_line": False,
                       "record_lines": [agree], "take_after": False, "seed_n": seed4["n"]})
         say("(g) %s: %s" % (cases[-1]["title"], verdict[0]))
+
+    # (h) One body byte flipped, the header not rehashed: the door refuses it, before any bench.
+    h, door_says = flip_body_byte(brewed)
+    if door_says != "bad hash":
+        p.append("(h): the door says %r of the flipped part, not 'bad hash'" % door_says)
+    else:
+        part_case("h", "bit 0 of the body's first byte flipped, the header not rehashed (the door: %s)" % door_says,
+                  h, "diverge", ns["what_for"]("door"), "door",
+                  write_planted(d, "h", h, name=parts.check_part(brewed, SLOT)["name"]))
     return cases, p
 
 
@@ -1531,11 +1564,18 @@ def planted_case_problems(witness, ns, t3, tar, c):
             p.append("tree/seed/%d/stage8/out/BOOTX64.EFI is not there: the seed was not rebuilt" % c["seed_n"])
     elif not has["brewed"]:
         p.append("the run's folder has no brewed/")
-    if kind in ("brewed", "rehearsal", "seed"):
+    if kind in ("brewed", "rehearsal", "seed", "door"):
         if has["regrown"] or gsteps or clean2 or os.path.isdir(os.path.join(tree, "germline")):
             p.append("the run went on to the regrow after the first failed check")
     if kind == "brewed" and (rsteps or passes):
         p.append("a rehearsal ran after a bench check failed")
+    if kind == "door":
+        scratch = sorted(os.path.relpath(os.path.join(r, f), run) for r, _, fs in os.walk(run)
+                         for f in fs if f in BENCH_SCRATCH)
+        if scratch or any(AGREE_RES["brewed"].search(s) for s in lines):
+            p.append("the bench ran after the door refused: %s" % (", ".join(scratch[:3]) or "a 'brewed frozen corpus' line"))
+        if rsteps or passes:
+            p.append("a rehearsal ran after the door refused")
     if kind == "rehearsal" and (not rsteps or passes):
         p.append("the log shows %s" % ("no rehearsal step" if not rsteps else "a rehearsal: PASS"))
     if kind == "regrow":
@@ -1607,8 +1647,8 @@ def planted_case_problems(witness, ns, t3, tar, c):
 
 
 def run_planted():
-    """Test 3: the planted divergences (a) to (g), each caught and named. For (a)-(d) and (g)
-    the stub is never called; (e) and (f) are the regrow's."""
+    """Test 3: the planted divergences (a) to (h), each caught and named. For (a)-(d), (g) and
+    (h) the stub is never called; (e) and (f) are the regrow's."""
     held = held_ports()
     if held:
         say("ports %s are held; test 3 runs alone" % held)
@@ -1637,7 +1677,7 @@ def run_planted():
         return 1
     fails = 0
     if not os.path.exists(witness):
-        say("there is no %s yet (plan item 12 makes (a)-(d) and (g) pass, item 13 (e) and (f)); every case below "
+        say("there is no %s yet (plan item 12 makes (a)-(d), (g) and (h) pass, item 13 (e) and (f)); every case below "
             "fails on it" % os.path.relpath(witness, REPO))
         fails += 1
     tar = os.path.join(t3, "tree-clean.tar")
@@ -2068,27 +2108,61 @@ def run_take():
                   "and nothing was spawned"):
         fails += 1
 
-    agree = ns["part_line"](1, SLOT, BUILD, "agree", "-", SEED3, ns["utc_day"]())
+    day1 = ns["utc_day"]()
+    agree = ns["part_line"](1, SLOT, BUILD, "agree", "-", SEED3, day1)
+
+    def preflight_case(tag, label, lines):
+        """A record the take gate refuses at preflight: the block's take_refusal once, its
+        undo_line once when the block gives one and never otherwise, then Nothing was started.
+        as the last line, exit 1, the line never opened, no order sent, the record unchanged."""
+        recs = ns["parse_witness_record"](fence_insert(EMPTY_RECORD, lines))
+        want, undo = ns["take_refusal"](recs, SLOT, BUILD), ns["undo_line"](recs, SLOT, BUILD)
+        p, res, replay, rec, log, rec_before = day_case(ns, t4, tag, script, day, germ, lines)
+        if want is None:
+            p.append("the block allows the take on this record; the case is wrong")
+        elif "refused" not in res:
+            if res["rc"] != 1:
+                p.append("exit %s, not 1: %s" % (res["rc"], tail(res["out"])))
+            if said(res["out"], want) != 1:
+                p.append("the day did not print the block's take_refusal once: %r" % want)
+            if undo is not None and said(res["out"], undo) != 1:
+                p.append("the day did not print the block's undo_line once: %r" % undo)
+            if undo is None and [s for s in res["out"] if UNDO_MARK in s]:
+                p.append("the day printed an undo line, where the block gives none: %r"
+                         % [s for s in res["out"] if UNDO_MARK in s][:1])
+            last = [s.strip() for s in res["out"] if s.strip()][-1:]
+            if last not in ([NOTHING_STARTED], ["day: " + NOTHING_STARTED]):
+                p.append("the last line is %r, not %r" % (last, NOTHING_STARTED))
+            if replay.connected or replay.orders or res["piped"]:
+                p.append("the day opened the line (%s), sent %d orders, or was asked for the word"
+                         % (replay.connected, len(replay.orders)))
+            if open(rec, "rb").read() != rec_before:
+                p.append("the day changed the witness record")
+        return report(["%s: %s" % (label, x) for x in p],
+                      "%s: refused at preflight with the block's take_refusal%s, then %r; the line never opened, "
+                      "no order sent, the record unchanged, exit 1, %.1f s"
+                      % (label, " and its undo_line" if undo else ", and no undo line", NOTHING_STARTED,
+                         res.get("elapsed", 0)))
+
+    # The undo line's own words, from the block: what any undo line it gives begins with.
+    UNDO_MARK = ns["undo_line"](ns["parse_witness_record"](fence_insert(EMPTY_RECORD, [
+        ns["part_line"](1, SLOT, BUILD, "diverge", ns["what_for"](DIVERGE_PLANT[0], **DIVERGE_PLANT[1]), SEED3,
+                        day1)])), SLOT, BUILD).split(" " + SLOT + " ")[0]
 
     # Case 1: an empty record. Refused at preflight; nothing started, the line never opened.
-    p, res, replay, rec, log, rec_before = day_case(ns, t4, "empty", script, day, germ, [])
-    if "refused" not in res:
-        want = ns["take_refusal"]([], SLOT, BUILD)
-        if res["rc"] != 1:
-            p.append("exit %s, not 1: %s" % (res["rc"], tail(res["out"])))
-        if said(res["out"], want) != 1:
-            p.append("the day did not print the block's take_refusal once: %r" % want)
-        last = [s.strip() for s in res["out"] if s.strip()][-1:]
-        if last not in ([NOTHING_STARTED], ["day: " + NOTHING_STARTED]):
-            p.append("the last line is %r, not %r" % (last, NOTHING_STARTED))
-        if replay.connected or replay.orders or res["piped"]:
-            p.append("the day opened the line (%s), sent %d orders, or was asked for the word"
-                     % (replay.connected, len(replay.orders)))
-        if open(rec, "rb").read() != rec_before:
-            p.append("the day changed the witness record")
-    if not report(["the empty record: %s" % x for x in p],
-                  "the empty record: refused at preflight with the block's take_refusal, then %r; the line never "
-                  "opened, no order sent, exit 1, %.1f s" % (NOTHING_STARTED, res.get("elapsed", 0))):
+    if not preflight_case("empty", "the empty record", []):
+        fails += 1
+
+    # Case 1b (A10): a part-form diverge for the build. Refused at preflight, with the undo line.
+    if not preflight_case("part-diverge", "a part-form diverge for the build", [
+            ns["part_line"](1, SLOT, BUILD, "diverge", ns["what_for"](DIVERGE_PLANT[0], **DIVERGE_PLANT[1]), SEED3,
+                            day1)]):
+        fails += 1
+
+    # Case 1c (A10): agree, then a seed-form line. Refused at preflight, and no undo line.
+    seed4 = dict(SEED3, n=SEED3["n"] + 1, sha256=SEED3["sha256"][:-1] + ("0" if SEED3["sha256"][-1] != "0" else "1"))
+    if not preflight_case("seed-form", "agree, then a seed-form line", [
+            agree, ns["seed_form_line"](2, seed4, SEED3["sha256"], SEED3["bytes"], day1)]):
         fails += 1
 
     # Case 2: agree at the start; a diverge appended as boot 4 is served. Refused just before the send.
