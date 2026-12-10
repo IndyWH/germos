@@ -6267,9 +6267,56 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
 - **The gate:** `./stage8/test-8c.sh 1` on the real repo (private NASM first on PATH): `8c test 1: PASS (72 s)`, `8c gate: PASS (tests 1)`; log `stage8/out/probe8d/item4/gate-8c-1.log`. Ports free, no QEMU left.
 - Nothing tracked changed but this file. No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
 
+**Item 6 (10 December 2026): the PARTS.md disk section proposal.** One run, as germos in the unit, after the owner's word at item 4's stop (plan-8d.md's head: W1 to W7, M1 to M3, the orchestrator's rulings; B1 to B7). Item 5 waits for the owner's errand on the HP (W2), so item 6 ran first; the section needs no HP identity (it points to `plans/parts/disk.md`), so no placeholder was left. PARTS.md is frozen, and nothing tracked changed but this file. The proposal is applied at item 16's freeze.
+- **The proposal:** `stage8/out/item6-8d/parts-8d-section.md`, 819 lines, sha256 `434840e3cda6a84e42a71b1259fd48a52c2b8e8bcae2ec18b9293fd4a558f526`, to be appended to `stage8/PARTS.md` as it stands (it begins with a blank line). It is generated: `parts-8d-section.template.md` (sha256 `22312050…0212`, the prose and the block) plus `gen.py`, which runs the frozen block and then the section's own block in one namespace and fills every worked example from them. `check.py` judges it.
+- **What it holds:** one `## Ring 8d: the disk` heading with level-3 subsections only:
+  - the 21 supersessions, numbered: 10 for the disk slot, 5 for the slot table and every slot, and the 6 of W7 (c) for every disk. These are DISK.md's `blank` word, its selection rule, the end of its step 3 (the reuse recipe now), and its "backup header … read never"; NOTEBOOK.md's fresh-notebook rule; and HOME.md's home format;
+  - the part's contract: `init(svc, port)`, `xfer(op, lba, buf, svc)` with codes 1 to 4, `health`, and the spec's six rules plus the plan's two;
+  - what the bench judges (M2): work net of the null harness, the worst work and the size, each 5 %; the wait recorded, never judged;
+  - the service table's offsets 64 and 72; the gate, the turns and the take-back;
+  - the fingerprints (M1): taken at the handover, checked at the health mark and before every restart, not after each live write;
+  - shadow (the sweep, the real reads, the time limit), live, and a findings table mapping each `<what>` to its `<why>`;
+  - W1: a shadow disagreement demotes with or without a write, `disagree` for a misread and `readback` for a write;
+  - the unrepairable path; the pet's conditions 4 and 5 for the disk; `tco_halt`'s read-back;
+  - the notes; the take line and the table; the ten orders, a whole order line read per turn (M1);
+  - W7 (c)'s three refusals, with B5's `ERR:` line that is not "no GermOS disk and no blank disk";
+  - the reuse recipe (B5 and M3), and item 3b's stale-notes finding as a stated limit;
+  - the obs page words from `0x368`; the new `S8:` and `ERR:` lines; the fixture table, proposed and correctable by items 8 and 15;
+  - six worked examples and the ring 8d block (`parse_note` widened for the disk; `take_of`, `table_of`, `finding_notes`, `backup_header_ok`, `zero_word`, `choose`, `valid_record`, `notebook_refuses`, `home_refuses`, `reuse_ranges`).
+- **Choices made here that the plan does not spell out, for the reviewer:**
+  - **The disk's rows on the `! molt` panel are drawn only once the notebook holds a disk note.** Ring 8a's frozen checker wants the panel to be exactly the frozen one-slot table and nothing after it (`stage8/checkmolt.py:1024`). Without this rule, item 17's two-slot build would draw `disk generic` and turn ring 8a's gate red.
+  - The three refusals' `ERR:` texts: `ERR: damaged disk, not formatted - port <p>: <word>, …`, `ERR: notebook header not recognised, notes behind it`, `ERR: home header not recognised, entries behind it`. Each is followed by the plan's remove line, which the refusals print on any boot (an exception, named, to "S8: lines only on molt boots").
+  - A valid backup header also needs a header size of 92, so the loader knows how many bytes the CRC covers.
+  - The obs page words: `0x368` `disk_flush_old`, `0x370` `disk_flush_part`, `0x378` `disk_outside`, `0x380` `part_nested`, `0x388` `disk_serr`.
+  - A first free sector that has become a valid record is repaired by writing zeros.
+  - A slot demoted mid-boot journals no more count notes that boot. A live boot's counts are sweeps 0 and the reads the part served.
+  - `germos count` answers the disk's counts on a boot that loaded the disk. `germos restart` checks the fingerprints first.
+  - The disk's `health` is never called in shadow, and no service calls the pet.
+  - The guest's install floor stays boots ≥ 1; the 3 reads are the plan's threshold, not a new floor.
+  - The fixture thresholds: `disk-good` 3, 3, 3; the others 1, 1, 1.
+- **What follows from M1, for item 13:** a stray live write to a used sector (`zapnote`, `farwrite`) is found at the health mark or before the next restart, not at once. Test 3(c) must reach one of them.
+- **For item 11:** `parts8d.py` must run the frozen block and this block in **one** globals dict, as `gen.ns_8d` does. Run into a copy (as item 4's `docs.py` did), the frozen functions keep reading the frozen `parse_note` and `SLOTS`.
+- **The frozen readers, with the section appended (as item 4.1).** The scratch tree is `stage8/out/item6-8d/tree/`: `git archive HEAD` (`ace8c80`) with the section appended to its `stage8/PARTS.md` alone (WITNESS.md is item 7's). The frozen text is an unchanged prefix.
+  - **In process (`check.py`, `check: PASS`, 45 lines ok, `check.log`):**
+    - `parts.parse_parts_md` equal on all 21 keys; `parts.load` the same 100 names; `parts.py --example --parts <draft>` exit 0;
+    - `parts._section` byte for byte equal for all 24 frozen level-2 headings (Ring 8b's ends at the blank line before `## Ring 8d:`);
+    - checkmolt's three `Fates` regexes with one match each on both (the section avoids the phrase "The twin's identity is", which checkmolt reads by first match);
+    - checkmolt8b's `Ring 8b:` section the real's text; `claude_backend.part_sections()` byte for byte equal (`8e9a3675a7b89ef4`);
+    - every worked example reproduced from the block read cold from the tree (23 values);
+    - **`i8042` alone unchanged:** on both HP charts in `history/` (41 and 26 notes) and both frozen histories (23 and 30), the ring 8d namespace gives the frozen block's parse, table, take, both undos, recovery (evidence set and clear), counts, probation, unhealthy run and boot number at every step (124 steps);
+    - the block reads all 16 disk note shapes, of which the frozen block alone reads 8; it refuses 7 near misses, i8042's shapes with the disk's reasons among them.
+  - **The frozen gates in the tree** (with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_OPTIONAL_LOCKS=0`, as item 4): the tree's `mkimage.sh` built seed 3's bytes (`0032884eeb0c5c86`) and `mkstick.py` its stick; `checkmolt.py --document` (8a's test 1 checker) exit 0; `8b test 1: PASS (6 s)`; `8c test 1: PASS (72 s)` (private NASM first on PATH). Logs `tree-*.log` in the item's folder.
+- **The gate:** `./stage8/test-8c.sh 1` on the real repo (private NASM first on PATH): `8c test 1: PASS (71 s)`, `8c gate: PASS (tests 1)`; log `stage8/out/item6-8d/gate-8c-1.log`. No QEMU left, ports 9995 and 9997 to 9999 free.
+- **Disk use:** `stage8/out/item6-8d/` holds 177 MB (the tree, its build and stick); 544 GB free on the builder's home.
+- No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
+
 ## Next action
 
-**Ring 8d item 4 STOPS FOR THE ORCHESTRATOR AND THE OWNER (10 December 2026): probe C is done** (the record above). The frozen readers read both draft sections as they read the documents today (8a, 8b and 8c test 1 green in a scratch tree). No frozen checker from ring 7a on conflicts with W7 (c): every blank disk is a fresh all-zero file, no checker plants a trigger, and none of the 224 images the gates left would be refused. W4's unapplied diff is `stage8/out/checkwitness-w4.diff`, with tests 1 to 3 green before and after a draft seed 4; without it, a seed 4 turns 8c's tests 2 and 3 red. The hook gave all 124 new shapes the expected verdict.
+**Ring 8d item 6 is DONE (10 December 2026): the PARTS.md disk section proposal** (the record above), `stage8/out/item6-8d/parts-8d-section.md`, sha256 `434840e3…f526`. It is applied at item 16's freeze. The frozen readers read PARTS.md with it appended exactly as they read it today, and `i8042`'s answers are unchanged at every step of the HP's charts.
+- **For the orchestrator and the reviewer:** the choices the plan does not spell out (the record's list). The one that matters most is the panel rule, which keeps ring 8a's gate green after item 17. W1 is read as: `disagree` for a misread, `readback` for a shadow write; both demote.
+- **Next:** item 5 after the owner's errand (W2); item 7 (the WITNESS.md section) needs nothing more.
+
+Earlier — **Ring 8d item 4 STOPS FOR THE ORCHESTRATOR AND THE OWNER (10 December 2026): probe C is done** (the record above). The frozen readers read both draft sections as they read the documents today (8a, 8b and 8c test 1 green in a scratch tree). No frozen checker from ring 7a on conflicts with W7 (c): every blank disk is a fresh all-zero file, no checker plants a trigger, and none of the 224 images the gates left would be refused. W4's unapplied diff is `stage8/out/checkwitness-w4.diff`, with tests 1 to 3 green before and after a draft seed 4; without it, a seed 4 turns 8c's tests 2 and 3 red. The hook gave all 124 new shapes the expected verdict.
 
 **For the owner's word, each with the builder's recommendation:**
 1. **W1, a disagreement with no write in shadow:** demote the part (`molt disk demoted <sha16> disagree`). A part that misreads once in shadow is not one to trust live.
