@@ -29,6 +29,74 @@ the owner at item 4's stop; nothing that depends on them starts before his word.
   `parts.py` unopened; the disk witness's record and verdict lines reuse the frozen comparison table's words (`door`,
   `events <n>`, `held-out <n>`, `<n>` the operation index), held at item 7.
 
+### The owner's word, 10 December 2026, later: no Linux errand, two HP sittings
+
+The owner asked why GermOS could not find its own disk controller, as it found its own keyboard controller: a new
+user should never need to boot another system to learn what their machine is. It can: a `! molt` request carries the
+machine's identity (PARTS.md, "The request and the part frame"; ring 8b took i8042's from the HP's own request,
+history/2026-09-28-ring8a-hp-mock.log:4), and every boot prints the disk's size. Only seed 3 cannot yet ask for a disk
+part. The owner's ruling, on the orchestrator's recommendation, with the reviewer's CONCERNS on the draft carried in:
+
+**W2 is replaced.** No errand on the HP from live Ubuntu. The disk's identity comes from seed 4's own `! molt disk`
+request at the HP's first seed-4 boot (`molt disk cpu <8 hex> pci <vendor>:<device>:<rev>` of the AHCI function
+disk_select used).
+- **Item 5** writes `plans/parts/disk.md` with a marked placeholder in its Identity section. The disk plan reader
+  accepts the placeholder for the gate; `molt.py --grow disk` and `witness.py disk` refuse it. The gate's mock runs
+  pass the twin's identity with `--identity`.
+- **After sitting 1**, the identity goes in as a planned freeze opening: a one-line diff made from the broker's
+  record, which the reviewer checks touches only the Identity section, applied by the owner's hand. Before item 27,
+  test 1's plan read runs again on the filled plan, and the reviewer reads HP-8d.md's sitting-2 part (the
+  `germline/molt-<hex>/` copy depends on the key).
+
+**Decision 11 is amended: two HP sittings.** Decision 8's "model and size" (spec-8d:201), decision 11 and test 5's
+one sitting (spec-8d:176, :211), and the removal of deviation 11 are listed in the deviation table.
+- **Sitting 1, in order:** the opening copy (live USB, `hp-copy.sh`; the copy stick prepared by `--prepare`, W6);
+  the duplicate check on mlrig; the flash of seed 4; one boot with `hp-day.py --slot disk --sitting 1`:
+  1. `germos molt disk`; the broker runs `--collect` on an empty germline, so it can serve nothing, and answers with
+     a refusal; hp-day.py stops if a part installs.
+  2. hp-day.py takes the identity from the broker's record and requires: it matches IDENT_RE; `cpu` is `000306a9`
+     (as i8042's); the pci triple is not the LPC bridge's `8086:1e47:04` (seed 3 hard-codes LPC_BDF,
+     stage8.asm:11596, so a copied line would pass silently); and `S7: disk port 0 488397168 notes 2048 home 34816`
+     on that boot (B7's cross-check, on the GermOS side).
+  3. Wait for `S8: healthy <n>`.
+  4. `germos disk reset`, which flushes first, sent once and never re-sent; silence or an unexpected `S7: alive`
+     is a stop with the "Remove the GermOS stick now" wording. Its time is recorded, and L and M (M1) are derived
+     again from it before sitting 2. The reset is not repeated in sitting 2 (decision 7's single reset;
+     spec-8d:179, :198).
+  5. `germos tco hold`, to prove on the Q77 that the halt holds (B2, (c)).
+  6. The owner pulls the GermOS stick (B6), then `germos restart`, which writes the count note, flushes and halts
+     the TCO; the owner powers off at the firmware screen.
+  A refused `! molt disk` writes no note and leaves the slot generic. No part touches the disk in sitting 1; seed 4's
+  own notes are written after the opening copy, which the compare allows. HP-8d.md says what an early stop in
+  sitting 1 means for the next boot (the unhealthy-run rules, PARTS.md:585-607).
+- **Between sittings, on mlrig:** item 27 (the grow, keyed to the HP's identity) and item 28 (the witness). On the
+  HP: no GermOS boot and no change to firmware settings (the SATA mode is part of the identity). If GermOS was booted
+  between sittings, sitting 2 starts with a new opening copy and a new duplicate check. If the ring stops after
+  sitting 1, the HP keeps seed 4 with the slot generic and i8042 live, which is safe to use; HP-8d.md says so. Any
+  change to seed 4 after sitting 1 means a new seed line, a new opening copy and a new flash.
+- **Sitting 2:** the fetch boot, the three shadow boots, the take, the three live boots, and the closing check, as
+  test 5 lists them, with `hp-day.py --slot disk --sitting 2`, which reads the identity from disk.md.
+- **hp-day.py:** `--sitting` is valid only with `--slot disk`; with neither, the i8042 day is unchanged (ring 8c's
+  frozen checker starts it with exactly four options, checkwitness.py:1718). In sitting 1 its germline and witness
+  preflight is skipped (hp-day.py:421-435). Test 3 drives both sittings through `--twin`, pins sitting 1's refusal
+  text, and checks that the record holds a non-null identity. Item 29 becomes 29a and 29b.
+- **The broker:** `molt.py` refuses any `disk` request before it looks at the germline (molt.py:216-217); item 19
+  opens `--collect` to the disk slot.
+
+**The copy and closing scripts find the HP's disk by size and kind**, in all four modes (the common walls): exactly
+one disk that is non-removable, on the SATA transport under the AHCI function, with a 512-byte logical block and
+488,397,168 sectors of 512 bytes, and not the live USB; otherwise they refuse. No model name is needed. checkhp8d.py
+adds: a non-removable USB disk of that size; a 4K-sector disk of the same byte size; loop and zram devices; a live
+USB of that size. A size mismatch now shows as a refusal on the day. The future restore script, which writes the
+HP's disk, must also match the container's disk GUID.
+
+**For the stage plan, not this ring:** the safety copy still needs a live USB because GermOS cannot yet copy its own
+disk anywhere. A later ring should let GermOS back itself up, for example sending its notebook and home to the broker
+over the wire, so that a new user never needs another system for that either.
+
+**The orchestrator, on item 6's reading of W1:** confirmed. A misread in shadow gives `disagree`; a write found in
+shadow keeps `readback`; both demote.
+
 ### Approval amendments
 
 - **B1 (before item 3).** Test 3(b) requires hp-day.py's silence stop within L + 1 s of the last answered poll, so
