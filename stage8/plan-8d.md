@@ -6,6 +6,29 @@ pass found all earlier points fixed and left the small points below, made amendm
 follows is the builder's, unedited; where an amendment and the text differ, the amendment holds. W1 to W7 wait for
 the owner at item 4's stop; nothing that depends on them starts before his word.**
 
+### The owner's word, 10 December 2026
+
+"All as recommended", on the list put to him at item 4's stop:
+- **W1:** a disagreement in shadow, with or without a write, demotes the part (`disagree`).
+- **W2:** the errand on the HP from live Ubuntu, read-only, nothing mounted, no serial numbers printed. Item 5 waits for it.
+- **W3:** does not arise (item 2: the work repeats exactly).
+- **W4:** the opening of `stage8/checkwitness.py` as `stage8/out/checkwitness-w4.diff`, applied at item 16's freeze.
+- **W5:** 2 calls for the grow and 2 for the witness; a candidate that does not assemble on its call is spent.
+- **W6:** the copy stick is prepared by a reviewed `hp-copy.sh --prepare`; never a typed format on the HP.
+- **W7:** option (c): the watchdog restart stays as today, and the boot path refuses, writing nothing, on a damaged disk.
+- **M1, item 3's margin:** raise it: hp-day.py polls every 2 s; the seed reads a whole order line per main-loop turn;
+  fingerprints are checked at the health mark and before every restart, not after each live write (every live write
+  is still read back at once, with the key sectors). The plan's 15 s bar is replaced by the margin this gives; item 13
+  states it, and (c) and the opening copy cover the rest.
+- **M2, item 2's wait measure (decision 4 amended):** the wait is recorded, not judged. The part is judged on its work
+  per command (net of the null harness), its worst work and its size, each with a 5 % margin.
+- **M3, item 3b's stale notes:** the disk-reuse recipe zeroes the whole notebook partition (LBA 2048-34815) and the
+  home table, as well as sectors 0 and 1 and the last 33. A note damaged mid-notebook is a named risk, covered by the
+  opening copy.
+- **The orchestrator's rulings on item 4's two new points:** disk notes are read with the new `parts8d.py`, the frozen
+  `parts.py` unopened; the disk witness's record and verdict lines reuse the frozen comparison table's words (`door`,
+  `events <n>`, `held-out <n>`, `<n>` the operation index), held at item 7.
+
 ### Approval amendments
 
 - **B1 (before item 3).** Test 3(b) requires hp-day.py's silence stop within L + 1 s of the last answered poll, so
