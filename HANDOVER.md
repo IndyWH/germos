@@ -6158,9 +6158,76 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
 - **The gate:** `./stage8/test-8c.sh 1` (private NASM first on PATH): `8c test 1: PASS (71 s)`, `8c gate: PASS (tests 1)`; log `stage8/out/probe8d/item3/gate-8c-1.log`.
 - Nothing tracked changed but this file. No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
 
+**Item 3b (10 December 2026): the rest of item 3, steps 6 to 9.** One run, as germos in the unit, on the orchestrator's ruling: item 3's margin stop goes to the owner with W1 to W7 at item 4's stop, and steps 6 to 9 and item 4 do not depend on it. Nothing that uses L, T or M was written. Everything is a draft under `stage8/out/probe8d/item3b/` (untracked, never a gate): `live.py` (the full-size disk, its boots and its reading, through the frozen helpers of rings 8a and 8b, imported and pointed at this folder, never edited), `gen.py` and `extra_run.py` (the extra-reads bench, built from item 3's `sweep.asm`), `stale.py`, `alloc.json`, `results.json`, `stale.json`, `runs/`, and `molt/` (serial captures and broker records).
+- **6. A sparse full-size disk formatted by seed 3, with dd052b56 live.**
+  - **The disk:** 250,059,350,016 bytes (488,397,168 sectors), made by `truncate` alone. No tool that fills holes ever touched it, and it was never copied.
+  - **Seed 3:** `stage8/out/stick.img` holds `BOOTX64.EFI` `0032884eeb0c5c86` (seed 3) at byte 2,099,712; each boot used a fresh copy, and every copy's tables were unchanged after. All boots were in the gates' twin (checkmetal's QEMU command, the disk on `ide.1`), with orders through ring 8b's serial socket.
+  - **The format:** the blank disk's first boot gave `S7: disk port 1 488397168 notes 2048 home 34816`, `S7: notebook formatted`, `S7: home 0 apps`. Read back by seek: both GPT headers `EFI PART`, `MyLBA` 1 and 488,397,167, both CRCs good; the notebook empty; the home `GERMHOME`.
+  - **dd052b56:** `history/`'s brewed part (1,038 bytes, sha256 `dd052b56…a52c`) was stored in a scratch germline. **Its key is the twin's** (`molt_key("i8042", twin identity)`): the provenance is the real one, with only its key and identity replaced, because the HP's key never matches the twin. `molt.py --collect` served it through the relay, and the fetch gave `molt: i8042 shadow dd052b56e8cee593 3 1000 5000` (7.2 s).
+  - **The chain:** ring 8b's chain shape, in one QEMU (418.6 s): three shadow boots (348 keys and 1,668 packets each), `germos molt take i8042` (`molt: i8042 live dd052b56e8cee593`), and three live boots. Boots 1 to 6 loaded shadow ×3 then live ×3, with no `ERR:`, recovery or exception, and no disagreement. The table: `i8042 live dd052b56e8cee593`, `boots 3/3 keys 1096/1000 mouse 5004/5000`, `disagreements 0 probation 3/3`.
+- **7. The twin with the disk on port 0** (the same QEMU command with `bus=ide.0`; 65.6 s; no problems): `S7: disk port 0 488397168 notes 2048 home 34816` (the HP's S7 line, port and N alike), `S7: notebook 44 notes`, `S8: sha256 ok`, **`S8: part i8042 live dd052b56e8cee593`**, `molt: boot 7 i8042 live`, `S8: watchdog tco 30 s`, `S8: healthy 7`, `order: count 52 20 0`. It added 4 notes, and the table ended at probation 4/3.
+- **The disk's allocation** (`st_blocks`, `alloc.json`):
+
+| When | Allocated |
+|---|---|
+| Made by `truncate` | 0 |
+| After seed 3's format | 53,248 bytes |
+| After the fetch | 53,248 bytes |
+| After the six-boot chain | 73,728 bytes |
+| After the port-0 boot, and just before removal | 77,824 bytes |
+
+  At removal, 152 sectors held data (`SEEK_DATA`): 0–39, 2048–2103, 34816–34831 and 488,397,128–488,397,167, in 4 KB blocks. The disk was then removed. A truly blank full-size control disk (step 8) had 0 bytes allocated before and after its boot, and was removed too.
+- **8. For W7 (c).**
+  - **Does a note tell current from stale? No.** A record (`stage3/NOTEBOOK.md:46-58`) is `NOTE`, a sequence number that must equal its own sector index, a length and the text. It carries nothing of the life it was written in: no format stamp, no boot, no checksum. A stale record at sector k is a valid record in every later life.
+    - **Measured** (`stale.py`, a 64 MB twin disk): seed 3 formatted it, and five notes were typed. Then, on the host, it was cleared the way B5 tells the owner to reuse a disk: sectors 0 and 1 and the last 33 zeroed. Seed 3 found it blank and formatted it (`S7: notebook formatted`), and one new note was typed. **The next boot said `S7: notebook 5 notes`:** the new note, then the old life's notes two to five. NOTEBOOK.md:33-35's "a stale record from an earlier use of the disk can never be read back as a note" holds only until the first note is written: the format zeroes sector 1 alone, and an append never clears the sector after it (`stage8.asm:8056-8091`).
+    - **What follows:**
+      - plan-8d.md, W7 (c) point 7: a valid record after a gap cannot be told from a stale one, so a damaged note mid-notebook stays a named risk.
+      - Test 3(f)'s "a disk from an earlier GermOS life … is formatted and boots clean": true of its first boot only.
+      - B5's reuse recipe for DISK.md does not clear old notes. Old `molt` notes would come back with them; that was not run, only read from the rule.
+      - By the same rule, also not run: a note damaged mid-notebook ends the journal there. Each new note then overwrites the next old sector, and the old notes after those come back on the next boot.
+      - The format is frozen since Stage 3. What, if anything, to change (for example, the reuse recipe zeroing the whole notebook partition, LBA 2048–34815) is the owner's, with W7.
+  - **The cost of (c)'s extra reads** (`extra.asm`: item 3's bench setup, the old driver's own `ahci_rw`, one sector a command, the TSC against the PIT; 16 repetitions; on the live full-size disk on port 0, and on the truly blank control disk):
+
+| Read | Twin, median (min–max), ms | HP, at 0.2134 ms a read |
+|---|---|---|
+| Today's two classify reads (LBA 0 and 1), for scale | 0.406 (0.406–0.458) | 0.43 |
+| **The last sector, LBA N−1** | **0.203** (0.203–0.215) | **0.21** |
+| Its check: `EFI PART`, `MyLBA` = N−1, the CRC-32 | 0.002 | — |
+| **The notebook's sectors 1 to 63** (63 reads) | **12.79** (12.78–13.00) | **13.4** |
+| NOTEBOOK.md's valid-record rule on all 63 | 0.062 | — |
+| **The home table's sectors 1 to 8** (8 reads) | **1.62** (1.62–1.67) | **1.7** |
+| Its non-zero test | 0.001 | — |
+
+  - **What the bench read.** On the live disk: the backup header valid, 48 of the 63 sectors valid records (the 48 notes), and home table sector 1 non-zero. **A live part's home entry (`part-i8042`, 46 bytes in table sector 1) makes the table non-zero even at `S7: home 0 apps`.** On the truly blank disk: no backup header, 0 valid records, the table zero. So (c)'s rules tell the two apart.
+  - **When each read runs.** Each read happens only on its own branch:
+    - the last-sector read, only on a port whose sectors 0 and 1 are zero;
+    - the 63 notebook reads, only when the notebook header is not recognised;
+    - the 8 home reads, only when the home header is not recognised.
+  - **So a healthy GermOS disk boots with no extra read.** A truly blank disk's first boot pays 0.2 ms, and the worst refusal path about 15 ms on the HP.
+- **9. Disk use per gate** (`du -B1`, allocated and apparent, as each gate leaves its scratch today; free space in the builder's home 584 GB of 996 GB):
+
+| Gate | Scratch | Allocated | Apparent |
+|---|---|---|---|
+| 8a | `stage8/out/molt` and `seven` | 336 MB and 612 MB | 336 MB and 896 MB |
+| 8b | `stage8/out/molt8b` | 25 MB | 1,024 MB (sparse twin disks) |
+| 8c | `stage8/out/gate8c` (removed on a pass), `witness` | 0 and 210 MB | 0 and 640 MB |
+| All of `stage8/out` | | 4.57 GB | |
+
+  - **Each boot's stick copy** is 69,206,016 bytes, fully written, and removed after the boot.
+  - **A full-size disk costs about 80 KB** after seven boots of seed 3. Its apparent size is 250 GB, so **one copy by a tool that does not keep holes would write 250 GB.** Python's `shutil.copyfile` is one such tool. That is why the plan never copies a duplicate.
+  - **Ring 8d's gate, estimated:** each full-size disk about 80 KB; each twin disk sparse, as 8b's are; test 3(g)'s synthetic container 34.6 MB (67,584 + 33 sectors), and its duplicate at most that much allocated. With the logs and captures, about 1 GB, like 8a. This run's folder holds 1.05 MB.
+- **The gate:** `./stage8/test-8c.sh 1` (private NASM first on PATH): `8c test 1: PASS (72 s)`, `8c gate: PASS (tests 1)`; log `stage8/out/probe8d/item3b/gate-8c-1.log`.
+- Nothing tracked changed but this file. No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
+
 ## Next action
 
-**Ring 8d item 3 STOPS FOR THE OWNER (10 December 2026): probe B, the margin M is under 15 s** (the record above; plan-8d.md, "The stops", 4). Ring 8a's chart gives W + T ≤ 28.4 s from the last pet to `S7: alive` on the HP: the Q77's watchdog resets after about 15 s, not the plan's 30 s. With the gap between pets at 1.0 s and L at least 15.3 s while `hp-day.py` polls every 5 s, M is at most 12.1 s, 10.9 s for a sweep on the HP, and 2.1 s if live write turns run back to back at today's notebook. The deadline is the firmware reading the stick (B6), so the true margin is smaller still.
+**Ring 8d item 3b is DONE (10 December 2026): item 3's steps 6 to 9** (the record above), on the orchestrator's ruling that item 3's margin stop goes to the owner with W1 to W7 at item 4's stop. A sparse full-size disk (488,397,168 sectors) was formatted by seed 3, and dd052b56 was taken live through probation 3/3. With the disk on port 0 the twin gave the HP's `S7: disk port 0 488397168 notes 2048 home 34816` and `S8: part i8042 live dd052b56e8cee593`. The disk held 77,824 bytes when it was removed.
+- **For the owner with W7 (a finding, measured):** a notebook record cannot tell current from stale. After the reuse recipe of B5 (sectors 0, 1 and the last 33 zeroed), the first boot is formatted and clean. **After one new note, the next boot reads the old life's notes back** (`S7: notebook 5 notes`: the new note, then old notes two to five). So under (c), a damaged note mid-notebook stays a named risk; test 3(f)'s "boots clean" holds for the first boot only; and B5's recipe does not clear old notes, `molt` notes included. NOTEBOOK.md is frozen; any change is the owner's.
+- **(c)'s extra reads cost** 0.21 ms (the last sector), 13.4 ms (notebook sectors 1–63) and 1.7 ms (home table sectors 1–8) on the HP. Each runs only on its refusal branch, so a healthy disk's boot pays nothing. A live part's home entry makes the home table non-zero even at `home 0 apps`.
+- **Disk use:** about 80 KB for each full-size disk; about 1 GB estimated for ring 8d's gate; 584 GB free. A copy by a tool that does not keep holes would write 250 GB.
+- **Next: item 4, probe C** (plan-8d.md, Part 1), then its stop: W1 to W7, the errand, and item 3's margin M.
+
+Earlier — **Ring 8d item 3 STOPS FOR THE OWNER (10 December 2026): probe B, the margin M is under 15 s** (the record above; plan-8d.md, "The stops", 4). Ring 8a's chart gives W + T ≤ 28.4 s from the last pet to `S7: alive` on the HP: the Q77's watchdog resets after about 15 s, not the plan's 30 s. With the gap between pets at 1.0 s and L at least 15.3 s while `hp-day.py` polls every 5 s, M is at most 12.1 s, 10.9 s for a sweep on the HP, and 2.1 s if live write turns run back to back at today's notebook. The deadline is the firmware reading the stick (B6), so the true margin is smaller still.
 - **For the owner:** the figure is his. What moves M, measured: faster polling (L's 10 s floor gives at most 17.4 s), the seed reading a whole order a turn, a cheaper fingerprint check after each live write (0.25 s a write today), and a measured W on the Q77.
 - **Also for the orchestrator:** item 2's 1 ms disk-good fails the 3× time limit (4.93×), so item 8's canned part must poll faster; the time limit's start at chunk 8 is sound on a quiet host and not load-proof; the HP's sweep is estimated at 16–31 s.
 - **Next, after the owner's word:** item 3's steps 6 to 9 (the sparse full-size disk formatted by seed 3 with dd052b56 live, the twin with the disk on port 0, the W7 (c) costs and the note-stale question, disk use per gate), then item 4.
