@@ -6430,9 +6430,66 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
 - **Disk use:** every scratch disk (64 MB twin disks, and the 250 GB sparse HP disks of the load runs) was removed after its boot. `stage8/out/item8-8d/` holds 1.6 MB, and 544 GB is free on the builder's home. The final sweep ratios from chunk 8, over the clean run's 16 full sweeps, ran from 0.047 to 0.059.
 - No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
 
+**Item 9 (10 December 2026): the disk bench.** One run, as germos in the unit. Three tracked files are added, and nothing else tracked changed but this file. They are frozen at item 16 with disk.md. The plugin's `.so` is built at every run by gcc (glib's pkg-config flags, `-Wall -Werror`) into the bench's work folder under `out/`, and is never committed (deviation 6).
+- **`stage8/bench-disk.c`** (235 lines, sha256 `cfdd6e88…1629`), the TCG plugin, is item 2's draft rewritten:
+  - **It sums the wait over every issue in a call.** An issue is a non-zero store to PxCI. Its wait runs to the first PxCI load that shows every bit issued since the last clear clear, and a store while a wait is open adds its bits to that wait. A wait never seen clear is work (disk.md, "Measures"). Item 2's draft split the wait off the first command only, so disk-stray's call that writes twice did not repeat (item 8).
+  - **It reads only the bench's port, at the bench's own ABAR.** The bench loads the HBA's CAP register straight after a `K_ABAR` marker, the plugin takes that access's address as the ABAR, and `port=` names the port. A store or load at another device's MMIO, or another port's, can no longer open a wait. Such accesses inside a call are counted as `foreign` and are work.
+  - **Marker NOPs are not counted**, as disk.md says, so the null harness costs 3 raw instructions, not item 2's 4. Every net figure is unchanged.
+  - A `rep` instruction still counts once for each iteration (inline add per instruction).
+- **`stage8/bench-disk.asm`** (849 lines, sha256 `ca56b840…9255`) is item 2's draft bench made the real one:
+  - the blocks are disk.md's `N G C G C G C G C N`, fixed in the source, with one candidate;
+  - **the ESP is on `virtio-blk-pci`, off AHCI** (deviation 7), and the scratch disk is alone on the ICH9 AHCI at the plan's port;
+  - the old driver, cut verbatim by the Python into `olddriver.inc`, is assembled between `gen_cut_start` and `gen_cut_end`. The guest prints that size, so **the generic's size is measured at the commit the bench runs from**: 783 bytes, 879 with the header, as disk.md says;
+  - each write's 512 bytes are copied into a write buffer before the call, so a driver that writes into its buffer cannot change a later block's data;
+  - the service table is ABI 3's for the disk slot (the sector count at 64, zero at 72; `pci_write32` refuses; `serial_line` at most 8 lines a boot).
+- **`stage8/bench-disk.py`** (650 lines, sha256 `a1d08f46…d834`) reads `plans/parts/disk.md` cold:
+  - the Identity rule (the placeholder reads as "no identity yet");
+  - the Test load block, run for each disk and checked against both pins;
+  - the margins, the threshold, the candidates and calls, and `verdict` and `verdict_both`.
+  - **The load is a plan value** (item 5's finding 5, item 7's note 4). `plan["loads"]` holds one entry a disk, `{n, port, cmds, sha256, pinned}`. `with_loads(plan, {"twin": cmds, "hp": cmds}, label)` gives the same plan with other commands, the witness's held-out load, and `run_bench` runs whatever the plan holds. The file's name has a hyphen, so callers (items 19 and 20) load it with `importlib` from its path.
+  - **The judgement, in this order, on each disk** (in the docstring):
+    1. the boot ran whole;
+    2. the null harness costs the same on every call, and the old driver's work repeats in its four blocks;
+    3. the old driver's codes and reads are the model's;
+    4. the differential: the candidate's codes and reads in each block, then **the final scratch image against `model`'s final state**. On the twin every sector is compared; on the HP's sparse disk every data extent is checked by `SEEK_DATA`/`SEEK_HOLE`, and every named sector found;
+    5. the candidate's work repeats;
+    6. the measures (M2): median and worst work net of the null harness, and the size. The wait is printed, never judged.
+    
+    Steps 1 to 3 and 5 failing is `no verdict` (exit 2), step 4 is `the generic stays` (exit 1). The differential comes before the candidate's exactness, so a wrong part is a divergence for the witness, not "no verdict". The twin's size runs first, and the HP's only if the twin's differential held. A difference is reported as `{disk, index, what: code|read|image, …}`, with `index` = the command count for an image, so item 7's position rule maps onto it.
+  - Each boot's time limit is `120 + commands / 20` s (129 s for the plan's load, 320 s for 4,000 commands). The HP's scratch image is removed after every boot, and so is the twin's.
+- **The runs** (`stage8/out/item9-8d/`: `good.log`, `canned.log`, `checks.py` and `checks.log`, one work folder each). Every boot exited 99, at 6.0 to 6.7 s a disk:
+
+| Candidate | Twin (port 1) | HP (port 0, sparse) | Verdict, exit |
+|---|---|---|---|
+| **disk-good** | 41 and 43 against 120 and 122; 792 against 879 | the same | **`beats`, 0** |
+| fast, liar | the same as good | the same | `beats`, 0 |
+| hang | 43 and 45; 808 | the same | `beats`, 0 (LBA 34000 is not in the load) |
+| slow | 170 and 172; 808 | the same | `the generic stays`, 1 (primary and worst) |
+| wrong | command 0, block 1: the read's bytes differ | not run | `the generic stays (the differential failed)`, 1 |
+| **stray** | **the final image differs at LBA 40000 alone** | not run | `the generic stays (the differential failed)`, 1 |
+
+  - **disk-good's verdict is the one item 2's numbers predict:** the old driver at 120 median and 122 worst (item 2: 120 and 122, net of the null), and a tight-polling part far below it, so `beats`. disk-good's own 41 and 43 are item 8's figures on the draft bench.
+  - **The wait, recorded:** the old driver's median is 200,348 on both disks (its 200 µs `pit_wait`, as item 2 found); disk-good's is 636 on the twin and 696 on the HP.
+  - `checks.py` (`checks: PASS`):
+    - **stray's work repeats exactly in all four candidate blocks.** Its call that writes twice is the load's command 23, a write to LBA 2049, the first write the disk accepts. In every block it shows 2 issues and 2 clears, with net work 97 (median 43), while its wait varies from block to block (2,388, 612, 2,364 and 3,768);
+    - stray alone on the HP's sparse disk: the image differs at `[40000]` only, and the image is removed after;
+    - **the load swapped in:** item 5's held-out draft, seed 1, through `with_loads`, hashes to item 5's `d4d59ba5…` and `a77f3e9e…`. With disk-good on both disks, every code, read and image is identical, `beats` at 41 and 43 against 120 and 122. That is 4,000 commands a disk, 72–73 s a boot. The plan's own load is untouched;
+    - the plan read cold: a changed pin, a malformed Identity line and a missing Test load are refused with their reasons, and a filled identity reads as itself.
+- **For the orchestrator and the reviewer:**
+  1. **The order of the checks.** disk.md says that if the old driver's blocks differ from `model`, there is no verdict. So a part whose stray write lands on a sector the load reads *later*, in a later old-driver block, gives `no verdict`, not `the generic stays`. It never beats either way, and the candidate is spent either way (`molt.py` treats a bench failure as a failed candidate). The bench follows the plan's words. A stricter rule would blame the part when the old driver's first block matched and only a later one differs. That is the reviewer's to weigh before the freeze.
+  2. **Item 5's finding 2 stands:** the wait window opens at the issuing store, so a part's instructions between its issue and its first PxCI load are not work. disk-good looks at PxCI straight after its issue. The plugin would need one line changed to open the wait at the first PxCI load instead.
+  3. The HP's image check also accepts a sector beyond the named ones that is zero, because a 4 KB block written for one sector brings its neighbours in as zero-filled data.
+- **The gates:** `./stage8/test-8b.sh 1` → `8b test 1: PASS (7 s)`, `8b gate: PASS (tests 1)`, log `stage8/out/item9-8d/gate-8b-1.log`; `./stage8/test-8c.sh 1` (private NASM first on PATH) → `8c test 1: PASS (71 s)`, `8c gate: PASS (tests 1)`, log `stage8/out/item9-8d/gate-8c-1.log`. No QEMU was left, and ports 9995 and 9997 to 9999 were free.
+- **Disk use:** `stage8/out/item9-8d/` holds 89 MB allocated (796 MB apparent: the work folders' sparse ESPs). 544 GB is free.
+- No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
+
 ## Next action
 
-**Ring 8d item 8 is DONE (10 December 2026): the disk slot's fixtures** (the record above). There are nineteen in `stage8/fixtures/disk-*.asm` and `.bin`. Each is shown, by `stage8/out/item8-8d/judge.py` (`judge: PASS, 71 checks`), to do what its name says on item 2's draft bench with disk.md's load, on a shadow sweep, and on live turns in the twin. disk-good polls PxCI tightly, and its sweep side is about 0.05 of the old driver's, inside the 3× limit. zaphang and homefault leave valid data behind the header they zero (B4), and item 6's rules refuse the disks they leave.
+**Ring 8d item 9 is DONE (10 December 2026): the disk bench** (the record above): `stage8/bench-disk.asm`, `stage8/bench-disk.py` and the plugin `stage8/bench-disk.c`. On disk.md's pinned load, disk-good gives `beats` on both disks, 41 and 43 against the old driver's 120 and 122, at 792 bytes against 879. stray fails the differential on its final image at LBA 40000 alone, its work now repeating with the wait summed over both of its issues. wrong, slow, fast, hang and liar give item 8's fates. A held-out load swapped in through `with_loads` runs as well.
+- **For the orchestrator and the reviewer:** the order of the checks (finding 1), and item 5's wait window (finding 2). The three files go into item 16's `PROTECTED` lines with disk.md.
+- **Next:** item 10, `rehearse8d.py`.
+
+Earlier — **Ring 8d item 8 is DONE (10 December 2026): the disk slot's fixtures** (the record above). There are nineteen in `stage8/fixtures/disk-*.asm` and `.bin`. Each is shown, by `stage8/out/item8-8d/judge.py` (`judge: PASS, 71 checks`), to do what its name says on item 2's draft bench with disk.md's load, on a shadow sweep, and on live turns in the twin. disk-good polls PxCI tightly, and its sweep side is about 0.05 of the old driver's, inside the 3× limit. zaphang and homefault leave valid data behind the header they zero (B4), and item 6's rules refuse the disks they leave.
 - **For the orchestrator and the reviewer:**
   - the jam's design. The twin cannot hold BSY or DRQ, so disk-jam leaves AHCI's task file error state, answers 4, and is freed by the reset that its failure calls. PxTFD.ERR outlives the take-back's stop and open, which matters for the pet (item 17);
   - the corrected fixture table, `stage8/out/item8-8d/fixture-table-8d.md`, for item 16;
