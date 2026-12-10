@@ -6362,9 +6362,84 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
 - **Disk use:** `stage8/out/item7-8d/` holds 60 MB, mostly the tree; 544 GB free.
 - No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
 
+**Item 8 (10 December 2026): the disk slot's fixtures.** One run, as germos in the unit. **Nineteen fixtures in `stage8/fixtures/`**, each `disk-<fate>.asm` and its `.bin`, with the name field set to its fate (item 6's table). These are the only tracked files added. `.gitignore` gains one `!` line per new binary, as ring 8a's and 8b's fixtures have (`*.bin` is ignored otherwise). Everything else is a draft under `stage8/out/item8-8d/` (untracked, never a gate): `gen.py` (the generator: disk-good's source and each fixture's marked change), `jamspec.py` (the jam's change and the two probes that chose it), `fixbench.asm` (the draft fixture bench), `bench8.py` (the runs), `judge.py` (the verdicts), `redo.py`, `show.py`, `lbas.py`, `results.json`, `judge.log`, `all.log`, `gen.log` and `fixture-table-8d.md`.
+- **How they are made.** Every fixture is disk-good's source with its own banner and its change between `FIXTURE CHANGE (begin)` and `(end)` lines. `gen.py` assembles each one twice, the second time with the body's SHA-256 written into the source as `db` lines, so the committed `.asm` reassembles to the committed `.bin` byte for byte, as ring 8a's do. The banner names its own build line, `nasm -f bin stage8/fixtures/disk-<fate>.asm -o stage8/fixtures/disk-<fate>.bin`. The header is item 6's: `PART`, ABI 3, slot `disk`, then `init`, `xfer` and `health` at offsets 20, 24 and 28. The state (`pages`, `abar`, `regs`, `last`, `fired`) sits at the body's end, zero as stored, so byte 96 is `init`'s first byte.
+- **disk-good** (792 bytes). Its `init(svc, port)` takes one pool page on the first call and finds the AHCI function (bus 0's first of class 01:06:01) and its ABAR once. Every call stops the port, each wait bounded at 500 ms through `pit_wait`; gives the port this part's command list and FIS area; clears PxSERR and PxIS; masks PxIE; and starts it. Its `xfer` issues one READ DMA EXT, WRITE DMA EXT or FLUSH CACHE EXT in slot 0 and **polls PxCI with nothing between looks**. The first look comes straight after the issuing store, so the bound (5,000 ms by `ticks_ms`) is set up only on the slow path, which keeps it outside even a narrowed wait window (item 5's finding 2). It answers 0 to 4. Its `health` answers 0 when the last command ended 0 or 1, and touches no register. It keeps no callee-saved registers (PARTS.md lets an entry clobber all but RSP).
+- **The triggers:**
+  - **Shadow triggers** fire at LBA 34000: the sweep's chunk 499 of 1,024, a sector disk.md's load never touches at either size (`lbas.py`).
+  - **Live triggers** fire on the first write of a boot. Since the seed never asks a shadowed part to write, such a part is disk-good in shadow.
+  - **The canned candidates' triggers:**
+    - stray's sector is LBA 40000, in the home partition, untouched by the load;
+    - wrong flips its first read of LBA 0 in a boot;
+    - stray fires on the first write the disk *accepts*. disk.md's load writes past the end (code 1) before any good write, and an early stray spent its trigger there (corrected in this run).
+- **The jam, chosen by a probe** (`jamspec.py`'s two probe variants, run on the live bench in the twin, QEMU 11.1). The twin never holds BSY or DRQ, and the old driver's frozen stop and port open never failed after either probe:
+  - **jamerr:** the asked sector's command, issued with ATA command `0xFF`, which the device aborts. It left **PxCI bit 0 set, PxIS `0x40000000` (TFES) and PxTFD `0x441`** (ERR, ABRT): AHCI's task file error state, in which the HBA takes no more commands until software stops the port. The old driver's stop and open cleared PxCI and PxIS, but **PxTFD stayed `0x441` until the next command**. Its read-back then worked.
+  - **jamci:** slot 0 issued while the port was stopped. PxCI stayed set across the reopen, and the old driver's own command still worked. No trace.
+  - So **disk-jam is jamerr**: on its first write it writes nothing, leaves the port in the error state above, and answers 4. The plan's rule ("the part has failed") then calls the port reset. In the bench, a COMRESET (PxSCTL.DET 1 for 2 ms, then 0, then SSTS.DET 3) and the old driver's open left PxTFD at `0x130`, with no ERR, BSY or DRQ, and every later turn was good.
+  - **For item 17:** after a jam, PxTFD.ERR survives the take-back's stop and open. The pet's condition 5 reads PxTFD.ERR, so the gate must reset, or send a command, before the next pet's check.
+- **Shown to do what its name says** (`judge.py`, **`judge: PASS, 71 checks`**, `judge.log`; every result from one clean run, `bench8.py all`):
+  - **Static, for all 19:**
+    - each reassembles byte for byte and names its build line;
+    - each is a disk part named for its fate by item 6's ring 8d block, run after the frozen block in one namespace;
+    - asked for `i8042`, each is `wrong slot`; by the frozen block alone, `bad header`;
+    - fast and liar are disk-good's bytes but for the name;
+    - the liar, with bit 0 of byte 96 flipped (ring 8a's torn write), is `bad hash`;
+    - fault's, keyfault's and homefault's single `ud2` is at +0x1b2, +0x1e9 and +0x1cf.
+  - **disk.md's pinned load on item 2's draft bench** (item 5's runner, blocks `N G C G C N`, `-icount`; the twin's size on port 1, the HP's sparse size on port 0, every image removed after its boot). Net of the null harness (4), the old driver does 120 median and 122 worst:
+
+| Candidate | Size | Work, median and worst | By `verdict_both` |
+|---|---|---|---|
+| good, fast, liar | 792 | 41 and 43 | `beats` (size allowance 922) |
+| hang | 808 | 43 and 45 | `beats`: LBA 34000 is not in the load |
+| slow | 808 | 170 and 172 | `the generic stays` |
+| wrong | 848 | | **fails the differential**: block C differs from the model at the load's read of LBA 0, on both disks |
+| stray | 856 | | **fails on the final images**: every read and code matches, and the image differs at LBA 40000 alone, on both disks |
+
+  - stray's call that writes twice has no repeating work on item 2's draft plugin, which splits the wait off the first command only. **For item 9:** the bench should sum the wait over every issue in a call, as disk.md defines it.
+  - **The shadow sweep** (`fixbench.asm` mode 1: 1,024 chunks; the old driver's A; the part's turn into B; the take-back by the old driver's open; the four key sectors; A against B; and on a difference the old driver's second read; no `-icount`; a 64 MB GermOS-shaped disk on port 0):
+    - all 15 fixtures whose trigger is a write or LBA 0, and disk-good again on port 1: 1,024 chunks, no finding, the disk unchanged. **The part's side is 0.04 to 0.06 of the old driver's from chunk 8 on, at worst** (about 0.56 s against 13.3 s), so **disk-good passes the 3× limit about 50 times over**;
+    - **misread:** a difference at chunk 499, LBA 34000; the old driver's second read equals its first, so the disk did not change;
+    - **shadowwrite:** a difference at LBA 34000; the second read differs, and the disk holds 512 bytes of `0x57` there;
+    - **hang and hangsweep:** chunks 0 to 498 done, then no return from chunk 499 (exit 124 at the 90 s limit); the disk unchanged.
+  - **Live turns** (`fixbench.asm` mode 2, port 0). The same disk: GPTs at both ends; the notebook's header, 20 notes and a zero first free sector; the home's header and one entry, `part-disk`, which is disk-good's build, so the table is non-zero (B4). The script is five reads, then note 21 appended at 2069 and read, note 22 at 2070 and read, then two reads. Each is the part's `init` and `xfer`, the port's registers, the take-back (and a COMRESET when it fails or the part failed), the old driver's read-back or second read, and the key sectors. The disk after is compared with what the script wrote:
+    - **good-like** (good, fast, slow, liar, wrong, hang, hangsweep, misread, shadowwrite): 11 turns, every code 0, every read equal, every write read back, the keys unchanged, nothing unasked;
+    - **stray:** also note 21's bytes at LBA 40000;
+    - **offbyone:** both read-backs wrong; note 21 at 2070, note 22 at 2071, and 2069 never written;
+    - **zapnb:** the write right, and LBA 2048 zeroed: the key mask shows sector 2 from that turn;
+    - **zapnote:** note 21 right, and note 20 (LBA 2068) zeroed; **farwrite:** note 21 right, and its bytes also over note 1 (LBA 2049). In both, every read-back is equal and no key sector moved, **so only a fingerprint can find them**;
+    - **jam:** as above, answer 4, nothing written, then freed;
+    - **fault:** exception 6 at +0x1b2, in the first write's turn, nothing written;
+    - **keyfault:** LBA 0 and 1 zeroed, then exception 6 at +0x1e9. Item 6's block calls the disk it leaves **`damaged`** (refusal 1);
+    - **homefault:** LBA 34816 zeroed, then exception 6 at +0x1cf; one non-zero home table sector lies behind the zeroed header, and **the home refuses** (refusal 3);
+    - **zaphang:** LBA 2048 zeroed in the first write's turn, which never returns (exit 124); 20 valid records lie behind the zeroed header, and **the notebook refuses** (refusal 2).
+- **Item 6's fixture table, corrected** (`stage8/out/item8-8d/fixture-table-8d.md`, for item 15 to check and item 16 to fold into the PARTS.md section). Each row now says exactly what the committed fixture does:
+  - the trigger sectors (34000 for misread, shadowwrite, hangsweep and hang; 40000 for stray);
+  - zapnote zeroes the note before the first one it appends; farwrite's stray lands on note 1;
+  - the jam's state;
+  - the three `ud2` offsets;
+  - the measured work of fast, hang and slow.
+
+  The fates are unchanged.
+- **For item 13:** zapnote and farwrite fire on the first write into LBA 2050 to 34815, so test 3 needs at least one note before the live boot and one note appended in it. zaphang and homefault need a disk with notes and a home entry, which a live disk part's own entry gives.
+- **The gates:**
+  - `python3 stage8/checkmolt.py --document` (ring 8a's test 1 checker, the fixtures folder included): exit 0; log `stage8/out/item8-8d/checkmolt-document.log`;
+  - `./stage8/test-8b.sh 1` → `8b test 1: PASS (6 s)`, `8b gate: PASS (tests 1)`; log `stage8/out/item8-8d/gate-8b-1.log`;
+  - `./stage8/test-8c.sh 1` (private NASM first on PATH) → `8c test 1: PASS (71 s)`, `8c gate: PASS (tests 1)`; log `stage8/out/item8-8d/gate-8c-1.log`.
+
+  No frozen checker lists `stage8/fixtures/` (they name their own files), so the new files change no earlier gate. Ports 9995 and 9997 to 9999 were free after, and no QEMU was left.
+- **Disk use:** every scratch disk (64 MB twin disks, and the 250 GB sparse HP disks of the load runs) was removed after its boot. `stage8/out/item8-8d/` holds 1.6 MB, and 544 GB is free on the builder's home. The final sweep ratios from chunk 8, over the clean run's 16 full sweeps, ran from 0.047 to 0.059.
+- No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched.
+
 ## Next action
 
-**Ring 8d item 7 is DONE (10 December 2026): the WITNESS.md disk section proposal** (the record above), `stage8/out/item7-8d/witness-8d-section.md`, SHA-256 `84557583…a63a`. It is applied at item 16's freeze. It keeps the frozen grammar, with `<byte>` as the operation index over the twin's and the HP's operations and images. Its block is item 5's draft byte for byte, and runs in a dict of its own. The frozen readers read WITNESS.md with it appended exactly as they read it today: 8c test 1 and test 4's take cases are green in the tree.
+**Ring 8d item 8 is DONE (10 December 2026): the disk slot's fixtures** (the record above). There are nineteen in `stage8/fixtures/disk-*.asm` and `.bin`. Each is shown, by `stage8/out/item8-8d/judge.py` (`judge: PASS, 71 checks`), to do what its name says on item 2's draft bench with disk.md's load, on a shadow sweep, and on live turns in the twin. disk-good polls PxCI tightly, and its sweep side is about 0.05 of the old driver's, inside the 3× limit. zaphang and homefault leave valid data behind the header they zero (B4), and item 6's rules refuse the disks they leave.
+- **For the orchestrator and the reviewer:**
+  - the jam's design. The twin cannot hold BSY or DRQ, so disk-jam leaves AHCI's task file error state, answers 4, and is freed by the reset that its failure calls. PxTFD.ERR outlives the take-back's stop and open, which matters for the pet (item 17);
+  - the corrected fixture table, `stage8/out/item8-8d/fixture-table-8d.md`, for item 16;
+  - the 38 new paths (`stage8/fixtures/disk-*.asm` and `.bin`), which item 16's `PROTECTED` lines must list.
+- **Next:** item 9, `bench-disk.asm`, `bench-disk.py` and the plugin's source. Its plugin should sum the wait over every issue in a call (disk-stray's two commands).
+
+Earlier — **Ring 8d item 7 is DONE (10 December 2026): the WITNESS.md disk section proposal** (the record above), `stage8/out/item7-8d/witness-8d-section.md`, SHA-256 `84557583…a63a`. It is applied at item 16's freeze. It keeps the frozen grammar, with `<byte>` as the operation index over the twin's and the HP's operations and images. Its block is item 5's draft byte for byte, and runs in a dict of its own. The frozen readers read WITNESS.md with it appended exactly as they read it today: 8c test 1 and test 4's take cases are green in the tree.
 - **For the orchestrator and the reviewer:** the four choices in the record, the position rule most of all.
 - **Next:** item 8, the fixtures.
 

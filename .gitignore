@@ -48,3 +48,24 @@ germline/
 !stage8/fixtures/i8042-fast.bin
 !stage8/fixtures/i8042-slow.bin
 !stage8/fixtures/i8042-sick.bin
+
+# ...and the nineteen committed fixture parts of ring 8d's disk slot (item 8), frozen at item 16
+!stage8/fixtures/disk-good.bin
+!stage8/fixtures/disk-fast.bin
+!stage8/fixtures/disk-slow.bin
+!stage8/fixtures/disk-wrong.bin
+!stage8/fixtures/disk-stray.bin
+!stage8/fixtures/disk-hang.bin
+!stage8/fixtures/disk-liar.bin
+!stage8/fixtures/disk-shadowwrite.bin
+!stage8/fixtures/disk-offbyone.bin
+!stage8/fixtures/disk-zapnb.bin
+!stage8/fixtures/disk-zapnote.bin
+!stage8/fixtures/disk-farwrite.bin
+!stage8/fixtures/disk-jam.bin
+!stage8/fixtures/disk-hangsweep.bin
+!stage8/fixtures/disk-fault.bin
+!stage8/fixtures/disk-keyfault.bin
+!stage8/fixtures/disk-homefault.bin
+!stage8/fixtures/disk-zaphang.bin
+!stage8/fixtures/disk-misread.bin
