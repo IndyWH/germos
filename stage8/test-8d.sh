@@ -15,8 +15,10 @@
 #
 # Test 1 is red until items 19 (molt.py), 21 (hp-day.py's --sitting), 22
 # (copy8d.py and hp-copy.sh) and 23 (hp-flash8d.sh), and until the freeze
-# appends the two document sections. Tests 2, 3 and 4 are written at items
-# 12, 13 and 14.
+# appends the two document sections. Test 2 (item 12) is red until item 19
+# (molt.py --grow disk, the disk brief, --max-calls, --collect for the disk
+# slot) and the freeze's PARTS.md section. Tests 3 and 4 are written at items
+# 13 and 14.
 #
 # Mock, stub and fake roots only: this gate never spends a token and never
 # needs the internet. Every molt.py run has a fake `claude` first on PATH and a
@@ -83,6 +85,21 @@ if ! python3 "$CHECK" --ports; then
 fi
 records_before="$(python3 "$CHECK" --records)"
 
+built=""
+build_once() {
+  # Tests 2 and 3 boot the seed's stick: build it once, as ring 8b's gate does.
+  if [ -z "$built" ]; then
+    built=yes
+    echo "Build: ./stage8/mkimage.sh, then python3 stage8/mkstick.py"
+    "$REPO/stage8/mkimage.sh" 2>&1 | sed 's/^/    /'
+    [ "${PIPESTATUS[0]}" -eq 0 ] || built=no
+    python3 "$REPO/stage8/mkstick.py" 2>&1 | sed 's/^/    /'
+    [ "${PIPESTATUS[0]}" -eq 0 ] || built=no
+    [ "$built" = yes ] || echo "    the build failed"
+  fi
+  [ "$built" = yes ]
+}
+
 not_yet() {
   # not_yet <n> <title> <plan item>
   ran="$ran $1"
@@ -112,7 +129,18 @@ for n in $want; do
       fi
       echo
       ;;
-    2) not_yet 2 "The pipeline, mocked, on ports 0 and 1" 12 ;;
+    2)
+      ran="$ran $n"
+      echo "Test 2 - The pipeline, mocked, on ports 0 and 1: molt.py --grow disk with the canned fixtures on the twin's identity; fast beats on the twin's size (port 1) and the HP's (port 0), is rehearsed with dd052b56e8cee593 live on both ports and stored; slow gets the generic stays; wrong fails the differential; stray fails on the final images; hang fails the rehearsal; liar is refused at the door; two candidates and --max-calls; the disk brief; --collect for the disk slot"
+      t0=$(date +%s)
+      if build_once && python3 "$CHECK" --pipeline; then
+        echo "8d test 2: PASS ($(( $(date +%s) - t0 )) s)"
+      else
+        echo "8d test 2: FAIL ($(( $(date +%s) - t0 )) s)"
+        fails=$((fails + 1))
+      fi
+      echo
+      ;;
     3) not_yet 3 "Shadow to live in the twin, with dd052b56e8cee593 live" 13 ;;
     4) not_yet 4 "The witness, the bodyguard and the regressions" 14 ;;
     *)

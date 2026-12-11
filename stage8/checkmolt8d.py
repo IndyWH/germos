@@ -25,6 +25,17 @@ Modes:
                  with no backend spawned, and, while disk.md's Identity is the placeholder,
                  refuses `--grow disk` for a real backend, with or without --identity, and a
                  stub run without --identity, with no backend spawned.
+  --pipeline   test 2, the pipeline mocked, on ports 0 and 1: broker/molt.py --grow disk on the
+               twin's identity with the canned disk fixtures. fast beats on both disks (the twin's
+               size on port 1, the HP's on port 0), is rehearsed with dd052b56e8cee593 live on ports
+               1 and 0, and is stored; slow gets "the generic stays" by the measures; wrong fails the
+               differential on a read; stray fails it on the final image; hang beats the bench and
+               fails the rehearsal; the liar's torn write is refused at the door. Two candidates at
+               most; --max-calls binds a stub backend, whose argv carries the disk brief; --collect
+               serves the disk slot from the germline and refuses the rest. The contract it fixes for
+               item 19 is above run_pipeline. Run after ./stage8/mkimage.sh and stage8/mkstick.py
+               (the gate builds first): the rehearsal boots the seed's stick.
+  --stub CAP   stands in for the word `claude` in test 2: records its argv, prints a small part.
 
 Mock and fake only. Nothing here spends a token: every molt.py run has a fake `claude` first
 on PATH, a scratch HOME, and no API key but the one a refusal case plants; a run that is not
@@ -41,12 +52,15 @@ Frozen at ring 8d's freeze (plan item 16). The numbers are from the files and th
 
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -756,6 +770,442 @@ def molt_problems(placeholder):
     return problems
 
 
+# ------------------------------------------------ test 2: the pipeline -----
+#
+# broker/molt.py --grow disk with the canned disk fixtures, on the twin's
+# identity (disk.md's Identity is the placeholder until sitting 1; a canned or
+# stub run may name the twin's with --identity, item 5). Every run has the fake
+# claude first on PATH and a scratch HOME; a canned run must never call it.
+#
+# The contract this fixes for item 19, beside ring 8b's lines that molt.py
+# already prints ("candidate <n>: asking", "candidate <n>: the door passed it,
+# name <name>", "candidate <n>: the door refused it: <why>", "verdict: beats",
+# "verdict: the generic stays"):
+#   - each disk's bench line as stage8/bench-disk.py prints it, "bench: <disk>
+#     disk, <n> sectors on port <p>, <c> commands, load sha256 <hex>; null
+#     harness <k> instructions; generic <s> bytes; <t> s";
+#   - "differential: " and bench-disk.py's describe() of the first difference,
+#     or its "every code, every read and both final images identical";
+#   - "measure: " and each line of disk.md's verdict_both, "<disk>: ...";
+#   - every "rehearsal:" line of stage8/rehearse8d.py, run --with-live on both
+#     ports (deviation 17), passed through;
+#   - the germline entry germline/molt-<16 hex of the key's SHA-256>/, part.bin
+#     and provenance.json ("key", "verdict"), or provenance.json alone;
+#   - --max-calls N: at most N backend calls for the whole grow (W5);
+#   - --collect answers "molt disk <identity>" from the germline with PARTS.md's
+#     part frame, the threshold disk.md's (boots, sweeps, reads) and source 1,
+#     and records the slot and the identity the guest sent (sitting 1 takes the
+#     identity from that record).
+
+RUN_NULL = 3                                                  # item 9's runs: the null harness
+RUN_GENERIC = {"median": 120, "worst": 122, "size": 879}       # the old driver, net, and its size
+RUN_PART = {"fast": {"median": 41, "worst": 43, "size": 792},
+            "slow": {"median": 170, "worst": 172, "size": 808},
+            "hang": {"median": 43, "worst": 45, "size": 808}}
+SAME_DIFF = "differential: every code, every read and both final images identical"
+RUN_DIFF = {"wrong": "differential: the twin disk, command 0 (block 1): the read's bytes differ",
+            "stray": "differential: the twin disk's final image differs from the plan's model at LBA 40000 "
+                     "(1 sector(s) shown: 40000)"}
+BENCH_PORTS = (("twin", 1), ("hp", 0))                         # disk.md: the twin's size on port 1, the HP's on port 0
+LIVE_STEPS = ("r-blank", "r-fetch", "r-take", "r-sweep", "r-turns", "r-seed")   # item 10, --with-live
+HANG_FAIL = "rehearsal: FAIL r-sweep1: the part never returned"                  # item 10's hang run
+THRESHOLD = (3, 3, 3)                                          # disk.md: boots, sweeps, reads
+OTHER_IDENTITY = "cpu 000306a9 pci 8086:1c02:05"               # not the twin's, not the LPC bridge's
+BOOT_RX = re.compile(r"^rehearsal: boot (r-[a-z0-9]+), [0-9.]+ s, (.*)$", re.M)
+GROW_T_S = {"fast": 900, "hang": 900}                          # a rehearsal with live: 261 s (item 10)
+GROW_T_DEFAULT_S = 300
+COLLECT_PORT = 9999
+
+STUB_SOURCE = """bits 64
+default rel
+        dd init, xfer, health
+init:   ret
+xfer:   xor eax, eax
+        ret
+health: xor eax, eax
+        ret
+"""
+
+
+def run_stub(argv):
+    """Stands in for `claude` in test 2's brief case: records its argv, prints a small flat part."""
+    with open(argv[0], "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(argv[1:]) + "\n")
+    sys.stdout.write(STUB_SOURCE)
+    return 0
+
+
+def lines_of(out, prefix):
+    return [l for l in out.splitlines() if l.startswith(prefix)]
+
+
+def order_problems(label, out, words):
+    at, p = -1, []
+    for w in words:
+        i = out.find(w, at + 1)
+        if i < 0:
+            p.append("%s: %r is missing, or out of order" % (label, w))
+        else:
+            at = i
+    return p
+
+
+def bench_line(disk, port):
+    n, pin, count = LOAD_PINS[disk]
+    return ("bench: %s disk, %d sectors on port %d, %d commands, load sha256 %s; null harness %d instructions; "
+            "generic %d bytes; " % (disk, n, port, count, pin, RUN_NULL, RUN_GENERIC["size"]))
+
+
+def germline_entry(germ, key):
+    """(part bytes or None, provenance or None) of germline/molt-<16 hex>/, read as files."""
+    d = os.path.join(germ, "molt-" + sha256(key.encode())[:16])
+    prov = part = None
+    try:
+        with open(os.path.join(d, "provenance.json"), encoding="utf-8") as fh:
+            prov = json.load(fh)
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(os.path.join(d, "part.bin"), "rb") as fh:
+            part = fh.read()
+    except OSError:
+        pass
+    return part, prov
+
+
+class Pipeline:
+    """Test 2's scratch folder, its fake claude and its molt.py runs."""
+
+    def __init__(self, work, molt):
+        self.work, self.molt = work, molt
+        for sub in ("bin", "home"):
+            os.makedirs(os.path.join(work, sub))
+        self.calls = os.path.join(work, "claude-calls.jsonl")
+        fake = os.path.join(work, "bin", "claude")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(FAKE_CLAUDE % self.calls)
+        os.chmod(fake, 0o755)
+        self.env = {k: v for k, v in os.environ.items() if "API_KEY" not in k.upper()
+                    and k not in ("ANTHROPIC_AUTH_TOKEN", "CLAUDECODE")}
+        self.env.update(PATH=os.path.join(work, "bin") + os.pathsep + os.environ.get("PATH", ""),
+                        HOME=os.path.join(work, "home"))
+
+    def germ(self, label):
+        return os.path.join(self.work, "germline." + label)
+
+    def grow(self, label, extra, timeout):
+        """(exit, output, the fake claude called) for molt.py --grow disk."""
+        cmd = [sys.executable, self.molt, "--grow", "disk", "--identity", TWIN_IDENTITY, "--germline", self.germ(label),
+               "--workdir-grow", os.path.join(self.work, "grow." + label)] + extra
+        try:
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env,
+                               cwd=REPO, timeout=timeout)
+            rc, out = p.returncode, p.stdout
+        except subprocess.TimeoutExpired as exc:
+            rc, out = None, (exc.stdout or b"").decode("utf-8", "replace") + "\n(no end in %d s)" % timeout
+        print("\n".join("      | " + l for l in out.splitlines()), flush=True)
+        called = os.path.exists(self.calls)
+        if called:
+            os.remove(self.calls)
+        return rc, out, called
+
+    def canned(self, fate, path=None):
+        path = path or os.path.join(FIX, "disk-%s.bin" % fate)
+        return self.grow(fate, ["--canned", path], GROW_T_S.get(fate, GROW_T_DEFAULT_S))
+
+
+def measure_lines(plan, fate):
+    _, lines = plan["verdict_both"]([(d, RUN_GENERIC, RUN_PART[fate]) for d, _ in BENCH_PORTS], plan["margins"])
+    return ["measure: " + l for l in lines]
+
+
+def boots_of(out):
+    return BOOT_RX.findall(out)
+
+
+def fast_problems(pl, plan, key):
+    rc, out, called = pl.canned("fast")
+    p = []
+    if rc != 0:
+        p.append("fast: exit %r, not 0" % rc)
+    words = ["candidate 1: the door passed it, name fast", bench_line("twin", 1), bench_line("hp", 0), SAME_DIFF]
+    words += measure_lines(plan, "fast")
+    words += ["rehearsal: the part fast, ", "with dd052b56e8cee593 live", "rehearsal: PASS ", "verdict: beats"]
+    p += order_problems("fast", out, words)
+    if lines_of(out, "measure: ") != measure_lines(plan, "fast"):
+        p.append("fast: the measures are %r" % lines_of(out, "measure: "))
+    want = [("%s%d" % (s, port), "ok") for port in (1, 0) for s in LIVE_STEPS]
+    if boots_of(out) != want:
+        p.append("fast: the rehearsal's boots are %r, not %r" % (boots_of(out), want))
+    part, prov = germline_entry(pl.germ("fast"), key)
+    fast = open(os.path.join(FIX, "disk-fast.bin"), "rb").read()
+    if part != fast or not prov or prov.get("verdict") != "beats" or prov.get("key") != key:
+        p.append("fast: the germline does not hold disk-fast.bin under the twin's key with the verdict beats")
+    if called:
+        p.append("fast: the fake claude was called")
+    return p, fast
+
+
+def loser_problems(pl, plan, key, fate):
+    """slow, wrong, stray and hang: 'the generic stays', each for its own reason; nothing stored."""
+    rc, out, called = pl.canned(fate)
+    p = []
+    if rc != 1:
+        p.append("%s: exit %r, not 1" % (fate, rc))
+    words = ["candidate 1: the door passed it, name %s" % fate, bench_line("twin", 1)]
+    if fate in RUN_DIFF:
+        words += [RUN_DIFF[fate]]
+        if bench_line("hp", 0) in out:
+            p.append("%s: the HP's disk was benched after the twin's differential failed" % fate)
+        if lines_of(out, "measure: "):
+            p.append("%s: measured after its differential failed" % fate)
+    else:
+        words += [bench_line("hp", 0), SAME_DIFF] + measure_lines(plan, fate)
+        if lines_of(out, "measure: ") != measure_lines(plan, fate):
+            p.append("%s: the measures are %r" % (fate, lines_of(out, "measure: ")))
+    if fate == "hang":
+        words += ["with dd052b56e8cee593 live", HANG_FAIL]
+        want = [("%s1" % s, "ok") for s in LIVE_STEPS[:3]]
+        b = boots_of(out)
+        if b[:3] != want or len(b) != 4 or b[3][0] != "r-sweep1" or b[3][1] == "ok":
+            p.append("hang: the rehearsal's boots are %r, not r-blank1, r-fetch1 and r-take1 ok, then r-sweep1 "
+                     "failing and no boot on port 0" % (b,))
+    elif lines_of(out, "rehearsal:"):
+        p.append("%s: rehearsed, though it never beat the bench" % fate)
+    words += ["verdict: the generic stays"]
+    p += order_problems(fate, out, words)
+    part, prov = germline_entry(pl.germ(fate), key)
+    if part is not None or not prov or prov.get("verdict") != "the generic stays" or prov.get("key") != key:
+        p.append("%s: the germline holds a part, or no 'the generic stays' under the twin's key" % fate)
+    if called:
+        p.append("%s: the fake claude was called" % fate)
+    return p
+
+
+def liar_problems(pl, g, key):
+    torn = os.path.join(pl.work, "disk-liar-stored.bin")
+    with open(torn, "wb") as fh:
+        fh.write(g["liar_stored"](open(os.path.join(FIX, "disk-liar.bin"), "rb").read()))
+    rc, out, called = pl.canned("liar", torn)
+    p = []
+    if rc != 1:
+        p.append("liar: exit %r, not 1" % rc)
+    p += order_problems("liar", out, ["candidate 1: the door refused it: bad hash", "verdict: the generic stays"])
+    if lines_of(out, "bench: ") or lines_of(out, "rehearsal:"):
+        p.append("liar: benched or rehearsed after the door refused it")
+    part, prov = germline_entry(pl.germ("liar"), key)
+    if part is not None or not prov or prov.get("verdict") != "the generic stays":
+        p.append("liar: the germline holds a part, or no 'the generic stays'")
+    if called:
+        p.append("liar: the fake claude was called")
+    return p
+
+
+def limit_problems(pl):
+    """Two candidates at most (disk.md), and --max-calls binds the backend (W5)."""
+    p = []
+    wrong, fast = (os.path.join(FIX, "disk-%s.bin" % f) for f in ("wrong", "fast"))
+    rc, out, called = pl.grow("twice", ["--canned", wrong, "--canned", wrong, "--canned", fast], GROW_T_DEFAULT_S)
+    asked = re.findall(r"^candidate (\d+): asking", out, re.M)
+    if rc != 1 or asked != ["1", "2"] or "candidate 3" in out or called:
+        p.append("two canned wrongs then fast: exit %r, candidates asked %r: disk.md's two are not the limit" % (rc, asked))
+    cap = os.path.join(pl.work, "stub.jsonl")
+    stub = "%s %s --stub %s" % (sys.executable, os.path.abspath(__file__), cap)
+    for n in (2, 1):
+        if os.path.exists(cap):
+            os.remove(cap)
+        rc, out, called = pl.grow("stub%d" % n, ["--backend-cmd", stub, "--model", MODEL, "--max-calls", str(n)],
+                                  GROW_T_DEFAULT_S)
+        calls = [json.loads(l) for l in open(cap, encoding="utf-8")] if os.path.exists(cap) else []
+        if rc != 1 or len(calls) != n or called:
+            p.append("the stub with --max-calls %d: exit %r, %d backend call(s)%s" % (n, rc, len(calls),
+                                                                                    ", the fake claude called" if called else ""))
+            continue
+        if n == 2:
+            p += brief_problems(calls)
+    return p
+
+
+def brief_problems(calls):
+    p = []
+    try:
+        a = calls[0]
+        brief = a[a.index("--system-prompt") + 1]
+        prompt = a[a.index("--") + 1]
+        second = calls[1][calls[1].index("--") + 1]
+    except (ValueError, IndexError):
+        return ["the stub's argv has no --system-prompt or no -- before the prompt: %r" % calls[0][:8]]
+    if a[0] != "-p" or a[a.index("--tools") + 1] != "" or a[a.index("--model") + 1] != MODEL:
+        p.append("the backend's flags are not -p, no tools, the model: %r" % a[:8])
+    if text(path_of("plans/parts/disk.md")) not in prompt:
+        p.append("the prompt does not carry plans/parts/disk.md verbatim")
+    import parts
+    if parts.molt_key("disk", TWIN_IDENTITY) not in prompt:
+        p.append("the prompt does not carry the twin's disk key")
+    if "for this machine only" not in prompt or "for this machine only" not in brief:
+        p.append("the brief and the prompt do not say the part is for this machine only")
+    for words in ("### A part for the disk slot", "### ABI 3's service table, for the disk slot"):
+        if words not in brief:
+            p.append("the brief lacks PARTS.md's ring 8d %r" % words)
+    if "differential" not in second:
+        p.append("the second candidate's prompt does not carry the first's failure")
+    return p
+
+
+def ask(port, raw, t=30.0):
+    """One connection: send raw, read to the close."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=t)
+    try:
+        s.sendall(raw)
+        got = b""
+        while True:
+            b = s.recv(65536)
+            if not b:
+                return got
+            got += b
+    finally:
+        s.close()
+
+
+def collect(pl, germ, label, sends):
+    """molt.py --collect on germ: each raw request sent in turn; (answers, record lines, output)."""
+    record = os.path.join(pl.work, "collect.%s.jsonl" % label)
+    cmd = [sys.executable, pl.molt, "--collect", "--port", str(COLLECT_PORT), "--record", record, "--germline", germ,
+           "--image", os.path.join(OUT, "esp.img"), "--workdir", os.path.join(pl.work, "twin." + label),
+           "--rehearsal-port", "9998"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=pl.env, cwd=REPO)
+    out = []
+
+    def drain():
+        for line in p.stdout:
+            out.append(line.decode("utf-8", "replace"))
+    th = threading.Thread(target=drain, daemon=True)
+    th.start()
+    answers = []
+    try:
+        t_end = time.time() + 30
+        while not any("listening on" in l for l in out):
+            if time.time() > t_end or p.poll() is not None:
+                raise RuntimeError("molt.py --collect did not listen: %r" % "".join(out)[-300:])
+            time.sleep(0.1)
+        for raw in sends:
+            answers.append(ask(COLLECT_PORT, raw))
+        t_end = time.time() + 10
+        lines = []
+        while time.time() < t_end:
+            lines = [json.loads(l) for l in open(record, encoding="utf-8") if l.strip()] if os.path.exists(record) else []
+            if len(lines) >= len(sends):
+                break
+            time.sleep(0.2)
+    finally:
+        p.terminate()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        th.join(5)
+    return answers, lines, "".join(out)
+
+
+def collect_problems(pl, g, fast):
+    import broker
+    p = []
+    twin = g["request_frame"]("disk", TWIN_IDENTITY)
+    other = g["request_frame"]("disk", OTHER_IDENTITY)
+    i8042 = g["request_frame"]("i8042", TWIN_IDENTITY)
+    question = broker.frame(b"is anyone there")
+    runs = [("fast", pl.germ("fast"), [twin, other, i8042, question]),
+            ("slow", pl.germ("slow"), [twin]),
+            ("empty", os.path.join(pl.work, "germline.empty"), [twin])]
+    os.makedirs(runs[2][1])
+    got = {}
+    for label, germ, sends in runs:
+        try:
+            got[label] = collect(pl, germ, label, sends)
+        except (RuntimeError, OSError, ValueError) as exc:
+            return ["--collect on the %s germline: %s" % (label, exc)]
+    answers, lines, _ = got["fast"]
+    if answers[0] != g["part_frame"](fast, THRESHOLD, 1):
+        p.append("--collect: the twin's disk request is not answered with part_frame(disk-fast, (3, 3, 3), source 1)")
+    else:
+        kind, _, part, threshold, source = g["parse_frame"](answers[0], "disk")
+        if (kind, part, tuple(threshold), source) != ("part", fast, THRESHOLD, 1):
+            p.append("--collect: the answer does not parse back for the disk slot")
+
+    def refusal(ans, words, what):
+        try:
+            r = g["parse_frame"](ans, "disk")
+        except ValueError as exc:
+            p.append("--collect, %s: not a frame (%s)" % (what, exc))
+            return
+        if r[0] != "refusal" or words not in r[1]:
+            p.append("--collect, %s: %r, not a refusal saying %r" % (what, r[:2], words))
+    refusal(answers[1], "no part grown for this machine", "another identity")
+    refusal(answers[2], "no part grown for this machine", "i8042 asked on the disk entry's identity")
+    if b"collecting" not in answers[3]:
+        p.append("--collect: the question's answer is %r" % answers[3][:120])
+    refusal(got["slow"][0][0], "the generic stays: this part did not beat it", "the slow germline")
+    refusal(got["empty"][0][0], "no part grown for this machine", "an empty germline (sitting 1)")
+    for label, ident, rec in (("fast", TWIN_IDENTITY, lines[0] if lines else {}),
+                              ("fast", OTHER_IDENTITY, lines[1] if len(lines) > 1 else {}),
+                              ("empty", TWIN_IDENTITY, (got["empty"][1] or [{}])[0])):
+        if rec.get("slot") != "disk" or rec.get("identity") != ident:
+            p.append("--collect on the %s germline: the record's slot and identity are %r and %r, not disk and %r"
+                     % (label, rec.get("slot"), rec.get("identity"), ident))
+    if os.path.exists(pl.calls):
+        p.append("--collect ran the claude command")
+    return p
+
+
+def run_pipeline():
+    d, why = draft_dir()
+    if why:
+        print("    - " + why)
+        return 1
+    molt, parts_doc = path_of("broker/molt.py"), path_of("stage8/PARTS.md")
+    for q in (molt, parts_doc, path_of("plans/parts/disk.md")):
+        if d and q.startswith(d):
+            say("the draft: %s (DISK_8D_DRAFT)" % os.path.relpath(q, REPO))
+    import parts8d
+    import parts
+    try:
+        _, g, _ = parts8d.load8d(parts_doc)
+        plan = bench_disk().read_plan(path_of("plans/parts/disk.md"))
+    except (ValueError, KeyError, OSError, StopIteration) as exc:
+        print("    - the pipeline cannot start: %s" % exc, flush=True)
+        return 1
+    work = os.path.join(WORK, "pipeline")
+    shutil.rmtree(work, ignore_errors=True)
+    pl = Pipeline(work, molt)
+    key = parts.molt_key("disk", TWIN_IDENTITY)
+    ok = True
+    probs, fast = fast_problems(pl, plan, key)
+    ok &= report(probs, "fast: the door, the bench on the twin's size on port 1 and the HP's on port 0, every code, "
+                 "read and image identical, 41 and 43 against 120 and 122 and 792 bytes against 879 on both, the "
+                 "rehearsal with dd052b56e8cee593 live on ports 1 and 0, 'beats', stored under the twin's key")
+    for fate, what in (("slow", "slow: 170 and 172 against 120 and 122 on both disks, 'the generic stays', not "
+                                "rehearsed, nothing stored"),
+                       ("wrong", "wrong: the differential fails at the twin's command 0, block 1, a read's bytes; "
+                                 "the HP's disk not benched; nothing stored"),
+                       ("stray", "stray: every code and read identical, the final image differs at LBA 40000 alone; "
+                                 "nothing stored"),
+                       ("hang", "hang: beats the bench (43 and 45, 808 bytes), fails the rehearsal at r-sweep1, "
+                                "chunk 499; nothing stored")):
+        ok &= report(loser_problems(pl, plan, key, fate), what)
+    ok &= report(liar_problems(pl, g, key), "liar: its torn write refused at the door, 'bad hash', never benched")
+    ok &= report(limit_problems(pl), "two candidates at most; --max-calls 2 and 1 bind the stub backend; the brief "
+                 "carries disk.md verbatim, the twin's key, PARTS.md's ring 8d contract and 'for this machine only'; "
+                 "the second candidate told the first's failure")
+    ok &= report(collect_problems(pl, g, fast), "--collect: the twin's disk request answered from the germline with "
+                 "the part frame, (3, 3, 3), source 1; another identity, i8042, the slow entry and an empty germline "
+                 "refused; the slot and identity recorded; the question answered; claude never run")
+    say("the pipeline: %s" % ("as the plan says" if ok else "NOT as the plan says"))
+    if ok:
+        shutil.rmtree(work, ignore_errors=True)
+    return 0 if ok else 1
+
+
 # --------------------------------------------------------- test 1 ----------
 
 def run_document():
@@ -795,7 +1245,11 @@ def main(argv):
         return run_records()
     if argv == ["--document"]:
         return run_document()
-    print("usage: checkmolt8d.py --ports | --records | --document")
+    if argv == ["--pipeline"]:
+        return run_pipeline()
+    if argv[:1] == ["--stub"] and len(argv) > 1:
+        return run_stub(argv[1:])
+    print("usage: checkmolt8d.py --ports | --records | --document | --pipeline")
     return 2
 
 
