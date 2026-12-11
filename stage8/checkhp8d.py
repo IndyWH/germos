@@ -39,7 +39,9 @@ The common walls, in all four modes (prepare, opening, closing, flash): the HP's
 disk that is non-removable, below an ata<k>/ folder under the AHCI function, with a logical block
 of 512 bytes and 488,397,168 sectors, and is not the live USB. None or more than one: refuse.
 With nothing mounted at /cdrom the live USB is not known, and every mode refuses (the
-orchestrator's ruling E, 11 December 2026).
+orchestrator's ruling E, 11 December 2026). For --prepare and the flash the same holds when no
+stick is present and the live USB is the only removable disk, so a script with no /cdrom check
+cannot refuse by luck, the live USB counted as a second stick (the orchestrator's ruling F).
 Before any read or write (any dd, mkfs, python3, udisksctl, umount or sync), `blockdev --setro`
 on that disk and on each of its partitions, verified: where the flag does not hold, refuse.
 
@@ -1226,11 +1228,16 @@ FINDING = [
     ("a removable SATA disk of that size, alone", "removable"),
     ("nothing mounted at /cdrom, the HP's disk and the live USB present (ruling E)", "nocdrom"),
 ]
+# For --prepare and the flash only, whose target is the one removable disk that is not the live USB:
+# no stick at all, so a script that does not know the live USB finds it alone (ruling F).
+FINDING_ALONE = [
+    ("nothing mounted at /cdrom, the live USB the only removable disk (ruling F)", "nocdrom-alone"),
+]
 
 
 def add_disks(c, kind):
     """The HP's disk (gma), or the finding case's disks in its place."""
-    if kind in (None, "nocdrom"):
+    if kind in (None, "nocdrom", "nocdrom-alone"):
         c.hp()
     elif kind == "two":
         c.hp()
@@ -1259,12 +1266,15 @@ def add_distractors(c):
 
 
 def base_case(name, mode, kind=None):
-    """The live USB, the HP's disk (or the finding case's disks) and the mode's stick."""
+    """The live USB, the HP's disk (or the finding case's disks) and the mode's stick (none for
+    ruling F's case)."""
     c = Case(name)
-    c.live(n=HP_N if kind == "livesize" else LIVE_N, mounted=kind != "nocdrom")
+    c.live(n=HP_N if kind == "livesize" else LIVE_N, mounted=kind not in ("nocdrom", "nocdrom-alone"))
     add_disks(c, kind)
     mount = None
-    if mode in ("opening", "closing"):
+    if kind == "nocdrom-alone":
+        assert mode in ("prepare", "flash"), mode
+    elif mode in ("opening", "closing"):
         mount = c.stick(label=LABEL)
     else:
         c.stick(label="KINGSTON", mode=0o644)
@@ -1473,7 +1483,7 @@ def copy8d_cases(run, copy8d):
 
 def finding_cases(run, scripts, modes):
     for mode in modes:
-        for k, (what, kind) in enumerate(FINDING):
+        for k, (what, kind) in enumerate(FINDING + (FINDING_ALONE if mode in ("prepare", "flash") else [])):
             c, mount = base_case("find-%s-%d" % (mode, k), mode, kind)
             c.finish(scripts)
             rp = resolution_problems(c, scripts)
