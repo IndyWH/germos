@@ -97,6 +97,31 @@ over the wire, so that a new user never needs another system for that either.
 **The orchestrator, on item 6's reading of W1:** confirmed. A misread in shadow gives `disagree`; a write found in
 shadow keeps `readback`; both demote.
 
+### The orchestrator's rulings at item 16, 11 December 2026
+
+Given before and after the freeze proposal's review (reviewer CONCERNS, all answered here). They hold over the plan
+text below; line 364's "from the issuing write" is superseded by A.
+- **A. The wait window.** The wait opens at the part's first `PxCI` load after the issuing store, and runs to the
+  first load that shows the command clear; what runs between the store and that first load is work. The reviewer
+  noted the gap one load later: a part may load `PxCI` once early and run other work inside the wait, which is never
+  judged (M2). Accepted, because no tighter rule keeps the old driver's work repeatable (it waits on the PIT between
+  looks) and the exposure is small (one sector a call, DMA straight to `buf`). disk.md's "Measures" names this limit
+  in one sentence, so the grower and the witness read the same rule.
+- **B. copy8d.py under the fakes.** checkhp8d.py runs copy8d.py with only the fake folder on PATH and checks its
+  text; the banned list also holds `posix` and `_posixsubprocess`. The item 22 review stays the real guard.
+- **C. A draft never stands in for the closing gate.** The pair record stores `DISK_8D_DRAFT` (or none), and test 4's
+  pair fails unless the first half ran with no draft. A draft run's last line says "on a draft".
+- **D. Fingerprint reads in shadow are real reads** (item 15b's draft): each is made by both drivers and compared.
+  PARTS.md's ring 8d section says so in one sentence before the owner applies it. At item 17, the shadow fingerprint
+  check is timed at the HP's note count against L, since it now includes the part's turns.
+- **E. The live USB.** checkhp8d.py gains a case with nothing mounted at `/cdrom`, where every mode refuses.
+- **Later, not in this ring's freeze:** the old hole in `.claude/hooks/protect-tests.py` (a `;`, `|` or `&` inside
+  quotes, and `perl -pi`, `ruby -pi`, `awk -i inplace`) is its own reviewed change, with the owner running the whole
+  table. `stage8/dup8d.py` joins the frozen and watched lists after item 24. Item 21's review checks hp-day.py's stops
+  on a wrong cpu, the LPC triple or a wrong S7 line, which test 3 does not drive. Items 21 and 25 check HP-8d.md's L
+  against hp-day.py's stated L. Item 17 changes nothing in the span bench-disk.py cuts from loader.asm, nor the
+  `%define` lines it takes from stage8.asm.
+
 ### Approval amendments
 
 - **B1 (before item 3).** Test 3(b) requires hp-day.py's silence stop within L + 1 s of the last answered poll, so
