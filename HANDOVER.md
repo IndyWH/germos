@@ -6709,9 +6709,71 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
 - **Disk use:** `stage8/out/item15-8d/` holds 175 MB, mostly mkseed.py's scratch tree. The draft folder holds 67 MB, mostly the draft stick. Every full-size disk and duplicate was removed, and `stage8/out/gate8d/` is empty. 542 GB is free.
 - No real call was made, and nothing was written to a record. The HP, the serial port, broker/probe.py and 9995 were never used; the port checks named 9997 to 9999 only.
 
+**Item 15, second part (11 December 2026): item 17's seed work drafted, and test 3 (a) to (g) shown able to pass in the twin.** One run, as germos in the unit, on the orchestrator's ruling of 11 December 2026: item 15 is not finished until test 3 (a) to (e) have been shown able to pass in the twin, because a test frozen at item 16 can only be corrected by the owner. Four more expectations were wrong and are corrected; one draft broker defect was fixed. One tracked file changed, `stage8/checkmolt8d.py` (3,516 lines, sha256 `e5c1a6b7…b4cd`, 15 lines added and 7 removed), and this file. Everything else is private and untracked.
+- **The seed draft** (`stage8/out/probe8d/draft/item17/`, with a README for item 17). The real `stage8/loader.asm` and `stage8/stage8.asm` were only read. Their copies are named `loader-draft.asm` and `seed-draft.asm`, because the freeze hook judges path suffixes and the Edit tool must be able to change them. `stage8/out/item15-8d/mkcopies.py` made the copies and applied item 15's W7 (c) patch. `stage8/out/item15-8d/mkseed17.py` builds them in a `git archive HEAD` tree with the tree's own `mkimage.sh` and `mkstick.py`. It writes the diffs (`loader-8d.diff` 1,691 lines, `seed-8d.diff` 652) and puts the stick at `stage8/out/probe8d/draft/item15/stage8/out/stick.img` for `DISK_8D_DRAFT`. **The build refuses if the span `bench-disk.py` cuts (`; ahci_port_base - ` to `; disk_select - `, and `pit_wait`), or the constants it copies, differ from the repo's**, so the generic's pinned 879 bytes cannot move. Every new name avoids the prefixes `bench-disk.py` copies (`PX_`, `AHCI_`, `OBS_DISK_` and the rest). BOOTX64.EFI is 69,632 bytes (seed 3: 65,536).
+  - **The loader's half:**
+    - `SLOT_N` 2, the door loading the disk part into its own region, and the boot note naming each loaded slot's pair;
+    - `part_call_slot`, which refuses and counts a nested call and a call outside a turn (obs 0x380 and 0x378);
+    - the blame line by region, in 8 hex digits;
+    - the pet's conditions 4 and 5 for the disk, and `tco_halt` reading the halt back on every call;
+    - `w_why` and `put_state` with `readback`, `failed` and `disagree`, and `ms_has_disk` for the panel rule;
+    - `disk_gate` (blk_rw's and both seed flushes' one entry, the old driver before the handover), with `ERR: disk call outside the gate` caught in `molt_breath` by its caller's address inside `ahci_cmd`;
+    - the turns (`part_turn`, `turn_init`, `turn_end`) and the take-back (the gate's own bounded stop, one COMRESET, `ERR: disk port reset failed`, then `ahci_port_open`);
+    - `turn_checks` (the four key sectors and the first free sector), the shadow compare, live read-backs and failures redone;
+    - the first finding journaled outside the gate (`disk_journal`), the unrepairable path, the fingerprints (taken at the handover, followed on every verified write, checked at the health mark and before a restart), and `sweep_chunk` with the 3× limit from the 8th chunk;
+    - W7 (c)'s three refusals.
+  - **The seed's half:**
+    - the disk table (its own pool, `pci_write32` refusing in shadow, `serial_line` capped at 8, the sector count at 64);
+    - `disk_main` (the handover, a finding's notes, one sweep chunk a turn, then `S8: sweep disk <old ms> <part ms>`);
+    - the health mark (waits for the sweep; the fingerprints first; the count note of each slot still loaded);
+    - the order line read a whole line a turn (M1), and the four new orders, `germos disk reset` timed;
+    - `germos count` with the disk's counts, `germos restart` checking the fingerprints first and flushing through the gate;
+    - `! molt disk`'s identity from the AHCI function, and the disk's count words and panel rule.
+- **Choices for the reviewer and item 17:**
+  - **In shadow, the fingerprint check's reads are real reads through the gate**: both drivers, compared and counted. Without them a shadow boot in the twin makes no real read after the handover (`notebook_replay` comes before it, and `hp-day.py` sends only `germos count`), so disk.md's 3 reads could never be met, and test 3 (a)'s take would be refused for ever.
+  - Only the first finding of a boot is journaled; a later one gets its repair alone.
+  - The COMRESET gives the device 5 s, with FRE on, to clear BSY before the old driver's own open, whose own wait is 500 ms.
+- **The runs against the drafts** (`DISK_8D_DRAFT=stage8/out/probe8d/draft/item15`, alone, ports free; outputs under `stage8/out/item15-8d/p2/`). The seed worked on its first boot. Every red run was an expectation or the draft broker, never the seed: misread's first run failed only on correction 3, while the guest had printed `molt: disk disagree 7 34000 read`, `molt: disk demoted 057b335c98b738de disagree` and `S8: sweep disk 6529 379`.
+  - `--twin e`, `d`, `c` and `b` one at a time, then the hangsweep and (a) alone through `p2/runcase.py` (the checker's own case functions, for quick reruns), then **`./stage8/test-8d.sh 3` whole: `8d test 3: PASS (1823 s)`, `8d gate: PASS (tests 3)`** (`p2/gate-8d-3.out`). The cases took (a) 636 s, (b) 400, (c) 294, (d) 330, (e) 69, (f) 59 and (g) 35:
+    - **(a)** Sitting 1: one boot with `S7: disk port 0 488397168 notes 2048 home 34816`, the broker's refusal, the identity from its record, `order: disk reset ok`, `order: tco hold ok` with TCO_TMR_HLT set and no reset, the pull, the restart, no disk note. Sitting 2: the fetch, three shadow boots with whole sweeps, the take, three live boots with a note on each, probation 3/3 for both slots, no finding. L is 10 s and the answered polls are at most 2.1 s apart within a boot. After the day, 0 flushes on the part's turn, 0 calls outside a turn, and the disk reset's flush counted on the old driver's turn.
+    - **(b)** shadowwrite `disagree 7 34000 wrote`/`readback`; offbyone `8 2083 wrote`; zapnb `8 2048 wrote`; jam `8 2083 failed`/`failed`; each repaired, and a note typed after it lands. **hangsweep:** hp-day.py stops 10.00 s after the last answered poll (L 10 s), then the watchdog's restart, `S8: recovery disk watchdog` and the demotion.
+    - **(c)** zapnote `8 2082 wrote` and farwrite `8 2049 wrote`, found at the health mark: the remove line raw and on the console, TCO_TMR_HLT set, no reset within 45 s. The six stops pass.
+    - **(d)** fault `+0x000001b2` with the watchdog recovery; keyfault, homefault and zaphang each refused after the restart, writing nothing, with TCO_TMR_HLT set and no reset within 45 s.
+    - **(e)** misread `disagree 7 34000 read`/`disagree`.
+    - **(f)** and **(g)** pass on this seed too.
+- **The corrections** (all in `stage8/out/item15-8d/corrections.md`, with the first part's):
+  2. the blame line's offset in 8 hex digits, by frozen PARTS.md and its block's `blame_line` (the checker awaited `+0x1b2`);
+  3. a note's serial mirror by the frozen `serial_of`, `molt: disk demoted …` (the checker awaited `molt: molt disk …` in three places);
+  4. the `day` step waits, at most 30 s and only while QEMU runs, for the twin's serial socket before the start rule, which is unchanged (a race: the day is a boot's first step);
+  5. an answered poll found at a line's end (`ANSWER_RE`): a typed key's raw echo can share the answer's line (`a noteorder: count 0 0 0`), which `hp-day.py` reads by its mark rule. The checker saw 8.4 s gaps between answers that came every 2.1 s.
+  - **The draft broker** (item 19's `molt.py`): `--collect` took the disk slot's threshold from the provenance, which test 3's germline lacks, and died on `KeyError: 'threshold'`. It now reads disk.md's threshold, as test 2's contract says. Item 19 must do the same.
+- **The final run**, after every correction and with nothing changed since: `DISK_8D_DRAFT=stage8/out/probe8d/draft/item15 ./stage8/test-8d.sh 1 2 3` (`p2/gate-8d-123.out`, log `stage8/out/gate-8d.log`):
+  - `8d test 1: PASS (18 s)`, `8d test 2: PASS (578 s)` and `8d test 3: PASS (1822 s)`;
+  - `recorded for test 4: tests 1 2 3 PASS at aef56f7bc695, the tree NOT clean (stage8/out/gate-8d-first.json)`;
+  - **`8d gate: PASS (tests 1 2 3)`**, exit 0.
+
+  After it, no QEMU was left and 9997 to 9999 were free. The record of the first command is a draft run's on a dirty tree, so test 4's pair will refuse it, as it should.
+- **Disk use:** `stage8/out/item15-8d/` holds 349 MB (two scratch trees and their builds), the draft folder 68 MB, and `stage8/out/gate8d/` is empty. 542 GB is free.
+- **Refusals in this run:** none.
+- No real call was made, and nothing was written to a record. The HP, the serial port, broker/probe.py and 9995 were never used.
+
 ## Next action
 
-**Ring 8d item 15 is DONE (11 December 2026): the draft** (the record above). Against private drafts, these passed:
+**Ring 8d item 15 is DONE, both parts (11 December 2026)** (the records above). On the orchestrator's ruling, item 17's seed work is drafted privately (`stage8/out/probe8d/draft/item17/`, with a README). Against it and the other drafts, **test 3 (a) to (g) and the six stops pass whole**. The final `./stage8/test-8d.sh 1 2 3` through `DISK_8D_DRAFT` gave `8d test 1: PASS (18 s)`, `8d test 2: PASS (578 s)`, `8d test 3: PASS (1822 s)`, `8d gate: PASS (tests 1 2 3)`.
+- **Five expectations corrected in all** (`stage8/out/item15-8d/corrections.md`). The four of this part:
+  - the blame line's 8 hex digits;
+  - a note's serial mirror (`serial_of`);
+  - the day's wait for the twin's serial socket;
+  - an answered poll found at a line's end.
+- One draft broker defect fixed for item 19: `--collect`'s disk threshold from disk.md.
+- **For the orchestrator and the reviewer before item 16:**
+  - the corrections, each against frozen PARTS.md or the checker's own rules;
+  - the draft's choice that shadow's fingerprint reads are real reads, without which the twin's shadow boots could never reach disk.md's 3 reads;
+  - the README's list for item 17.
+- **Not run:** test 4 (its cage waits for the freeze, its pair for a clean commit), and the earlier rings' gates on the draft seed (item 17's scratch-tree runs).
+- **Next:** item 16, the freeze proposal (STOP: the reviewer, then the owner's hand for the openings, then the orchestrator applies). Item 17 starts from the draft.
+
+**Before it: the first part of item 15 (11 December 2026): the draft** (the record above). Against private drafts, these passed:
 - tests 1 and 2 whole: `8d gate: PASS (tests 1 2)`;
 - test 3's six stops, and its (f) and (g) whole on a draft seed with W7 (c)'s refusals;
 - test 4's witness: the refusals, `witness: agree disk 1262f4f0fdc56814`, and the three planted parts.

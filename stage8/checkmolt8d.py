@@ -1664,6 +1664,11 @@ class Twin:
         """The step that runs hp-day.py beside the twin: the words it asks for, the stick pulled
         when it asks, a note typed on each boot that loaded the disk live, the halt bit read
         during germos tco hold. Ends when the day ends; result gets its exit and output."""
+        # The day is a boot's first step, taken as soon as QEMU is spawned: its serial socket
+        # appears a moment later. Wait for it (bounded), then apply the start rule unchanged.
+        until = time.time() + 30.0
+        while not os.path.exists(h.sock_path) and time.time() < until and h.proc.poll() is None:
+            time.sleep(0.1)
         try:
             p, out, th = self.start_day(argv, h.sock_path)
         except RuntimeError as exc:
@@ -1775,8 +1780,11 @@ def stop_problems(label, log, after_t, exits):
     return p, t_stop
 
 
+ANSWER_RE = re.compile(r"order: count \d+ \d+ \d+$")   # at a line's end: a typed key's raw echo may come first
+
+
 def answered_polls(log):
-    return [t for t, x in log if re.match(r"order: count \d+ \d+ \d+$", x)]
+    return [t for t, x in log if ANSWER_RE.search(x)]
 
 
 def poll_gaps(log):
@@ -1788,7 +1796,7 @@ def poll_gaps(log):
     for t, x in log:
         if x.endswith("S7: alive") or x == "order: restart":
             last = None
-        elif re.match(r"order: count \d+ \d+ \d+$", x):
+        elif ANSWER_RE.search(x):
             if last is not None:
                 gaps.append(t - last)
             last = t
@@ -1896,7 +1904,7 @@ def planted_case(tw, fate, port=1):
             what = SHADOW_FATES[fate]
             want = g["finding_notes"](boot, TRIGGER_LBA, what, sha)
             # The finding's notes stop the sweep, so its two molt: lines come before the sweep line.
-            steps = head + [("await", re.escape(("molt: " + want[1]).encode()), SWEEP_S, "found", "ready"),
+            steps = head + [("await", re.escape(g["serial_of"](want[1]).encode()), SWEEP_S, "found", "ready"),
                             ("await", rb"S8: sweep disk \d+ \d+\r\n", SWEEP_S, "sweep", "ready"),
                             ("keys", TYPED2 + "\n"), ("sleep", tw.cm.WORD_S), health, ("sleep", 1.0), ("obs8d", "obs")]
             cap, reads, p = tw.boot(fate, [(disk, port)], steps)
@@ -1919,7 +1927,7 @@ def planted_case(tw, fate, port=1):
             what, lba = LIVE_FATES[fate]
             want = g["finding_notes"](boot, lba or L, what, sha)
             steps = head + [("keys", TYPED1 + "\n"),
-                            ("await", re.escape(("molt: " + want[1]).encode()), FINDING_S, "found", None),
+                            ("await", re.escape(g["serial_of"](want[1]).encode()), FINDING_S, "found", None),
                             ("keys", TYPED2 + "\n"), ("sleep", tw.cm.WORD_S), health, ("sleep", 1.0), ("obs8d", "obs")]
             cap, reads, p = tw.boot(fate, [(disk, port)], steps)
             if p:
@@ -1965,8 +1973,8 @@ def planted_case(tw, fate, port=1):
                 p.append("%s: the disk changed at LBA %s; only the boot's notes and the fixture's damage at %s may"
                          % (fate, sorted(changed)[:8], sorted(damage)))
             for w in want:
-                if not raw_has(cap, "molt: " + w):
-                    p.append("%s: no 'molt: %s' on serial" % (fate, w))
+                if not raw_has(cap, g["serial_of"](w)):
+                    p.append("%s: no '%s' on serial" % (fate, g["serial_of"](w)))
             if not raw_has(cap, g["REMOVE_LINE"]) or STOP_WORDS not in console_text(reads, "console"):
                 p.append("%s: the remove line is not on serial and on the console" % fate)
             if re.search(rb"S8: healthy|ERR:|exception", cap):
@@ -1996,7 +2004,7 @@ def restart_case(tw, fate, disk, snap, port, sha, boot, boot_note, k, L, head):
     g, cm = tw.g, tw.cm
     steps = list(head) + [("keys", TYPED1 + "\n", "typed1")]
     if fate in UD2_AT:
-        blame = "ERR: exception 6 in part disk +0x%x" % UD2_AT[fate]
+        blame = g["blame_line"](6, "disk", UD2_AT[fate])      # PARTS.md's rule: the offset in 8 hex digits
         steps.append(("await", re.escape(blame.encode()) + rb"\r\n", 10.0, "fault", "typed1"))
     steps.append(("banner", cm.RESET_S, "reset", "typed1"))
     if fate == "fault":
