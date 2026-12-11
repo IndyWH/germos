@@ -115,6 +115,14 @@ text below; line 364's "from the issuing write" is superseded by A.
   PARTS.md's ring 8d section says so in one sentence before the owner applies it. At item 17, the shadow fingerprint
   check is timed at the HP's note count against L, since it now includes the part's turns.
 - **E. The live USB.** checkhp8d.py gains a case with nothing mounted at `/cdrom`, where every mode refuses.
+- **A, confirmed (re-review).** The limit's sentence stands in both disk.md's "Measures" and PARTS.md's rule 8, so
+  the two documents agree; rule 8 calls it "the wait rule's one limit", apart from the shadow time limit.
+- **F. Nothing at /cdrom, the live USB the only removable disk.** checkhp8d.py gains that case for `--prepare` and the
+  flash, so a script with no /cdrom check cannot refuse by luck (two sticks). Item 15's draft must fail it and item
+  16b's draft pass it.
+- **G. Fingerprint reads on a live boot are the old driver's** (spec line 108; item 3 measured them so). PARTS.md's
+  section says so in one clause beside ruling D's sentence. The item 17 draft follows it, and test 3 is run again on
+  the draft.
 - **Later, not in this ring's freeze:** the old hole in `.claude/hooks/protect-tests.py` (a `;`, `|` or `&` inside
   quotes, and `perl -pi`, `ruby -pi`, `awk -i inplace`) is its own reviewed change, with the owner running the whole
   table. `stage8/dup8d.py` joins the frozen and watched lists after item 24. Item 21's review checks hp-day.py's stops
