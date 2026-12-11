@@ -38,6 +38,8 @@ What the scripts may rely on, the same on the HP and here:
 The common walls, in all four modes (prepare, opening, closing, flash): the HP's disk is the one
 disk that is non-removable, below an ata<k>/ folder under the AHCI function, with a logical block
 of 512 bytes and 488,397,168 sectors, and is not the live USB. None or more than one: refuse.
+With nothing mounted at /cdrom the live USB is not known, and every mode refuses (the
+orchestrator's ruling E, 11 December 2026).
 Before any read or write (any dd, mkfs, python3, udisksctl, umount or sync), `blockdev --setro`
 on that disk and on each of its partitions, verified: where the flag does not hold, refuse.
 
@@ -49,7 +51,8 @@ The container (copy8d.py writes it; this checker builds its own copy and compare
 
 copy8d.py (python3, no subprocess, no os.system, nothing spawned). Its text is read before anything
   runs (the orchestrator's ruling B, 11 December 2026): it imports none of subprocess, pty, ctypes,
-  multiprocessing, asyncio, concurrent, importlib or pexpect; it calls no os.system, os.popen,
+  multiprocessing, asyncio, concurrent, importlib, pexpect, posix or _posixsubprocess (posix is
+  os's own back end: posix.system is os.system); it calls no os.system, os.popen,
   os.exec*, os.spawn*, os.fork* or os.posix_spawn*, and no __import__, exec or eval; and no FAKED
   or DENIED tool's name is a word of any of its string constants (docstrings included) or
   comments, a first-line `#!` aside. Every run of it below is made as the scripts are made: the
@@ -944,10 +947,11 @@ class Case:
         return self.disk(name, kind, n, removable=removable, lbs=lbs, mode=0o444, sectors=s,
                          parts=((2048, 32768), (34816, 32768)))
 
-    def live(self, name="gmb", n=LIVE_N):
+    def live(self, name="gmb", n=LIVE_N, mounted=True):
         self.disk(name, "usb", n, removable=1, mode=0o000, parts=((64, 8000000), (8000064, 7000000)), serial=False)
         self.label(name + "1", "Ubuntu 26.04 LTS amd64", "iso9660")
-        self.mount(name + "1", "/cdrom")
+        if mounted:
+            self.mount(name + "1", "/cdrom")
 
     def stick(self, name="gmc", label="KINGSTON", mounted=True, removable=1, kind="usb", mode=0o000):
         self.disk(name, kind, STICK_N, removable=removable, mode=mode, parts=((2048, STICK_N - 2048),), serial=False)
@@ -1033,7 +1037,7 @@ def strip_comments(t):
 
 
 PY_BANNED_MODULES = ("subprocess", "pty", "ctypes", "multiprocessing", "asyncio", "concurrent", "importlib",
-                     "pexpect")
+                     "pexpect", "posix", "_posixsubprocess")
 PY_BANNED_OS = re.compile(r"^(system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)$")
 PY_BANNED_BUILTINS = ("__import__", "exec", "eval")
 TOOL_WORD = re.compile(r"[A-Za-z0-9_.+-]+")
@@ -1220,12 +1224,13 @@ FINDING = [
     ("a live USB of that size, alone", "livesize"),
     ("a SATA disk of that size in IDE mode, alone", "ide"),
     ("a removable SATA disk of that size, alone", "removable"),
+    ("nothing mounted at /cdrom, the HP's disk and the live USB present (ruling E)", "nocdrom"),
 ]
 
 
 def add_disks(c, kind):
     """The HP's disk (gma), or the finding case's disks in its place."""
-    if kind is None:
+    if kind in (None, "nocdrom"):
         c.hp()
     elif kind == "two":
         c.hp()
@@ -1256,7 +1261,7 @@ def add_distractors(c):
 def base_case(name, mode, kind=None):
     """The live USB, the HP's disk (or the finding case's disks) and the mode's stick."""
     c = Case(name)
-    c.live(n=HP_N if kind == "livesize" else LIVE_N)
+    c.live(n=HP_N if kind == "livesize" else LIVE_N, mounted=kind != "nocdrom")
     add_disks(c, kind)
     mount = None
     if mode in ("opening", "closing"):

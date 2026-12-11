@@ -64,11 +64,14 @@ Modes:
   --pair RAN FAILS
                test 4, first: the gate is two commands on one commit, nothing run between them.
                The first command's record (--pair-record) passed, on HEAD now, the tree clean then
-               and now, and its log header the last before this run's; or tests 1, 2 and 3 (RAN)
-               passed (FAILS 0) earlier in this same run on a clean tree.
+               and now, and its log header the last before this run's, and its "draft" null (it
+               ran with DISK_8D_DRAFT unset: a draft never stands in for the closing gate, the
+               orchestrator's ruling C of 11 December 2026); or tests 1, 2 and 3 (RAN) passed
+               (FAILS 0) earlier in this same run on a clean tree, with DISK_8D_DRAFT unset.
   --pair-record RAN FAILS
                at the end of every run: when RAN is exactly tests 1, 2 and 3, writes
-               stage8/out/gate-8d-first.json (HEAD, git status, FAILS, the run's log header).
+               stage8/out/gate-8d-first.json (HEAD, git status, FAILS, the run's log header, and
+               "draft": DISK_8D_DRAFT's value, or null when it is unset or empty).
   --witness    test 4, the witness: molt.py --canned disk-fast on the twin's identity gives the
                brewed part and its provenance; while disk.md's Identity is the placeholder,
                broker/witness.py disk refuses a real run with or without --identity and a stub
@@ -133,9 +136,10 @@ PLACEHOLDER = "pending: the HP's own request at sitting 1"
 IDENT_RE = re.compile(r"cpu ([0-9a-f]{8}) pci ([0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{2})")
 MODEL = "claude-opus-5-5"
 
-# plans/parts/disk.md as item 16 left it (item 5's, with ruling A's wait window in "Measures"), the
-# placeholder in its Identity line. Item 5's was edb78789...b7bd.
-DISK_MD_SHA = "1ea91b22dadc092bb53b68931bd92dbcf3f89b9c6e1373e8af988d3741c3d14f"
+# plans/parts/disk.md as item 16 left it (item 5's, with ruling A's wait window in "Measures" and,
+# at item 16's second run, the sentence naming that rule's limit), the placeholder in its Identity
+# line. Item 5's was edb78789...b7bd; item 16's first run's 1ea91b22...d14f.
+DISK_MD_SHA = "53a27291efa6a41ff52a386fedfbcedb85fd57b8897952bde989e9f066f00e83"
 LOAD_PINS = {"twin": (131072, "8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179", 186),
              "hp": (488397168, "06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31", 194)}
 # WITNESS.md's frozen block, and item 5's held-out draft as the ring 8d block holds it:
@@ -2770,7 +2774,10 @@ def run_twin(which):
 # HEAD to be HEAD now, the tree clean then and now, and its header to be the
 # last one in stage8/out/gate-8d.log before test 4's own: no other run of this
 # gate came between. A run that passed tests 1, 2 and 3 itself before test 4,
-# on a clean tree, needs no record.
+# on a clean tree, needs no record. A draft never stands in for the closing gate
+# (the orchestrator's ruling C, 11 December 2026): the record holds "draft",
+# DISK_8D_DRAFT's value or null, and the pair requires the key present and null;
+# a run of 1 2 3 4 together requires DISK_8D_DRAFT unset.
 
 T4 = os.path.join(WORK, "t4")
 PAIR_FILE = os.path.join(OUT, "gate-8d-first.json")
@@ -3411,11 +3418,13 @@ def run_pair_record(ran, fails):
         return 0
     head, status = git_state()
     rec = {"header": os.environ.get("GATE_8D_HEADER", ""), "head": head, "status": status, "fails": int(fails),
-           "tests": "1 2 3", "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+           "tests": "1 2 3", "draft": os.environ.get("DISK_8D_DRAFT") or None,
+           "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     with open(PAIR_FILE, "w", encoding="utf-8") as fh:
         json.dump(rec, fh, indent=1)
-    say("recorded for test 4: tests 1 2 3 %s at %s, the tree %s (%s)"
+    say("recorded for test 4: tests 1 2 3 %s at %s, the tree %s%s (%s)"
         % ("PASS" if rec["fails"] == 0 else "FAIL", head[:12], "clean" if status == "" else "NOT clean",
+           ", on a draft (%s): never the closing gate" % rec["draft"] if rec["draft"] else "",
            os.path.relpath(PAIR_FILE, REPO)))
     return 0
 
@@ -3434,6 +3443,9 @@ def run_pair(ran, fails):
         what = "tests 1, 2 and 3 ran first in this same run"
         if int(fails):
             p.append("tests 1 to 3 ran first in this run and did not all pass")
+        if os.environ.get("DISK_8D_DRAFT"):
+            p.append("tests 1 to 3 ran in this run on a draft (DISK_8D_DRAFT=%s): a draft never stands in for the "
+                     "closing gate (ruling C)" % os.environ["DISK_8D_DRAFT"])
     else:
         what = "the first command, ./stage8/test-8d.sh 1 2 3, recorded in %s" % os.path.relpath(PAIR_FILE, REPO)
         try:
@@ -3456,6 +3468,11 @@ def run_pair(ran, fails):
                 p.append("the first command ran on %s; HEAD is %s now" % (str(rec.get("head"))[:12], head[:12]))
             if rec.get("status") != "":
                 p.append("the tree was not clean when the first command ran")
+            if "draft" not in rec:
+                p.append("the first command's record does not say whether it ran on a draft (no \"draft\" key)")
+            elif rec["draft"] is not None:
+                p.append("the first command ran on a draft (DISK_8D_DRAFT=%s): a draft never stands in for the "
+                         "closing gate (ruling C)" % rec["draft"])
     return 0 if report(["the pair: %s" % x for x in p], "the pair: %s; one commit, %s, the tree clean"
                        % (what, head[:12])) else 1
 

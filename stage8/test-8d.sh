@@ -47,10 +47,12 @@
 #
 # DISK_8D_DRAFT (plan item 15) names a draft folder under
 # stage8/out/probe8d/draft/; the checkers then read its copies of the files
-# the gate judges, and say so.
+# the gate judges, and say so. A draft run's pair record names the draft, and
+# test 4's pair refuses it (ruling C, 11 December 2026).
 #
 # Every run appends its whole output to stage8/out/gate-8d.log under a dated
-# header, with "8d test <n>: PASS|FAIL" lines and a last "8d gate: PASS|FAIL".
+# header, with "8d test <n>: PASS|FAIL" lines and a last "8d gate: PASS|FAIL",
+# which ends " on a draft" when DISK_8D_DRAFT is set.
 #
 # Usage:  ./stage8/test-8d.sh [1 2 3 4]    (from anywhere; no argument: all)
 # Exit 0 only if every test asked for passed.
@@ -204,9 +206,15 @@ if [ "$records_before" != "$records_after" ]; then
 fi
 python3 "$CHECK" --pair-record "$ran" "$fails"
 
+# A draft never stands in for the closing gate (the orchestrator's ruling C,
+# 11 December 2026): a run with DISK_8D_DRAFT set says so on its last line.
+ondraft=""
+if [ -n "${DISK_8D_DRAFT:-}" ]; then
+  ondraft=" on a draft"
+fi
 if [ "$fails" -eq 0 ]; then
-  echo "8d gate: PASS (tests$ran)"
+  echo "8d gate: PASS (tests$ran)$ondraft"
   exit 0
 fi
-echo "8d gate: FAIL ($fails of tests$ran)"
+echo "8d gate: FAIL ($fails of tests$ran)$ondraft"
 exit 1
