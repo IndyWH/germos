@@ -17,8 +17,10 @@
 # (copy8d.py and hp-copy.sh) and 23 (hp-flash8d.sh), and until the freeze
 # appends the two document sections. Test 2 (item 12) is red until item 19
 # (molt.py --grow disk, the disk brief, --max-calls, --collect for the disk
-# slot) and the freeze's PARTS.md section. Tests 3 and 4 are written at items
-# 13 and 14.
+# slot) and the freeze's PARTS.md section. Test 3 (item 13) is red until items
+# 17 and 18 (the loader's opening: the disk slot, the gate, the turns, W7 (c)'s
+# refusals), 21 (hp-day.py --slot disk) and 24 (dup8d.py), and the freeze's
+# PARTS.md section. Test 4 is written at item 14.
 #
 # Mock, stub and fake roots only: this gate never spends a token and never
 # needs the internet. Every molt.py run has a fake `claude` first on PATH and a
@@ -141,7 +143,18 @@ for n in $want; do
       fi
       echo
       ;;
-    3) not_yet 3 "Shadow to live in the twin, with dd052b56e8cee593 live" 13 ;;
+    3)
+      ran="$ran $n"
+      echo "Test 3 - Shadow to live in the twin, with dd052b56e8cee593 live, under W7 (c): (a) disk-good through both sittings of hp-day.py --slot disk --twin; (b) shadowwrite, offbyone, zapnb and jam caught, repaired and demoted, and hangsweep's silence stop within L + 1 s (B1) and recovery; (c) zapnote and farwrite on the unrepairable path, and every hp-day.py stop's words; (d) fault, keyfault, homefault and zaphang by W7 (c), the TCO's halt read through the monitor (B2), data behind each zeroed header (B4); (e) misread; (f) continuity and the boot path; (g) dup8d.py"
+      t0=$(date +%s)
+      if build_once && python3 "$CHECK" --twin; then
+        echo "8d test 3: PASS ($(( $(date +%s) - t0 )) s)"
+      else
+        echo "8d test 3: FAIL ($(( $(date +%s) - t0 )) s)"
+        fails=$((fails + 1))
+      fi
+      echo
+      ;;
     4) not_yet 4 "The witness, the bodyguard and the regressions" 14 ;;
     *)
       ran="$ran $n"
