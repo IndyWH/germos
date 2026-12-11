@@ -1779,6 +1779,22 @@ def answered_polls(log):
     return [t for t, x in log if re.match(r"order: count \d+ \d+ \d+$", x)]
 
 
+def poll_gaps(log):
+    """The gaps between answered polls within one boot. A restart ("order: restart") or a boot
+    ("S7: alive") between two answers starts the count again: no poll can be answered while the
+    machine restarts, and L bounds the silence only where the disk part can take a turn (item 15's
+    correction: a whole-log rule would make L at least three restarts long)."""
+    gaps, last = [], None
+    for t, x in log:
+        if x.endswith("S7: alive") or x == "order: restart":
+            last = None
+        elif re.match(r"order: count \d+ \d+ \d+$", x):
+            if last is not None:
+                gaps.append(t - last)
+            last = t
+    return gaps
+
+
 def witness_record(path, sha, day="2026-12-11"):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("# A scratch witness record (ring 8d test 3)\n\n```\nwitness 1 disk %s agree - seed 3 a6f78c3 %s\n```\n"
@@ -2146,10 +2162,10 @@ def case_a(tw):
     L = silence_limit(l2)
     if L is None or L < SILENCE_FLOOR_S:
         p.append("sitting 2: hp-day.py states no silence limit of at least %.0f s (%r)" % (SILENCE_FLOOR_S, L))
-    polls = answered_polls(l2)
-    gaps = [b - a for a, b in zip(polls, polls[1:])]
+    gaps = poll_gaps(l2)
     if L and gaps and max(gaps) > L / 3:
-        p.append("sitting 2: an answered poll came %.1f s after the one before, more than L/3 = %.1f s" % (max(gaps), L / 3))
+        p.append("sitting 2: an answered poll came %.1f s after the one before in the same boot, more than L/3 = "
+                 "%.1f s" % (max(gaps), L / 3))
     if not res2.get("took"):
         p.append("sitting 2: hp-day.py never asked for the word take")
     after2 = notes_on(disk)
@@ -2185,7 +2201,7 @@ def case_a(tw):
     if not p:
         say("sitting 2: the fetch, three shadow boots with whole sweeps, the take, three live boots with a note typed "
             "on each, probation 3/3 for both slots; no finding; the silence limit %.0f s, answered polls at most "
-            "%.1f s apart; after the day, 0 flushes on the part's turn, 0 calls outside a turn, germos disk reset's "
+            "%.1f s apart within a boot; after the day, 0 flushes on the part's turn, 0 calls outside a turn, germos disk reset's "
             "flush on the old driver's turn" % (L, max(gaps) if gaps else 0))
     os.remove(disk)
     return p
