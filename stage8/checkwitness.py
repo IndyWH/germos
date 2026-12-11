@@ -36,8 +36,9 @@ What test 1 asks of broker/witness.py, besides WITNESS.md:
 
 What test 2 asks of it, besides (lines are searched for anywhere in the log, in this order):
 - `held-out seed <N>, corpus sha256 <64 hex>`, the seed it was given and the block's hash;
-- `seed <n> rebuilt: <sha256> <bytes> bytes, matches its line` for seed 3, and the
-  rebuilt EFI left at tree/seed/3/stage8/out/BOOTX64.EFI;
+- `seed <n> rebuilt: <sha256> <bytes> bytes, matches its line` for the current seed (the
+  seed record's last line; W4, ring 8d), and the rebuilt EFI left at
+  tree/seed/<n>/stage8/out/BOOTX64.EFI;
 - the clean stick at tree/stage8/out/stick.img, holding that EFI (ring 7c's check_stick);
 - `brewed frozen corpus: median <m> worst <w> size <s>`, equal to the provenance's;
 - a step named with `rehearsal`, then tree/'s `rehearsal: PASS` line passed through;
@@ -60,7 +61,8 @@ What test 3 asks of it, besides (each planted case is one run at test 2's held-o
   then a grow step; each answer assembles, so one round line per candidate (two for (e),
   `the generic stays` stores no part; one for (f), its part stored once under
   tree/germline/, named in the log, and a second `rehearsal: PASS`), regrown/ made for (f);
-- (g): the record's last line, the planted seed 4, rebuilt at tree/seed/4/ (the rebuild goes
+- (g): the record's last line, a planted line after the current seed naming the current
+  seed's commit and date with a wrong hash, rebuilt at tree/seed/<n>/ (the rebuild goes
   into tree/seed/<n>/ for the line it rebuilds; item 10), then no brewed/, no regrown/, no brewed check, no
   rehearsal or grow step; after the run take_allowed says no for the live build, which an
   earlier agree line allowed, and undo_line says nothing;
@@ -167,6 +169,16 @@ BUDGET_SLACK_S = 30
 HELD_OUT_SEED_T2 = 2026112900
 SEED3 = dict(zip(("n", "sha256", "bytes", "commit"), (3, SEED3_LINE.split()[2], int(SEED3_LINE.split()[3]),
                                                        SEED3_LINE.split()[4])))
+
+
+def current_seed():
+    """The seed a witness run rebuilds: the seed record's last line, by SEED.md's own
+    parse_seed_record and current_seed (W4, ring 8d's planned freeze opening). Seed 3's
+    line stays SEED3_LINE for WITNESS.md's worked examples, which quote it."""
+    import parts
+    return parts.current_seed(parts.parse_seed_record(open(SEED_RECORD, encoding="utf-8").read()))
+
+
 FAST_ASM = os.path.join(HERE, "fixtures", "i8042-fast.asm")
 PLAN_MD = os.path.join(REPO, "plans", "parts", "i8042.md")
 MOLT_PY = os.path.join(REPO, "broker", "molt.py")
@@ -929,24 +941,25 @@ def run_session(cmd, cwd, env, timeout):
 
 
 def build_seed_and_stick(t2):
-    """The checker's own clean stick: seed 3 archived at the repo root and built by its own
-    mkimage.sh, then packed by mkstick.py's recipe into t2/stick.img. (efi, stick, problems)."""
+    """The checker's own clean stick: the current seed archived at the repo root and built by
+    its own mkimage.sh, then packed by mkstick.py's recipe into t2/stick.img. (efi, stick, problems)."""
     import mkstick
+    cur = current_seed()
     d = os.path.join(t2, "seed")
     os.makedirs(d)
-    r = subprocess.run(["git", "archive", "--format=tar", SEED3["commit"]], cwd=REPO, capture_output=True)
+    r = subprocess.run(["git", "archive", "--format=tar", cur["commit"]], cwd=REPO, capture_output=True)
     if r.returncode:
-        return None, None, ["git archive %s at the repo root failed" % SEED3["commit"]]
+        return None, None, ["git archive %s at the repo root failed" % cur["commit"]]
     subprocess.run(["tar", "-x", "-C", d], input=r.stdout, check=True)
     env = clean_env({"GIT_CEILING_DIRECTORIES": os.path.abspath(t2), "PYTHONDONTWRITEBYTECODE": "1"})
     res = run_session([os.path.join(d, "stage8", "mkimage.sh")], d, env, 600)
     efi = os.path.join(d, "stage8", "out", "BOOTX64.EFI")
     if res["rc"] != 0 or not os.path.exists(efi):
-        return None, None, ["seed 3 does not build here: exit %s: %s" % (res["rc"], res["out"][-300:])]
+        return None, None, ["seed %d does not build here: exit %s: %s" % (cur["n"], res["rc"], res["out"][-300:])]
     data = open(efi, "rb").read()
-    if (hashlib.sha256(data).hexdigest(), len(data)) != (SEED3["sha256"], SEED3["bytes"]):
-        return None, None, ["seed 3 rebuilt here is %s %d bytes, not its line's" % (
-            hashlib.sha256(data).hexdigest(), len(data))]
+    if (hashlib.sha256(data).hexdigest(), len(data)) != (cur["sha256"], cur["bytes"]):
+        return None, None, ["seed %d rebuilt here is %s %d bytes, not its line's" % (
+            cur["n"], hashlib.sha256(data).hexdigest(), len(data))]
     stick = os.path.join(t2, "stick.img")
     saved = (mkstick.EFI, mkstick.STICK, mkstick.OUT)
     mkstick.EFI, mkstick.STICK, mkstick.OUT = efi, stick, t2
@@ -1038,8 +1051,9 @@ def agree_log_problems(log, ns, prov, sha16):
     if [m.groups() for _, m in held][:1] != [(str(HELD_OUT_SEED_T2), ns["corpus_sha256"](HELD_OUT_SEED_T2))]:
         p.append("the log does not give the held-out seed %d with the block's corpus hash" % HELD_OUT_SEED_T2)
     seed = [m.groups() for _, m in found("seed")]
-    if (str(SEED3["n"]), SEED3["sha256"], str(SEED3["bytes"])) not in seed:
-        p.append("the log does not say seed 3 rebuilt and matched its line: %r" % seed)
+    cur = current_seed()
+    if (str(cur["n"]), cur["sha256"], str(cur["bytes"])) not in seed:
+        p.append("the log does not say seed %d rebuilt and matched its line: %r" % (cur["n"], seed))
     brewed = [tuple(int(x) for x in m.groups()) for _, m in found("brewed")]
     want = tuple(prov["part"][k] for k in ("median", "worst", "size"))
     if brewed != [want]:
@@ -1103,9 +1117,10 @@ def run_agree():
                   "form, round 1 not assembling and round 2 the body (%d bytes); json is item 4's one object with "
                   "its keys, the usage per round; text has none" % len(body)):
         fails += 1
+    cur = current_seed()
     efi, stick, p = build_seed_and_stick(t2)
-    if not report(p, "the checker's own clean stick: seed 3 archived at %s, rebuilt to its line, packed by mkstick.py's "
-                  "recipe" % SEED3["commit"]):
+    if not report(p, "the checker's own clean stick: seed %d archived at %s, rebuilt to its line, packed by mkstick.py's "
+                  "recipe" % (cur["n"], cur["commit"])):
         return 1
     if not report(text_form_problems(t2, src, part, stick),
                   "the stub's text form through ring 8b's molt.py --grow: two calls in text, the retry naming the "
@@ -1148,9 +1163,9 @@ def run_agree():
     for d in ("tree", "brewed", "regrown"):
         if not os.path.isdir(os.path.join(run, d)):
             p.append("the run's folder has no %s/" % d)
-    reb = os.path.join(tree, "seed", "3", "stage8", "out", "BOOTX64.EFI")
+    reb = os.path.join(tree, "seed", str(cur["n"]), "stage8", "out", "BOOTX64.EFI")
     if not os.path.exists(reb) or open(reb, "rb").read() != open(efi, "rb").read():
-        p.append("tree/seed/3/stage8/out/BOOTX64.EFI is not seed 3 rebuilt")
+        p.append("tree/seed/%d/stage8/out/BOOTX64.EFI is not seed %d rebuilt" % (cur["n"], cur["n"]))
     p += stick_problems(os.path.join(tree, "stage8", "out", "stick.img"), efi, "the witness's clean stick")
     got = stored_parts(os.path.join(tree, "germline"))
     if got != [part]:
@@ -1166,7 +1181,7 @@ def run_agree():
         after = ns["parse_witness_record"](after_text)
         ns["witness_append_only"]([rec_before, after_text])
         days = {ns["utc_day"](t0), ns["utc_day"](t0 + res["elapsed"])}
-        wants = {ns["part_line"](len(before) + 1, SLOT, BUILD, "agree", "-", SEED3, d) for d in days}
+        wants = {ns["part_line"](len(before) + 1, SLOT, BUILD, "agree", "-", cur, d) for d in days}
         if len(after) != len(before) + 1 or after[-1]["line"] not in wants:
             p.append("the scratch record's new lines are %r, not one of %r" % ([r["line"] for r in after[len(before):]],
                                                                                sorted(wants)))
@@ -1187,7 +1202,7 @@ def run_agree():
     if held:
         p.append("ports %s still held %d s after the run" % (held, PORT_FREE_S))
     if not report(["the agree run: %s" % x for x in p],
-                  "the agree run: %s, exit %d, %.1f s; seed 3 rebuilt, the brewed part at %d, %d and %d, both "
+                  "the agree run: %s, exit %d, %.1f s; the current seed rebuilt, the brewed part at %d, %d and %d, both "
                   "rehearsals PASS on the clean stick, the second clean check, the regrow %s through the stub's json in "
                   "two rounds with their tokens, one agree line in the scratch record"
                   % (want_line, want_code, res["elapsed"], prov["part"]["median"], prov["part"]["worst"],
@@ -1369,6 +1384,7 @@ def prepare_planted(t3, ns):
         return [], ["the brewed part in history/ is not its provenance's build"]
     tok = tokens_text(STUB_USAGE[0])
     cases = []
+    cur = current_seed()
 
     def bench_of(part, tag, corpus="frozen"):
         m = bench.run_bench(part, plan if corpus == "frozen" else held,
@@ -1379,7 +1395,7 @@ def prepare_planted(t3, ns):
         sha16 = hashlib.sha256(part).hexdigest()[:16]
         c = {"tag": tag, "title": title, "sha16": sha16, "kind": kind, "args": args,
              "verdict": ns["verdict_line"](outcome, SLOT, what),
-             "record": lambda n, day: ns["part_line"](n, SLOT, sha16, outcome, what, SEED3, day),
+             "record": lambda n, day: ns["part_line"](n, SLOT, sha16, outcome, what, cur, day),
              "answers": None, "calls": 0, "rounds": [], "regrown": None, "seed_line": False,
              "record_lines": [], "take_after": None}
         c.update(more)
@@ -1467,7 +1483,8 @@ def prepare_planted(t3, ns):
                   answers=src_drop, calls=1, rounds=[("1", "1", tok)], regrown=fpart, seed_line=True)
         cases[-1]["regrown_sha16"] = hashlib.sha256(fpart).hexdigest()[:16]
 
-    # (g) A seed record with a line appended naming the seed's commit with a wrong hash.
+    # (g) A seed record with a line appended naming the current seed's commit and that commit's
+    # date (the line's own, which the witness checks against git) with a wrong hash (W4).
     efi, _, sp = build_seed_and_stick(t3)
     p += ["(g): %s" % x for x in sp]
     if efi:
@@ -1476,7 +1493,7 @@ def prepare_planted(t3, ns):
         text = open(SEED_RECORD, encoding="utf-8").read()
         last = parts.current_seed(parts.parse_seed_record(text))
         wrong = rsha[:-1] + ("0" if rsha[-1] != "0" else "1")
-        line = "seed %d %s %d %s %s nasm %s" % (last["n"] + 1, wrong, rlen, SEED3["commit"], last["date"], last["nasm"])
+        line = "seed %d %s %d %s %s nasm %s" % (last["n"] + 1, wrong, rlen, last["commit"], last["date"], last["nasm"])
         planted = fence_insert(text, [line])
         seed4 = parts.current_seed(parts.parse_seed_record(planted))
         parts.append_only([text, planted])
@@ -1484,10 +1501,10 @@ def prepare_planted(t3, ns):
         with open(gpath, "w", encoding="utf-8") as fh:
             fh.write(planted)
         before = ns["parse_witness_record"](open(WITNESS_RECORD, encoding="utf-8").read())
-        agree = ns["part_line"](len(before) + 1, SLOT, BUILD, "agree", "-", SEED3, ns["utc_day"]())
+        agree = ns["part_line"](len(before) + 1, SLOT, BUILD, "agree", "-", last, ns["utc_day"]())
         verdict = ns["verdict_line"]("diverge", ns["SEED_SLOT"], "%s %s" % (wrong, rsha))
         cases.append({"tag": "g", "title": "the seed record with seed %d naming %s with a wrong hash, after an agree"
-                      % (seed4["n"], SEED3["commit"]), "sha16": None, "kind": "seed", "args": {"--seed-record": gpath},
+                      % (seed4["n"], last["commit"]), "sha16": None, "kind": "seed", "args": {"--seed-record": gpath},
                       "verdict": verdict, "record": lambda n, day: ns["seed_form_line"](n, seed4, rsha, rlen, day),
                       "answers": None, "calls": 0, "rounds": [], "regrown": None, "seed_line": False,
                       "record_lines": [agree], "take_after": False, "seed_n": seed4["n"]})

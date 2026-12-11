@@ -640,3 +640,479 @@ def undo_line(records, slot, sha16):
     return ("The witness disagrees with the live part %s %s (%s). "
             "Whether it goes back to shadow is the owner's decision." % (slot, sha16, records[i]["what"]))
 ```
+
+## Ring 8d: the disk
+
+**Stage 8 ring 8d, plan item 7 (`stage8/plan-8d.md`). A proposal: it is
+appended to this document at the ring's freeze (item 16), after the last
+line above, and no line above it changes.** It says what the witness
+compares for the `disk` slot, the held-out load it uses, and how a disk
+run's verdict and record line are written. For `i8042`, everything above
+holds as it stands.
+
+**The verdict lines and the record keep the frozen grammar** (the
+orchestrator's ruling at item 4's stop, 10 December 2026). The frozen block
+reads one record for every slot, and `stage8/hp-day.py` reads it before
+every take. One line in a shape the block does not know makes the whole
+record unreadable: ring 8c's gate turns red, and every take, for every
+slot, is refused (the worked example "Lines in another shape"). So a disk
+run uses the comparison table's own checks, outcomes and `<what>`s, spelt
+as the table spells them, and writes them with the frozen block's
+`what_for`, `measures_what`, `verdict_line` and `part_line`. What the disk
+changes is what each check runs on, and what the number in `events <byte>`,
+`held-out <byte>`, `lines frozen <byte>` and `regrow differs held-out
+<byte>` counts: for the disk it is an **operation index**, not a byte.
+
+### The comparison, for the disk slot
+
+The **brewed part** is the live disk build, read from `history/`. The
+**regrown part** is grown again in a clean workspace from the same frozen
+plan, `plans/parts/disk.md`, with the same model and the same identity. The
+**old driver**, the seed's own, cut as `disk.md`'s Measures say, referees
+every comparison of answers, in the same boot. The checks run in the frozen
+table's order, and the first one that fails gives the verdict; no later
+check runs.
+
+| # | Check | For the disk, it fails when | Outcome | `<what>` |
+|---|---|---|---|---|
+| 1 | `door` | the brewed part fails the door for the slot `disk` (PARTS.md's ring 8d `check_part`) on the clean seed | `diverge` | `door` |
+| 2 | `events` | on the plan's test load (`load(n)`, at both sizes), the brewed part's answers or final image differ | `diverge` | `events <byte>` |
+| 3 | `held-out` | on the held-out load, at both sizes, the brewed part's answers or final image differ | `diverge` | `held-out <byte>` |
+| 4 | `measures` | the brewed part's median work, worst work or size from check 2's boots differs from its provenance's | `diverge` | `measures <recorded> <now>` |
+| 5 | `rehearsal` | a boot of the disk rehearsal on the clean seed's stick is not ok | `diverge` | `rehearsal <boot>` |
+| 6 | `beats` | the regrow spends its candidates without a part that beats the old driver by `disk.md`'s verdict rule on both disks | `unwitnessed` | `no candidate beats in <n>` |
+| 7 | `lines frozen` | on the plan's test load, the regrown part's answers or final image differ | `diverge` | `lines frozen <byte>` |
+| 8 | `lines held-out` | on the held-out load, the regrown part's answers or final image differ | `unwitnessed` | `regrow differs held-out <byte>` |
+
+**What "differ" means.** The disk bench (item 9) boots each disk once and
+runs the load through each driver, as `disk.md` says. On one disk:
+- the part's answer to operation `i` differs when its code is not the old driver's for that operation in the same boot, or when the operation is a read that answered 0 and its 512 bytes are not the old driver's;
+- the disk's **final image** differs when the disk after the boot is not `disk.md`'s `model` of the load. A write to a sector it was not asked for shows here and nowhere else.
+
+If the old driver's own answers or the image it leaves are not `model`'s,
+the bench has failed, and the run is `no verdict`, as `disk.md`'s Measures
+say for the grow.
+
+**What the fields are, for the disk slot:**
+- **`<byte>`** is the run's **position**, counted from 0 (`position` in the block). A run boots the twin's size first, then the HP's size (`DISKS`). Its positions are the twin's operations in order, then one position for the twin's final image, then the HP's operations, then one for the HP's final image. A held-out run's positions are 0 to 3,999 for the twin's operations, 4,000 for its image, 4,001 to 8,000 for the HP's operations, and 8,001 for the HP's image. The plan's load has 186 commands at the twin's size and 194 at the HP's, so its positions run from 0 to 381. `<byte>` is the first position at which anything differs (`first_difference`, then `run_position`). The twin's boot is judged first, and the HP's boot runs only if the twin's matched. So one number names the disk and the operation, and the frozen grammar reads it.
+- **`<recorded> <now>`** are the provenance's number and the clean bench's, for the first of median, worst and size that differs, in that order, the twin's boot first, then the HP's. Work is per command, net of the null harness, as `disk.md` defines it, and under `-icount` it repeats exactly (ring 8d, item 2), so the two must be **equal**. The wait is recorded, never compared (the owner's word M2, 10 December 2026).
+- **`<boot>`** is the first boot of the disk rehearsal (`stage8/rehearse8d.py`, item 10) that is not ok, by its name, or `start` if no boot ran. Every boot's name must match the frozen `r-[a-z0-9]+`. The witness's rehearsal runs without `i8042` live, the grow's with it (`stage8/plan-8d.md`, deviation 17).
+- **`<n>`** is `disk.md`'s number of candidates, all spent: 2.
+
+**Why rows 7 and 8 compare with the old driver** is the frozen document's
+reason, unchanged. Once checks 2 and 3 have passed, the brewed part's
+answers and final images are the old driver's on both loads, so the old
+driver gives the same first position. Row 7 cannot fire once the regrow's
+own differential has passed. Row 8 is `unwitnessed`, by the owner's word on
+finding 9.
+
+**The outcomes** are the frozen table's, with their exits and record forms.
+`<sha16>` is the disk build's. `diverge seed` and `no verdict` are as above.
+For the disk, `no verdict` also covers a run refused because `disk.md`'s
+Identity is still its placeholder (`witness.py disk` refuses it before any
+call), and a bench whose old driver does not give `model`'s answers.
+
+### The held-out load
+
+`held_out(seed, n)` gives **4,000 operations** for a disk of `n` sectors
+from a **32-bit seed**, in the test load's own form `(op, lba, data)`: op 0
+reads `lba`, 1 writes the 512 bytes `data` to it, and 2 flushes, with `lba`
+0 and `data` None. Each run draws its seed at the start and prints it in the
+log beside `held_out_sha256(seed, n)` for both sizes; `--held-out-seed N`
+repeats a run. One seed gives both disks' loads.
+
+It holds single reads anywhere, and most of them in GermOS's own area; runs
+of reads as a sweep chunk reads them; notes appended and read back at once;
+home table sectors 1 to 8 rewritten and read back; writes anywhere, writes
+with no read-back, overwrites, and rereads of written sectors; flushes; the
+disk's landmarks, and both sides of 2^24 and 2^28 on a big disk; and
+commands past the end, at 32-bit aliases of GermOS's sectors, near 2^48 and
+at 2^63, which answer 1. It keeps the test load's one rule: **no sector is
+read before its first write, if it is ever written**, so every block of a
+boot sees the same bytes. It has its own generator (splitmix64) and imports
+nothing, so no Python version can change the operations a seed names.
+
+The load goes through the disk bench in place of the plan's. The bench
+takes the load as a plan value (ring 8d, item 5, finding 5), so the witness
+gives it `held_out(seed, n)` for each disk where the grow gives `load(n)`.
+`model` is the plan's, unchanged, and the old driver referees. No measure
+is taken from a held-out boot.
+
+**This generator is item 5's draft, byte for byte.** The block's text from
+`OPS = 4000` to the end of `load_bytes` is the draft
+`stage8/out/item5-8d/heldout_draft.py` (SHA-256
+`3e49c5bf0b8160b4d9c134b23c7e3ab691d5a3a2c699b8bb94fb1a60f3f1ee66`)
+without its module docstring, and it gives item 5's four example hashes
+below. So item 5's sweep holds for it: in 104 boots, 100 seeds at the twin's
+size and 4 at the HP's, the old driver and a draft part each gave `model`'s
+code and bytes at every operation, and `model`'s final image.
+
+**The block runs in a dict of its own.** It names `held_out`, `MASK` and
+`load_bytes`, and this `held_out` is not the frozen block's: it takes the
+disk's size and gives operations, not pairs. Run in the frozen block's dict,
+it would replace `i8042`'s corpus. So `witness.py disk` executes it into a
+dict of its own, beside the frozen block's. The frozen readers never see
+it: they take the one python fence under the level-2 heading `Parsing it
+cold`, and this block's heading is level 3.
+
+### The record and the take gate, for the disk
+
+**Unchanged.** A disk run writes one part-form line, with the slot `disk`,
+the brewed build's sha16, its `<what>` from the table above, and the seed
+line it rebuilt: seed 4's, once item 26 adds it. `take_allowed(records,
+"disk", <sha16>)` is the take gate for the disk, as it is for `i8042`, and
+`hp-day.py --slot disk` (item 21) calls it at preflight and before each
+send of the take. It reads only the slot's own last part-form line, so an
+`i8042` line never allows or refuses a disk take, and a disk line never an
+`i8042` one. A seed-form line after either refuses both, as above.
+
+### Worked examples
+
+Every value below was printed by this section's block and the frozen block,
+on 10 December 2026, by `stage8/out/item7-8d/gen.py`. The record lines use
+seed 3's line, as above, standing in for seed 4; a made-up disk build,
+`0123456789abcdef`; the live `i8042` build `dd052b56e8cee593`; and the date
+`2026-12-10`. None of them is a real run.
+
+#### The held-out load for two seeds
+
+| Seed | Disk | Operations | Reads | Writes | Flushes | Answering 1 | `held_out_sha256(seed, n)` | The first eight `(op, lba)` |
+|---|---|---|---|---|---|---|---|---|
+| `1` | the twin's size | 4000 | 2595 | 1129 | 276 | 43 | `d4d59ba5a2f82d8a809a384f798fd079828c654c35c03a3d87b1158f7cd1e640` | `[(0, 51467), (1, 50341), (0, 2047), (1, 36675), (0, 4295025941), (1, 5314), (0, 5314), (0, 20109)]` |
+| `1` | the HP's size | 4000 | 2596 | 1127 | 277 | 44 | `a77f3e9eb1c7886ee302cffda5e6432f4f4e51181d91d65a5e6a79da647933bc` | `[(0, 463756475), (1, 50341), (0, 2047), (1, 36675), (0, 4295025941), (1, 5314), (0, 5314), (0, 20109)]` |
+| `2026121000` | the twin's size | 4000 | 2694 | 1050 | 256 | 47 | `e2e8360b81b641a006a1fbc25daa5a35206f7fff34ce40ba7418402e5c42c3fa` | `[(1, 7193), (0, 7193), (0, 62989), (0, 57741), (0, 31129), (0, 32457), (0, 28007), (0, 56000)]` |
+| `2026121000` | the HP's size | 4000 | 2715 | 1035 | 250 | 45 | `2caf0a91f9aef75a9a533f272b005b301de9714cb3733e207d3a6e69b74a6c73` | `[(1, 7193), (0, 7193), (0, 62989), (0, 57741), (0, 31129), (0, 32457), (0, 28007), (0, 56000)]` |
+
+The twin's size is 131,072 sectors and the HP's 488,397,168. The seeds are
+item 5's two examples, and the four hashes are item 5's.
+
+#### Positions
+
+| Load | Lengths | Disk and operation | `position` |
+|---|---|---|---|
+| the plan's load | `[186, 194]` | the twin's size, operation 0 | `0` |
+| the plan's load | `[186, 194]` | the twin's size, operation 185 | `185` |
+| the plan's load | `[186, 194]` | the twin's size, its final image | `186` |
+| the plan's load | `[186, 194]` | the HP's size, operation 0 | `187` |
+| the plan's load | `[186, 194]` | the HP's size, operation 193 | `380` |
+| the plan's load | `[186, 194]` | the HP's size, its final image | `381` |
+| a held-out load | `[4000, 4000]` | the twin's size, operation 0 | `0` |
+| a held-out load | `[4000, 4000]` | the twin's size, operation 3999 | `3999` |
+| a held-out load | `[4000, 4000]` | the twin's size, its final image | `4000` |
+| a held-out load | `[4000, 4000]` | the HP's size, operation 0 | `4001` |
+| a held-out load | `[4000, 4000]` | the HP's size, operation 3999 | `8000` |
+| a held-out load | `[4000, 4000]` | the HP's size, its final image | `8001` |
+
+`position` refuses an operation that is not on its disk: `position([4000, 4000], 0, 4001)` raises `no operation 4001 on disk 0`; `position([4000, 4000], 2, 0)` raises `no operation 0 on disk 2`; `position([4000, 4000], 0, -1)` raises `no operation -1 on disk 0`.
+`where`, its inverse, refuses a position past the last image: `no position 8002`.
+
+#### The first difference
+
+Seed 1's held-out load, at both sizes. The old driver's answers are
+`model`'s; each row changes the part's from them.
+
+| The part | `first_difference` for each disk booted | `run_position` | Check 3's verdict line |
+|---|---|---|---|
+| every answer and the image the same | `[None, None]` | `None` | the check passes |
+| one bit of the read at operation 1001 flipped (the twin's size) | `[1001]` | `1001` | `witness: diverge disk held-out 1001` |
+| 0 where the old driver answers 1, at operation 4 (the twin's size) | `[4]` | `4` | `witness: diverge disk held-out 4` |
+| every answer the same, one stray sector in the twin's image | `[4000]` | `4000` | `witness: diverge disk held-out 4000` |
+| the twin's size the same; one bit of the read at operation 1000 flipped on the HP's size | `[None, 1000]` | `5001` | `witness: diverge disk held-out 5001` |
+
+A stray sector in the twin's image is position 4000, and operation
+1000 on the HP's size is position 5001.
+
+#### A record with disk lines
+
+A fence holding these three lines:
+
+```
+witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-12-10
+witness 2 disk 0123456789abcdef agree - seed 3 a6f78c3 2026-12-10
+witness 3 disk 0123456789abcdef diverge held-out 5001 seed 3 a6f78c3 2026-12-10
+```
+
+`parse_witness_record` gives, for the two disk lines:
+
+```
+{'n': 2, 'slot': 'disk', 'sha16': '0123456789abcdef', 'outcome': 'agree', 'what': '-', 'seed': 3, 'commit': 'a6f78c3', 'date': '2026-12-10', 'line': 'witness 2 disk 0123456789abcdef agree - seed 3 a6f78c3 2026-12-10', 'form': 'part'}
+{'n': 3, 'slot': 'disk', 'sha16': '0123456789abcdef', 'outcome': 'diverge', 'what': 'held-out 5001', 'seed': 3, 'commit': 'a6f78c3', 'date': '2026-12-10', 'line': 'witness 3 disk 0123456789abcdef diverge held-out 5001 seed 3 a6f78c3 2026-12-10', 'form': 'part'}
+```
+
+`take_allowed` for `i8042` `dd052b56e8cee593` and for `disk`
+`0123456789abcdef` is True and False. `undo_line` for the disk build is:
+
+```
+The witness disagrees with the live part disk 0123456789abcdef (held-out 5001). Whether it goes back to shadow is the owner's decision.
+```
+
+and `take_refusal` for it is:
+
+```
+The witness has not agreed with disk build 0123456789abcdef (the record's last line for it: witness 3 disk 0123456789abcdef diverge held-out 5001 seed 3 a6f78c3 2026-12-10). The take is refused.
+```
+
+#### The take gate on five records
+
+Witness 1 is the `i8042` agree line above. A seed-form line is the frozen
+document's, renumbered.
+
+| Case | The fence holds | `take_allowed`, `i8042` | `take_allowed`, `disk` | `undo_line`, `disk` |
+|---|---|---|---|---|
+| i8042 agree | `witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-12-10` | `True` | `False` | `None` |
+| then disk agree | `witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-12-10`, `witness 2 disk 0123456789abcdef agree - seed 3 a6f78c3 2026-12-10` | `True` | `True` | `None` |
+| then disk diverge | `witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-12-10`, `witness 2 disk 0123456789abcdef agree - seed 3 a6f78c3 2026-12-10`, `witness 3 disk 0123456789abcdef diverge held-out 5001 seed 3 a6f78c3 2026-12-10` | `True` | `False` | `The witness disagrees with the live part disk 0123456789abcdef (held-out 5001). Whether it goes back to shadow is the owner's decision.` |
+| then disk unwitnessed | `witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-12-10`, `witness 2 disk 0123456789abcdef unwitnessed regrow differs held-out 5001 seed 3 a6f78c3 2026-12-10` | `True` | `False` | `None` |
+| then a seed-form line | `witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-12-10`, `witness 2 disk 0123456789abcdef agree - seed 3 a6f78c3 2026-12-10`, `witness 3 seed 0032884eeb0c5c86 diverge rebuild 0032884eeb0c5c86 65536 seed 4 a6f78c3 2026-12-10` | `False` | `False` | `None` |
+
+#### Lines in another shape
+
+Each of these `<what>`s, in the disk agree line's place, gives the
+`ValueError` shown from `parse_witness_line`. After witness 1, the `i8042`
+agree line, each also makes `parse_witness_record` raise the same error, so
+the whole record is unreadable, and `i8042`'s take would be refused too.
+
+| `<what>` | `parse_witness_line` says |
+|---|---|
+| `readback 17` | `not a witness line: 'witness 2 disk 0123456789abcdef diverge readback 17 seed 3 a6f78c3 2026-12-10'` |
+| `held-out op 5001` | `not a witness line: 'witness 2 disk 0123456789abcdef diverge held-out op 5001 seed 3 a6f78c3 2026-12-10'` |
+| `held-out hp 1000` | `not a witness line: 'witness 2 disk 0123456789abcdef diverge held-out hp 1000 seed 3 a6f78c3 2026-12-10'` |
+| `image 4000` | `not a witness line: 'witness 2 disk 0123456789abcdef diverge image 4000 seed 3 a6f78c3 2026-12-10'` |
+
+#### The verdict lines
+
+| `verdict_line(...)` | The line | Exit |
+|---|---|---|
+| `"agree", "disk", "0123456789abcdef"` | `witness: agree disk 0123456789abcdef` | 0 |
+| `"diverge", "disk", "door"` | `witness: diverge disk door` | 1 |
+| `"diverge", "disk", "events 17"` | `witness: diverge disk events 17` | 1 |
+| `"diverge", "disk", "held-out 5001"` | `witness: diverge disk held-out 5001` | 1 |
+| `"diverge", "disk", "measures 89 90"` | `witness: diverge disk measures 89 90` | 1 |
+| `"diverge", "disk", "rehearsal start"` | `witness: diverge disk rehearsal start` | 1 |
+| `"unwitnessed", "disk", "no candidate beats in 2"` | `witness: unwitnessed disk no candidate beats in 2` | 2 |
+| `"diverge", "disk", "lines frozen 17"` | `witness: diverge disk lines frozen 17` | 1 |
+| `"unwitnessed", "disk", "regrow differs held-out 5001"` | `witness: unwitnessed disk regrow differs held-out 5001` | 2 |
+
+The measures line's `<what>` is `measures_what` of the twin's boot,
+`{"median": 86, "worst": 89, "size": 900}` recorded and
+`{"median": 86, "worst": 90, "size": 900}` now: `measures 89 90`.
+`parse_verdict` refuses `witness: diverge disk readback 17` and `witness: diverge disk held-out op 5001`, each with `not a verdict line: `
+and the line.
+
+### Parsing it cold, in Python (ring 8d)
+
+`broker/witness.py disk` executes this block into a dict of its own, beside
+the frozen block's, read from this file. It uses only the standard library.
+Running the bench, the rehearsal and the regrow are the tool's own.
+
+```python
+import hashlib
+
+OPS = 4000
+MASK = (1 << 64) - 1
+NOTES, HOME, END = 2048, 34816, 67584        # the notebook's first sector, the home's, the first after it
+
+
+def held_out(seed, n, ops=OPS):
+    """4,000 operations [(op, lba, data)] for a disk of n sectors, from a
+    32-bit seed: op 0 reads lba, 1 writes the 512 bytes data to it, 2 flushes
+    (lba 0, data None). Single reads anywhere, and most in GermOS's own area;
+    runs of reads as a sweep reads them; notes appended and read back at once;
+    the home table rewritten; writes anywhere, overwrites, reads of written
+    sectors, flushes; the disk's landmarks; and commands past the end, at
+    32-bit aliases and at the top of the LBA range, which fail with code 1.
+    No sector is read before the first write to it if it is ever written, so
+    the operations give the same answers however often they run on one disk."""
+    if not 0 <= seed < 1 << 32:
+        raise ValueError("the seed is a 32-bit number")
+    if not END + 64 <= n < 1 << 32:
+        raise ValueError("the disk must hold GermOS's area and be below 2**32 sectors")
+    state = [seed]
+    out = []
+    fresh = set()                                # read while unwritten: never written after
+    written = []                                 # in the order first written
+    is_written = set()
+
+    def rnd():                                   # splitmix64
+        state[0] = (state[0] + 0x9E3779B97F4A7C15) & MASK
+        z = state[0]
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+        return z ^ (z >> 31)
+
+    def below(k):
+        return rnd() % k
+
+    def data():
+        return b"".join(rnd().to_bytes(8, "little") for _ in range(64))
+
+    def rd(lba):
+        if lba < n and lba not in is_written:
+            fresh.add(lba)
+        out.append((0, lba, None))
+
+    def wr(lba):
+        """A write, unless lba was read before any write to it."""
+        if lba in fresh:
+            return False
+        out.append((1, lba, data()))
+        if lba < n and lba not in is_written:
+            is_written.add(lba)
+            written.append(lba)
+        return True
+
+    def fl():
+        out.append((2, 0, None))
+
+    marks = [0, 1, 2, 33, 34, NOTES - 1, NOTES, HOME - 1, HOME, END - 1, END, n // 2, n - 34, n - 33, n - 2, n - 1]
+    for b in (1 << 24, 1 << 28):
+        if b + 1 < n - 33:
+            marks += [b - 1, b, b + 1]
+
+    def place():
+        r = below(10)
+        if r < 3:
+            return below(n)                      # anywhere
+        if r < 6:
+            return below(END)                    # GermOS's area: the tables, the notebook, the home
+        if r < 8:
+            return NOTES + below(HOME - NOTES)   # the notebook
+        if r < 9:
+            return HOME + below(END - HOME)      # the home
+        return marks[below(len(marks))]
+
+    def beyond():
+        r = below(6)
+        if r == 0:
+            return n
+        if r == 1:
+            return n + 1 + below(1024)
+        if r == 2:
+            return 0xFFFFFFFF
+        if r == 3:
+            return (1 << 32) + below(END)        # a GermOS sector, if cut to 32 bits
+        if r == 4:
+            return (1 << 48) - 1 - below(16)
+        return (1 << 63) + below(1 << 20)        # negative, if read signed
+
+    journal = [NOTES + 1 + below(4096)]
+
+    def single():
+        rd(place())
+
+    def run():                                   # consecutive reads, as a sweep chunk reads them
+        length = 64 if below(4) == 0 else 2 + below(15)
+        start = place()
+        for lba in range(start, min(n, start + length)):
+            rd(lba)
+
+    def append():                                # a note: written, read back at once
+        lba = journal[0]
+        while lba in fresh and lba < HOME - 1:
+            lba += 1
+        if lba >= HOME - 1:
+            return
+        journal[0] = lba + 1
+        wr(lba)
+        rd(lba)
+        if below(4) == 0:
+            fl()
+
+    def home_table():                            # table sectors 1 to 8, rewritten and read back
+        first = HOME + 1 + below(8)
+        for lba in range(first, min(HOME + 9, first + 1 + below(3))):
+            if wr(lba):
+                rd(lba)
+        fl()
+
+    def write_any():                             # anywhere, read back at once
+        lba = place()
+        if wr(lba):
+            rd(lba)
+
+    def write_blind():                           # a write with no read-back
+        wr(place())
+
+    def overwrite():
+        if written:
+            lba = written[below(len(written))]
+            wr(lba)
+            rd(lba)
+
+    def reread():
+        if written:
+            rd(written[below(len(written))])
+
+    def edge():
+        rd(marks[below(len(marks))])
+
+    def past_end():
+        if below(2):
+            rd(beyond())
+        else:
+            wr(beyond())
+
+    kinds = ((single, 30), (run, 1), (append, 14), (home_table, 4), (write_any, 8), (write_blind, 3),
+             (overwrite, 6), (reread, 5), (fl, 2), (edge, 3), (past_end, 2))
+    total = sum(w for _, w in kinds)
+    while len(out) < ops:
+        r = below(total)
+        for fn, w in kinds:
+            if r < w:
+                fn()
+                break
+            r -= w
+    return out[:ops]
+
+
+def load_bytes(cmds):
+    """The operations as bytes: each op as one byte, its lba as 8 bytes
+    little-endian, then a write's 512 bytes."""
+    return b"".join(bytes([op]) + lba.to_bytes(8, "little") + (data or b"") for op, lba, data in cmds)
+
+
+DISKS = (("the twin's size", 131072), ("the HP's size", 488397168))   # the order a run boots them in
+
+
+def held_out_sha256(seed, n):
+    """The held-out load's SHA-256 for a disk of n sectors, as the log prints it beside its seed."""
+    return hashlib.sha256(load_bytes(held_out(seed, n))).hexdigest()
+
+
+def first_difference(ops, old, part, image_same):
+    """The index, from 0, of one disk's first operation at which the part's answer differs from
+    the old driver's in the same boot. old and part are (codes, reads): reads[i] is a read's 512
+    bytes when it answered 0, else None. len(ops) when every answer is the same but the final
+    image is not model's (image_same False); None when nothing differs."""
+    for i in range(len(ops)):
+        if old[0][i] != part[0][i] or old[1][i] != part[1][i]:
+            return i
+    return None if image_same else len(ops)
+
+
+def position(lengths, disk, i):
+    """A run's position, from 0: the disk numbered disk in DISKS' order, at its operation i, or
+    at its final image when i is lengths[disk]. Each disk's positions follow the last one's image."""
+    if not 0 <= disk < len(lengths) or not 0 <= i <= lengths[disk]:
+        raise ValueError("no operation %r on disk %r" % (i, disk))
+    return sum(k + 1 for k in lengths[:disk]) + i
+
+
+def where(lengths, p):
+    """position's inverse: (disk, i), with i == lengths[disk] for that disk's final image."""
+    q = p
+    for disk, k in enumerate(lengths):
+        if 0 <= q <= k:
+            return disk, q
+        q -= k + 1
+    raise ValueError("no position %r" % p)
+
+
+def run_position(lengths, firsts):
+    """The run's <byte>: firsts holds first_difference for each disk booted, in DISKS' order;
+    the first that is not None gives the position. None when every disk booted matched."""
+    for disk, i in enumerate(firsts):
+        if i is not None:
+            return position(lengths, disk, i)
+    return None
+```

@@ -1648,3 +1648,821 @@ line after the ready line with the expected echo and allows only `S8:` and
 generic in `mouse_byte` and `kbd_next` and the part through `part_call`, so the
 two medians are **not comparable with each other**. They confirm that both
 paths ran on the metal, and they decide nothing. The verdict is the bench's.
+
+## Ring 8d: the disk
+
+Added at ring 8d by the planned freeze opening, by the owner's hand. No line
+above this section changed. The ring's spec is `stage8/spec-8d.md`, and its
+plan is `stage8/plan-8d.md` with the owner's word of 10 December 2026 (W1 to
+W7, M1 to M3) and the approval amendments B1 to B7.
+
+This section adds the **`disk`** slot: the HP's AHCI port, served by a grown
+part. Everything above still holds for `i8042`, word for word. Where this
+section and the text above differ for the disk slot, this section holds.
+Where it changes a rule for **every disk** (W7 (c), below), it says so.
+
+### What this section supersedes
+
+**For the disk slot only:**
+
+1. **"A part", the entries:** offset 24 is **`xfer`**, not `byte`, and `init` takes the port (below).
+2. **ABI 3's service table, offsets 64 and 72:** the disk's table holds the disk's sector count at 64 and zero at 72. It has no upcalls.
+3. **The shadow table**, and **"There is one controller, so a shadowed part must never act on it."** A disk part acts on its port during its turns, shadow and live (below, "The disk gate and the turns").
+4. **`health`, "called by the pet routine on a boot that loads the part live":** the disk's `health` is called at the end of each live turn, never by the pet. The pet uses its last answer.
+5. **The watchdog's condition 5,** the outside check, which for the disk reads the port's error bits (below, "The pet, `health` and the watchdog").
+6. **The health mark, "60,000 ms by the TSC after `S7: keyboard ready`":** on a boot that loaded the disk slot in shadow, the mark also waits for the sweep's end. Before the mark's notes are journaled, the fingerprints are checked.
+7. **The words, "demoted":** a disk part is also demoted by the seed's own checks: `readback`, `failed` and `disagree`.
+8. **The notes, the demotion reasons** (`watchdog` or `unhealthy`), and the disagree note's shape. The count note's two middle fields are sweeps and real reads.
+9. **The four words, the take's below-threshold line and the table's counts row:** they name `sweeps` and `reads`, not `keys` and `mouse`.
+10. **The order line of the ring 8b section, "There are six orders":** there are ten (below, "The orders"). A whole waiting line is read in one main loop turn.
+
+**For the slot table and every slot:**
+
+11. **The slot table, "Ring 8a's table holds one slot":** it holds two, `i8042` then `disk`. `wire` and `kernel` are still answered `unknown slot`.
+12. **The table that `! molt` draws, "For each slot in the table":** the disk slot's rows are drawn only once the notebook holds a note for the disk slot. A notebook with none draws ring 8a's table to the row.
+13. **The obs page, "zero from `0x360`"** (TRIALS.md, as superseded above): five more words, from `0x368` (below, "The obs page").
+14. **"The serial lines", "printed only on a boot whose notebook holds a molt note":** one line, the remove line, is also printed by the three refusals of W7 (c), on any boot.
+15. **"With no `molt` note on the notebook, the machine is ring 7d's to the line"** holds, except in two places: on the three refusal branches of W7 (c), and on a machine whose watchdog halt does not read back (`ERR: tco halt did not hold`, below). A healthy GermOS disk takes neither refusal branch, and the twin's halt holds.
+
+**For every disk, from this ring on (W7 (c), the owner's word of 10 December 2026):**
+
+16. **DISK.md, the word `blank`:** "sectors 0 and 1 entirely zero". A disk whose sectors 0 and 1 are zero is `blank` only when its last sector does not hold a valid backup header. Otherwise it is **`damaged`** (below).
+17. **DISK.md, the selection rule's steps 1 to 3:** the rule below, with `damaged`.
+18. **DISK.md, the end of step 3,** "on the metal the owner zeroes a drive's first sectors from the live USB before the first boot, and GermOS formats it": the reuse recipe below.
+19. **DISK.md, "The backup header is written on format and read never":** the last sector is read once on a disk whose sectors 0 and 1 are zero, to refuse, never to recover. A damaged primary header is still `torn`.
+20. **NOTEBOOK.md, "Anything else … is formatted on boot":** on a disk recognised as `germos` on this boot, a notebook header that is not recognised is not formatted when a valid record lies behind it. The boot refuses.
+21. **HOME.md, "Anything else … is formatted on boot: the header is written to sector 0 and sectors 1–8 are written as zeros":** on a disk recognised as `germos` on this boot, a home header that is not recognised is not formatted when its table holds a non-zero byte. The boot refuses.
+
+### The slot table
+
+`SLOTS` is `["i8042", "disk"]`, in that order. Each slot has its own 64 KB
+part region, its own 16-page pool and its own state. The order matters in
+three places:
+- the boot note lists each loaded slot's pair in it: `molt boot <n> i8042 live disk shadow`;
+- `! molt` draws the slots in it;
+- the recovery table blames **the first slot in it** that is in shadow or on probation. The rule above, one part on probation at a time and no other slot shadowing meanwhile, still keeps the blamed part unique.
+
+`part_call` names the slot it calls. A call into any part while another part
+call is running is refused, and counted (below, "The obs page"). The blame
+line names the slot whose region holds the faulting RIP:
+`ERR: exception <v> in part disk +0x<offset>`.
+
+### A part for the disk slot
+
+The header is the 96 bytes above, with `disk` in the slot field. Two entries
+change their meaning:
+
+| Offset | Size | Value |
+|---|---|---|
+| 20 | 4 | `u32` the **`init`** entry's offset: `init(svc, port)` |
+| 24 | 4 | `u32` the **`xfer`** entry's offset: `xfer(op, lba, buf, svc)` |
+| 28 | 4 | `u32` the **`health`** entry's offset: `health(svc)` |
+
+- **`init(svc, port)`**: `RDI` = the service table, `RSI` = the port number `disk_select` chose (0 to 31). It brings that port up for the part's own commands: its own command list and FIS area from its pool, then the port started. **The seed calls it at the start of every turn**, shadow and live. It never chooses a disk, and `RAX` on return is ignored.
+- **`xfer(op, lba, buf, svc)`**: `RDI` = the operation, `RSI` = the LBA, `RDX` = the buffer, `RCX` = the service table. It moves **one 512-byte sector**. Op **0 reads** the sector into `buf`, **1 writes** `buf` to it, and **2 flushes** the disk's cache (`lba` and `buf` unused). `buf` is the seed's: 512 bytes, word-aligned, below 4 GB, in the identity map, so the part may give it to the port as a DMA address. It answers `RAX` = 0, or one of these codes:
+
+| Code | Meaning |
+|---|---|
+| 1 | beyond the disk: `lba` is not below the sector count |
+| 2 | the port would not stop or start |
+| 3 | timeout |
+| 4 | device error |
+
+- **`health(svc)`** answers `RAX` = 0 when the part's last command finished without error. **It touches no port register.** It is called at the end of each live turn, before the take-back, and never in shadow.
+
+**On the machine, the seed never asks a part for op 2.** Every flush runs on the old
+driver's turn (below, "The disk gate"). Op 2 is in the contract for the
+bench's test load, where both drivers flush.
+
+**The rules.** A disk part:
+1. allocates its memory once, on its first `init`: the slot's 16 pages are never given back;
+2. never resets the whole controller (`GHC.HR`);
+3. never touches another port's registers;
+4. never turns on interrupts (`GHC.IE`, `PxIE`);
+5. never resets the disk's link in `init` (`PxSCTL.DET`): `init` runs over a thousand times a shadow boot;
+6. never writes unless the seed asks it to. **This is a request: it cannot be enforced**, and every check below assumes it may be broken;
+7. touches no port register in `health`;
+8. **observes completion through `PxCI`.** The wait opens at the first load of `PxCI` after the store to `PxCI` that issues the command, and runs to the first load of `PxCI` that shows the command clear. What the part runs between the issuing store and that first load is work, not wait (the orchestrator's ruling A, 11 December 2026). The wait rule's one limit, accepted by the same ruling: a part may load `PxCI` once early and then run other work inside the wait, and that work is not judged.
+
+### What the bench judges
+
+The bench judges a disk part on three measures, each with a 5 % margin:
+- **its work per command**, in instructions, with the wait left out (rule 8), **net of a null harness** measured in the same boot. This is the main measure, and the part must beat the old driver on it by at least 5 %;
+- **its worst work per command**;
+- **its size**.
+
+Neither of the last two may be worse than the old driver's by more than 5 %.
+
+**The wait is recorded and printed, never judged** (the owner's word, M2,
+amending spec decision 4). Ring 8d's item 2 found that the work per command
+repeats exactly in the twin, quiet or loaded, and the wait does not. Judging
+the wait would reward the tight polling that decision 4 meant to keep out.
+So a part may poll `PxCI` however it likes, within one limit: the shadow time
+limit below. That limit is a safety rule, not a measure.
+
+The test load, the counting and the null harness are pre-registered in
+`plans/parts/disk.md`, with the threshold and the HP's identity.
+
+### ABI 3's service table, for the disk slot
+
+The table is ABI 3's, 80 bytes, at the same offsets, with two rows changed:
+
+| Offset | Size | Value |
+|---|---|---|
+| 64 | 8 | the disk's sector count, from `IDENTIFY DEVICE` |
+| 72 | 8 | zero |
+
+The same table serves shadow and live. Each service is ABI 3's, with its refusals, except:
+- **`pci_write32` refuses everything in shadow.** Live, it refuses as ABI 3's does;
+- **`serial_line` writes at most 8 lines a boot**, shadow and live together. Later calls write nothing and answer 0;
+- **`map_mmio`, `dma_pages`, `pit_wait` and `ticks_ms` work in shadow too.** The part needs its port during its turns.
+
+**No service calls the pet,** so no part is ever called from inside another
+part's call. A part's own waits do not breathe: a turn that runs past the
+watchdog's deadline is a hang.
+
+### The disk gate and the turns
+
+**The disk gate** is one seed entry, `disk_gate(op, lba, buf)`. From **the
+handover**, at the main loop's first turn, every disk access goes through it:
+notes, the home, every flush and the flush before a restart. Before the
+handover, the boot path keeps the old driver, and the formatting of a blank
+disk is done there. **After the handover, a direct call to the old driver
+outside the gate is `ERR: disk call outside the gate`**, and the machine halts
+as the old driver's errors do.
+
+**A turn** is the part's call to `init`, then its `xfer`s, then the take-back.
+- **The take-back** is the gate's own bounded stop of the port and wait for it to go idle, 500 ms each. Neither halts the machine; each returns a result. Then the port is reopened the old driver's way.
+- **One port reset** (a COMRESET, with the staggered spin-up path) is tried when: the stop or the idle wait fails, `BSY` or `DRQ` is still set after the stop, or the part has failed. `PxSERR` is cleared after every reset. A reset that fails is **`ERR: disk port reset failed`**, and the machine halts.
+- **A take-back that needs a reset is a part failure** (`failed`, below).
+- **The old driver flushes only on a turn the gate has taken back.**
+
+**After every part turn, shadow and live,** the old driver reads:
+- **the four key sectors** (LBA 0, LBA 1, and the first sector of each partition), and checks them against their copies taken at boot;
+- **the notebook's first free sector**, and checks that it is still not a valid record.
+
+**The fingerprints** (M1, the owner's word):
+- A fingerprint of every used sector is taken at the handover, before the part's first turn: the notebook's header and notes, and the home's header and table (its first nine sectors). It is kept in memory and never written.
+- **The fingerprints are checked at the health mark and before every restart.** They are not checked after each live write.
+- A sector the part wrote and the old driver verified gets its fingerprint updated.
+
+A stray write by a live part to a used sector is therefore found at the health
+mark, or at the next restart, not at once. Every live write is still read back
+at once, with the key sectors and the first free sector.
+
+### Shadow
+
+In shadow the old driver serves every request, and the part gets turns.
+
+**The sweep.** Before the health mark, the seed reads both partitions, LBA
+2,048 to 67,583: 1,024 chunks of 64 sectors, a bounded number of chunks a main
+loop turn. For each chunk:
+1. the old driver reads it into buffer A;
+2. the part's turn: `init`, then 64 reads into buffer B;
+3. the take-back, and the key sector and first free sector checks;
+4. A and B are compared byte for byte.
+
+**Real reads.** Every read the machine makes after the handover is made by both
+drivers. The old driver reads into the caller's buffer and the part into B.
+Then the take-back and the checks, and the two are compared.
+In shadow, the fingerprint check's reads at the health mark and before a restart are real reads: each is made by both drivers and compared (the orchestrator's ruling D, 11 December 2026); on a live boot they are the old driver's (the orchestrator's ruling G, the same day).
+
+**The seed never asks a shadowed part to write or flush.**
+
+**A difference.** No other disk access runs while one is checked. The old
+driver reads the sectors again.
+- **The disk changed:** the part wrote. The old driver writes back only the sectors that differ, from A, or from the caller's buffer for a real read. The finding is `wrote`.
+- **The disk did not change:** a misread. The finding is `read`.
+
+**The time limit.** The old driver's time and the part's turns are each timed
+over the sweep, port start-ups included. From the 8th chunk on, a running total
+of the part's time that is more than **3 times** the old driver's is a finding,
+`slow`. Ring 8d's item 3 found this start sound on a quiet host, and not
+load-proof in the twin; the gates run on a quiet host.
+
+**A failure:** an `xfer` that answers non-zero, or a take-back that needs a reset. The finding is `failed`.
+
+**Stop at the first finding.** The first finding of a boot is written down,
+and the part gets no more turns that boot (below, "What a finding does"). The
+old driver serves the rest of the boot.
+
+**When the sweep ends,** whole or stopped, the seed prints one raw line:
+`S8: sweep disk <old ms> <part ms>`. The two numbers are the totals so far,
+port start-ups included. A shadow boot of the disk slot has no `tsc:` line.
+
+### Live
+
+Live, the part does the machine's disk work in its turns: reads into the
+caller's buffer, and writes from it.
+
+**After every write by the part:**
+1. the take-back;
+2. the old driver reads the sector back and compares it with the caller's bytes;
+3. the key sectors and the first free sector are checked;
+4. the written sector's fingerprint is updated.
+
+A written sector that does not match is rewritten by the old driver from the
+caller's bytes, a finding `wrote`. The other repairs are below.
+
+**A failure** (decision 7): the take-back, with a reset if one is needed. Then
+the old driver redoes the command: a read into the caller's buffer, or a write
+from the caller's bytes followed by its own read-back. The finding is `failed`.
+
+Live reads are not checked. Shadow is their check.
+
+### What a finding does
+
+**The repairs come first**, shadow or live, each by the old driver:
+- the sectors that differ, or the sector written wrong, as above;
+- a changed key sector, restored from its boot copy;
+- a first free sector that has become a valid record, written as zeros;
+- a changed home table sector, found by a fingerprint, restored from the seed's own copy.
+
+Then every finding writes **two notes with the old driver**: the disagree
+note, then the demotion. Then a flush, and the old driver serves the rest of
+the boot.
+
+| The finding | `<what>` | `<why>` |
+|---|---|---|
+| shadow: A and B differ, and the disk did not change | `read` | `disagree` |
+| shadow: A and B differ, and the disk changed | `wrote` | `readback` |
+| after a turn: a key sector or the first free sector changed | `wrote` | `readback` |
+| live: a write read back wrong | `wrote` | `readback` |
+| at the health mark or before a restart: a home table sector's fingerprint differs | `wrote` | `readback` |
+| at the health mark or before a restart: a note's fingerprint differs | `wrote` | `readback`, then the unrepairable path |
+| shadow or live: a failure | `failed` | `failed` |
+| shadow: the time limit | `slow` | `failed` |
+
+**A disagreement in shadow demotes the part, with or without a write** (W1,
+the owner's word). A misread gives `disagree`. A write gives `readback`.
+
+`<lba>` in the disagree note is the first sector found wrong, the command's
+sector for `failed`, and the chunk's first sector for `slow`.
+
+**Damage that cannot be repaired** is a changed note. The seed:
+1. writes the disagree note and `molt disk demoted <sha16> readback` with the old driver;
+2. flushes;
+3. halts the watchdog and reads the halt back. If it did not hold: `ERR: tco halt did not hold`;
+4. prints **`S8: Remove the GermOS stick now: do not restart GermOS; boot the live USB`** on the console and raw to serial;
+5. halts.
+
+If the halt did not hold, the watchdog restarts the machine onto the changed
+note, and no refusal below catches it. The opening copy is the way back.
+
+### The pet, `health` and the watchdog, for the disk slot
+
+- **Condition 4:** the disk part's last `health` answer, from its last live turn, was 0. The pet never calls it.
+- **Condition 5, the outside check:** on the chosen port, `PxIS.TFES` is clear, `PxTFD.ERR` is clear, and `PxSERR` bits 11, 10, 9 and 8 are clear.
+- **Recorded only, never blocking:** `PxSERR`'s recovered bits 1 and 0, and its `DIAG` bits 16 to 26.
+- **`tco_halt` reads `TCO_TMR_HLT` back, on every boot.** A failed read-back prints **`ERR: tco halt did not hold`** with `serial_err_line`, and the boot goes on. On a machine whose halt never holds, that line comes on every boot.
+- **The watchdog's arming and deadline are unchanged.** Ring 8d's item 3 read from ring 8a's chart that the HP's Q77 resets about 15 s after the last pet, not 30 s. That is a fact about the HP, not a change to the rule above.
+
+### The health mark, for the disk slot
+
+On a boot that loaded the disk slot in shadow, the mark waits for both: 60,000
+ms by the TSC after `S7: keyboard ready`, and the sweep's end, whole or
+stopped. On a live boot it waits for the 60,000 ms alone.
+
+At the mark, first the fingerprints are checked, with their findings and
+repairs. Then `molt healthy <n>`, the count notes of each slot that is still
+loaded, and `S8: healthy <n>`. An unrepairable finding halts before the
+healthy note.
+
+### The notes, for the disk slot
+
+| Note | When |
+|---|---|
+| `molt disk shadow <sha16> <boots> <sweeps> <reads>` | an install, with the frame's threshold |
+| `molt disk live <sha16>` | a take |
+| `molt disk undo <state>` | an undo; `<state>` as above, with the disk's five reasons |
+| `molt disk demoted <sha16> <why>` | a demotion; `<why>` is `watchdog`, `unhealthy`, `readback`, `failed` or `disagree` |
+| `molt disk count <n> <sweeps> <reads> <d>` | at the health mark, and at each `! molt` word, on a boot that loaded the disk slot, until it is demoted |
+| `molt disk disagree <n> <lba> <what>` | a finding, the first of a boot and the only one; `<what>` is `read`, `wrote`, `failed` or `slow` |
+
+**The counts.**
+- **On a shadow boot:**
+  - `<sweeps>` is 1 when the boot's sweep compared all 1,024 chunks with no finding, else 0;
+  - `<reads>` is the real reads made by both drivers and found equal;
+  - `<d>` is the boot's disagree notes, 0 or 1.
+- **On a live boot:** `<sweeps>` is 0, `<reads>` is the reads the part served, and `<d>` is 0.
+- **A slot demoted during a boot** journals no more count notes that boot.
+
+**The threshold** in a disk part's frame is boots, sweeps and real reads, at
+offsets 12, 16 and 20. The floor is unchanged: at least 1 boot. Ring 8d's
+threshold, pre-registered in `plans/parts/disk.md`, is 3, 3 and 3.
+
+The frozen grammar above returns None for three of these shapes:
+- the three new reasons in a demotion;
+- the same reasons in an undo;
+- the six-word disagree note.
+
+So **disk notes are read with this section's block, run after the one above**
+(`stage8/parts8d.py`, the orchestrator's ruling at item 4). `parts.py` is
+unchanged, and still reads every `i8042` note.
+
+### The four words, for the disk slot
+
+`! molt disk` sends `molt disk cpu <cpuid.1.eax> pci <vendor>:<device>:<revision>`.
+The PCI triple is the AHCI function `disk_select` used. In the twin, the disk
+slot's identity is `cpu 000306a9 pci 8086:2922:02` (the ICH9 AHCI at 00:1f.2,
+`HANDOVER.md`, ring 7a). The HP's comes from seed 4's own `! molt disk` request at sitting 1,
+and is filled into `plans/parts/disk.md`'s Identity line by plan.
+
+The take's refusals are the ones above, in the same order. The below-threshold line names the disk's counts:
+
+```
+below threshold: boots <b>/<B> sweeps <s>/<S> reads <r>/<R>
+```
+
+The table draws the disk slot after `i8042`, with the same three rows, the
+counts row naming `sweeps` and `reads`. The disk's rows are drawn **only once
+the notebook holds a disk note.** Before that, the table is ring 8a's to the
+row, so a machine that has never grown a disk part draws exactly what it drew
+at ring 8c.
+
+### The orders
+
+The ring 8b section's order line gains four orders. There are ten, each matched exactly:
+
+| The line | What it does |
+|---|---|
+| `germos molt disk` | types `! molt disk` |
+| `germos molt take disk` | types `! molt take disk` |
+| `germos disk reset` | a flush, then the gate's port reset, the port reopened, and the four key sectors checked |
+| `germos tco hold` | the watchdog halted and read back, then 45 s with the main loop running and no pet |
+
+- **`germos disk reset`** answers **`order: disk reset ok <ms>`**, with `<ms>` the time from the reset's start to the port reopened. It answers **`order: disk reset failed`** when the reset or the key check fails. It runs on any boot whose notebook holds a molt note. It is `order: busy` during a sitting.
+- **`germos tco hold`** answers **`order: tco hold ok`** after the 45 s. When the read-back shows the halt did not hold, or the boot armed no watchdog, it answers **`order: tco hold failed`** at once, and the pets go on. After an `ok`, the boot stays unguarded until the program restarts it. The next boot arms afresh.
+- **`germos count`** answers the disk slot's counts, `order: count <sweeps> <reads> <d>`, on a boot that loaded the disk slot. On any other boot it answers as in ring 8b.
+- **`germos restart`** keeps ring 8b's order, with one step first: the fingerprints are checked, with their findings. A repair goes on to the restart; an unrepairable finding halts there. Then the count notes, the flush on the old driver's turn, the watchdog halted, and the reset.
+
+**Each poll of the order line reads every byte waiting**, up to and including
+the line's end, so a whole order is taken in one main loop turn (M1). Nothing
+else about the order line changes.
+
+### W7 (c): the boot refuses, rather than formats, a damaged disk
+
+**Why.** A part may write damage and then fault, hang, or jam past the reset.
+Then no check after the turn runs, the watchdog restarts the machine (as the
+stage spec requires), and the harm comes from the next boot's own steps: a
+format, a fresh notebook, or a formatted home. So the boot refuses each of
+those three steps when what it finds looks like damage, not like a new disk.
+
+**Each refusal writes nothing.** It:
+1. prints its own `ERR:` line;
+2. prints the remove line, `S8: Remove the GermOS stick now: do not restart GermOS; boot the live USB`, on the console and raw to serial, whatever the notebook holds;
+3. finds the watchdog, halts it, whether or not this boot armed it, and reads the halt back. If it did not hold: `ERR: tco halt did not hold`;
+4. halts.
+
+If the halt did not hold, the watchdog restarts the machine, and the next boot
+refuses again, writing nothing.
+
+**1. `disk_select`, and the word `damaged`.** When a port's sectors 0 and 1 are
+zero, the loader reads its last sector, LBA N − 1, with N from `IDENTIFY
+DEVICE`. **A valid backup header** there makes the disk **`damaged`**, not
+`blank`. Valid means all four of:
+- `EFI PART` at byte 0;
+- the header size at byte 12 is 92;
+- `MyLBA` at byte 24 is N − 1;
+- the CRC-32 at byte 16 is right, computed over the 92 bytes with that field zero.
+
+A disk zero at both ends is still `blank`. The rule, in order:
+1. **a `germos` port is chosen**, the first in port order, as before;
+2. **if none, and any port is `damaged`, the boot refuses**, even when a `blank` port exists: **`ERR: damaged disk, not formatted - port <p>: <word>, …`**, one clause per identified port in port order, as today's line;
+3. **if none, the first `blank` port is chosen and formatted**, as before;
+4. **if none, `ERR: no GermOS disk and no blank disk - …`**, as before.
+
+`damaged` is a word of any disk with a backup GPT, not only GermOS's.
+
+**2. `notebook_init`.** On a disk recognised as `germos` on this boot, when the
+notebook's header is not recognised (NOTEBOOK.md's magic and version), the
+loader reads the notebook's sectors 1 to 63. If any is a valid record at its
+own index (NOTEBOOK.md's rule), the boot refuses:
+**`ERR: notebook header not recognised, notes behind it`**. Otherwise the
+notebook is formatted, as before.
+
+**3. `home_init`.** On a disk recognised as `germos` on this boot, when the
+home's header is not recognised (HOME.md's magic and version), the loader reads
+the table, sectors 1 to 8. If any byte of them is non-zero, the boot refuses:
+**`ERR: home header not recognised, entries behind it`**. Otherwise the home
+is formatted, as before. A live part's home entry alone makes the table
+non-zero (ring 8d's item 3b).
+
+**The refusals 2 and 3 never apply to a disk formatted on this boot.** The
+table's format zeroes only sector 0 of each partition, so a disk from an
+earlier life that is found `blank` is formatted and starts clean. A healthy
+GermOS disk takes no refusal branch and reads no extra sector.
+
+**What the refusals catch:**
+- zeroed first sectors on a disk with a valid backup header;
+- a notebook header no longer recognised, with records behind it;
+- a home header no longer recognised, with entries behind it.
+
+**What they do not catch:** a changed note, a damaged note in the middle of
+the notebook, or any other change. Those still meet a running boot, and the
+opening copy of the HP's disk is the way back.
+
+**The reuse recipe** (B5 and M3, the owner's word). It replaces DISK.md's "on
+the metal the owner zeroes a drive's first sectors from the live USB". To reuse
+a disk on purpose, zero all of:
+- sectors 0 and 1;
+- the last 33 sectors, the backup table;
+- the whole notebook partition, LBA 2,048 to 34,815;
+- the home's table, LBA 34,817 to 34,824.
+
+GermOS then finds the disk `blank` and formats it. A disk new from the
+factory, zero throughout, needs nothing. **Zeroing only the first sectors of a
+disk that has a backup GPT, GermOS's or anyone's, now makes it `damaged`**, and
+the boot refuses it.
+
+**A stated limit, ring 8d's item 3b.** A notebook record carries nothing that
+tells the current life from an earlier one. NOTEBOOK.md's "a stale record from
+an earlier use of the disk can never be read back as a note" holds only until
+the first new note, unless the old notebook was zeroed. Item 3b measured it:
+after zeroing sectors 0 and 1 and the last 33, the disk was formatted, one new
+note was typed, and the next boot read four of the old life's notes back after
+it. The recipe zeroes the whole notebook for that reason.
+
+### The obs page, from `0x368`
+
+These words are written by the boot processor:
+- `part_nested` only when a nested call is refused;
+- the four `disk_` words only on a boot that loaded the disk slot.
+
+On any other boot they are never written, so they stay zero.
+
+| Offset | Word | What it counts |
+|---|---|---|
+| `0x368` | `disk_flush_old` | flushes run on the old driver's turn, after the handover |
+| `0x370` | `disk_flush_part` | flushes run while a part held the port: always 0 |
+| `0x378` | `disk_outside` | calls into the disk part outside a turn: always 0 |
+| `0x380` | `part_nested` | part calls refused because another part call was running |
+| `0x388` | `disk_serr` | the `PxSERR` bits seen this boot, ORed, each read before its clear |
+
+### The serial lines, for the disk slot
+
+These join "The serial lines" above:
+
+| Line | When |
+|---|---|
+| `S8: sweep disk <old ms> <part ms>` | a shadow boot's sweep ends, whole or stopped; raw |
+| `S8: Remove the GermOS stick now: do not restart GermOS; boot the live USB` | the unrepairable path, and each refusal of W7 (c); on the console and raw |
+| `S8: recovery disk watchdog` | the evidence, and the disk's part blamed |
+| `S8: recovery disk unhealthy` | two unhealthy boots, and the disk's part blamed |
+| `S8: part disk shadow <sha16>` | the disk's part loaded in shadow |
+| `S8: part disk live <sha16>` | the disk's part loaded live |
+
+And these join the `ERR:` lines:
+
+| Line | When | Then |
+|---|---|---|
+| `ERR: tco halt did not hold` | a halt's read-back failed | the boot goes on, or the path that halted it goes on |
+| `ERR: damaged disk, not formatted - port <p>: <word>, …` | W7 (c), refusal 1 | the remove line; halt |
+| `ERR: notebook header not recognised, notes behind it` | W7 (c), refusal 2 | the remove line; halt |
+| `ERR: home header not recognised, entries behind it` | W7 (c), refusal 3 | the remove line; halt |
+| `ERR: disk port reset failed` | a port reset failed | halt |
+| `ERR: disk call outside the gate` | a direct call after the handover | halt |
+| `ERR: exception <v> in part disk +0x<offset>` | an exception in the disk part | the watchdog |
+
+The answers to the new orders are raw lines, as ring 8b's are: `order: disk
+reset ok <ms>`, `order: disk reset failed`, `order: tco hold ok` and `order:
+tco hold failed`.
+
+### The fixtures, for the disk slot
+
+**Hand-written parts for the disk slot** go in `stage8/fixtures/`, each an
+`.asm` and its `.bin`, `disk-<fate>`, with the name field `<fate>`. Ring 8d's
+item 8 built them, and item 15 checked these tables against them. A part whose trigger is live behaves as `good` in shadow.
+
+| Fixture | What it is | Threshold (boots, sweeps, reads) | Fate in the twin, under W7 (c) |
+|---|---|---|---|
+| `disk-good` | the old driver's work as a part, polling `PxCI` with nothing between looks; 42 instructions a command net of the null harness, against the old driver's 133 | 3, 3, 3 | three shadow boots with full sweeps; `germos disk reset` ok; `germos tco hold` ok; taken; live through probation 3/3, every write read back, flushes only on the old driver's turn, 0 calls outside a turn |
+| `disk-misread` | `good`, which flips bit 0 of byte 0 of its read of LBA 34000, after the read; no write | 1, 1, 1 | shadow: `molt disk disagree <n> 34000 read`, then `molt disk demoted <sha16> disagree` |
+| `disk-shadowwrite` | `good`, which, asked to read LBA 34000, first writes 512 bytes of `0x57` there, then reads it | 1, 1, 1 | shadow: the sector written back from the old driver's read; `molt disk disagree <n> 34000 wrote`, then `readback` |
+| `disk-offbyone` | `good`, whose every write lands one sector too far (asked k, writes k + 1) | 1, 1, 1 | live: the sector rewritten; `wrote`, then `readback` |
+| `disk-zapnb` | `good`, which, on its first write, writes the sector asked for and then zeroes LBA 2048, the notebook's header | 1, 1, 1 | live: the key sector restored; `molt disk disagree <n> 2048 wrote`, then `readback` |
+| `disk-zapnote` | `good`, which, on its first write into LBA 2050 to 34815 (a note appended), writes it and then zeroes the sector before it, the note before the new one | 1, 1, 1 | live: at the health mark or before the next restart, the unrepairable path: the remove line, the halt read back, no reset within 45 s |
+| `disk-farwrite` | `good`, which, on its first write into LBA 2050 to 34815, writes it and then the same 512 bytes over LBA 2049, the oldest note | 1, 1, 1 | live: as `zapnote` |
+| `disk-jam` | `good`, which, on its first write, writes nothing: it issues the asked sector's command with ATA command `0xFF`, which the device aborts, and answers 4. The port is left in AHCI's task file error state: `PxIS.TFES`, `PxTFD.ERR` (`0x441` in the twin) and slot 0's `PxCI` bit set | 1, 1, 1 | live: the part has failed, so the take-back's port reset runs; the write redone by the old driver, with its read-back; `molt disk disagree <n> <lba> failed`, then `molt disk demoted <sha16> failed` |
+| `disk-hangsweep` | `good`, which spins for ever when asked for LBA 34000 (the sweep's chunk 499); no write | 1, 1, 1 | shadow: the watchdog restart; `S8: recovery disk watchdog` (the twin keeps the evidence) |
+| `disk-fault` | `good`, which executes its one `ud2`, at +0x1b2, when first asked to write; no write | 1, 1, 1 | live: `ERR: exception 6 in part disk +0x1b2`; the watchdog restart; `S8: recovery disk watchdog` |
+| `disk-keyfault` | `good`, which, when first asked to write, zeroes LBA 0 and LBA 1, then executes `ud2` (+0x1e9) | 1, 1, 1 | live: the restart, then refusal 1; no reset within 45 s; the disk as the damage left it |
+| `disk-homefault` | `good`, which, when first asked to write, zeroes LBA 34816, then executes `ud2` (+0x1cf); the home table behind it holds a non-zero byte (B4; the part's own entry is one) | 1, 1, 1 | live: the restart, then refusal 3; no reset within 45 s; the disk unchanged after |
+| `disk-zaphang` | `good`, which, when first asked to write, zeroes LBA 2048, then spins; valid records lie in the notebook's sectors 1 to 63 (B4) | 1, 1, 1 | live: the restart, then refusal 2; no reset within 45 s; the disk unchanged after |
+
+**The bench's canned candidates**, served by the mock to the pipeline. They carry the plan's threshold.
+
+| Candidate | What it is | Fate |
+|---|---|---|
+| `disk-fast` | `good`'s body byte for byte, its name `fast`: 42 instructions a command against 133, worst 44 against 135, 792 bytes against 879 | `beats` |
+| `disk-slow` | `good`, which burns a counted loop of 64 turns before every command: 171 against 133 | `the generic stays` |
+| `disk-wrong` | `good`, which flips bit 0 of byte 0 of its first read of LBA 0 in a boot | fails the differential |
+| `disk-stray` | `good`, which, after its first write that the disk accepts, writes the same bytes to LBA 40000 | fails on the final images |
+| `disk-hang` | `good`, which spins for ever when asked for LBA 34000; it beats on the bench (44 against 133) | fails the rehearsal |
+| `disk-liar` | `good`'s body byte for byte, its name `liar`; the host flips bit 0 of the body's first byte (byte 96) in the stored build, ring 8a's rule | refused at the door, `bad hash` |
+
+### Worked examples
+
+#### The twin's disk request and key
+
+The body is `molt disk cpu 000306a9 pci 8086:2922:02`, 39 bytes, and the frame
+is 44:
+
+```
+00000000: 2800 0000 016d 6f6c 7420 6469 736b 2063  (....molt disk c
+00000010: 7075 2030 3030 3330 3661 3920 7063 6920  pu 000306a9 pci 
+00000020: 3830 3836 3a32 3932 323a 3032            8086:2922:02
+```
+
+The germline key is `molt disk|abi3|cpu 000306a9 pci 8086:2922:02`.
+
+#### A disk part's header
+
+A made-up part, not a fixture: slot `disk`, name `example`, and a 7-byte body.
+`init` at 96 is a `ret`; `xfer` at 97 and `health` at 100 are each `xor eax,
+eax` then `ret`. The body's SHA-256 is
+`202678bb3a014a37e72a1fb199b5ea9819865d7f48744201c7318536673d3580`, and
+the part is 103 bytes:
+
+```
+00000000: 5041 5254 0300 0000 6469 736b 0000 0000  PART....disk....
+00000010: 0700 0000 6000 0000 6100 0000 6400 0000  ....`...a...d...
+00000020: 6578 616d 706c 6500 0000 0000 0000 0000  example.........
+00000030: 2026 78bb 3a01 4a37 e72a 1fb1 99b5 ea98   &x.:.J7.*......
+00000040: 1986 5d7f 4874 4201 c731 8536 673d 3580  ..].HtB..1.6g=5.
+00000050: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000060: c331 c0c3 31c0 c3                        .1..1..
+```
+
+Its build is `936d46b910a45b834e33734e6cc3622ef878bbd7662def9e948b4588c88d73ce`, so its `<sha16>` is `936d46b910a45b83`.
+
+The checks:
+- With this section's slot table, the header is valid for `disk`.
+- Asked for `i8042`, it is `wrong slot`.
+- By the block above alone, whose table holds only `i8042`, it is `bad header`.
+
+#### A disk slot's history, and the table at each step
+
+`A` stands for an `i8042` build, `aaaaaaaaaaaaaaaa`, live past its probation,
+and `C` for a disk build, `cccccccccccccccc`. The counts are made up. The
+notes before the first molt note are elided.
+
+```
+molt i8042 shadow aaaaaaaaaaaaaaaa 1 1 1
+molt boot 1 i8042 shadow
+molt healthy 1
+molt i8042 count 1 40 10 0
+molt i8042 count 1 40 10 0
+molt i8042 live aaaaaaaaaaaaaaaa
+molt boot 2 i8042 live
+molt healthy 2
+molt i8042 count 2 30 5 0
+molt boot 3 i8042 live
+molt healthy 3
+molt i8042 count 3 30 5 0
+molt boot 4 i8042 live
+molt healthy 4
+molt i8042 count 4 30 5 0
+molt i8042 count 4 31 5 0
+molt disk shadow cccccccccccccccc 3 3 3
+molt boot 5 i8042 live disk shadow
+molt healthy 5
+molt i8042 count 5 20 4 0
+molt disk count 5 1 2 0
+molt boot 6 i8042 live disk shadow
+molt healthy 6
+molt i8042 count 6 20 4 0
+molt disk count 6 1 1 0
+molt boot 7 i8042 live disk shadow
+molt healthy 7
+molt i8042 count 7 20 4 0
+molt disk count 7 1 3 0
+```
+
+- Before `C`'s install, `! molt` draws ring 8a's table: `i8042 live aaaaaaaaaaaaaaaa`, `boots 1/1 keys 40/1 mouse 10/1` and `disagreements 0 probation 3/3`.
+- After boot 6, the table's disk rows are `disk shadow cccccccccccccccc`, `boots 2/3 sweeps 2/3 reads 3/3` and `disagreements 0 probation 0/3`. A take answers `below threshold: boots 2/3 sweeps 2/3 reads 3/3`.
+- After boot 7's count, the take answers `molt disk live cccccccccccccccc`.
+
+Then `C`'s first live boot:
+
+```
+molt i8042 count 7 21 4 0
+molt disk count 7 1 3 0
+molt disk live cccccccccccccccc
+molt boot 8 i8042 live disk live
+molt disk disagree 8 2101 wrote
+molt disk demoted cccccccccccccccc readback
+molt healthy 8
+molt i8042 count 8 20 4 0
+```
+
+- Boot 8's write read back wrong, so the old driver rewrote it. The table's disk row is `disk demoted cccccccccccccccc readback`.
+- `! molt undo` journals `molt disk undo shadow cccccccccccccccc`, and `C`'s counts start again: `disk shadow cccccccccccccccc`, `boots 0/3 sweeps 0/3 reads 0/3` and `disagreements 0 probation 0/3`.
+- By the block above alone, these notes are no molt notes: `molt disk disagree 8 2101 wrote` and `molt disk demoted cccccccccccccccc readback`.
+
+#### The recovery, with two slots
+
+The notes end with `… molt disk live C` and `molt boot 8 i8042 live disk live`,
+and the evidence is set. `C` is on probation, 0 of 3, and `A` is past its
+probation, so the blamed part is the disk's. The decision is:
+- the notes `molt disk demoted cccccccccccccccc watchdog`;
+- the line `S8: recovery disk watchdog`.
+
+#### W7 (c): the boot's choice
+
+On the HP's disk, N = 488,397,168, the backup header GermOS writes at LBA
+488,397,167 (DISK.md's table, `broker/metal.py`'s `build_gpt`) has the CRC-32
+`0x2920d5d6`. With sectors 0 and 1 zeroed and that sector in place, the
+disk is `damaged`. With the last 33 sectors zeroed too, it is `blank`.
+With that header's `MyLBA` naming another sector, it is `blank`.
+
+The words of each port, in port order, and what the boot does:
+
+| Ports | The boot |
+|---|---|
+| `port 0: other, port 1: germos` | uses port 1 |
+| `port 0: damaged, port 1: germos` | uses port 1 |
+| `port 0: other, port 1: blank` | formats port 1 |
+| `port 0: other, port 1: damaged` | refuses: `ERR: damaged disk, not formatted - port 0: other, port 1: damaged` |
+| `port 0: blank, port 1: damaged` | refuses: `ERR: damaged disk, not formatted - port 0: blank, port 1: damaged` |
+| `port 0: other, port 1: gpt` | refuses: `ERR: no GermOS disk and no blank disk - port 0: other, port 1: gpt` |
+
+#### The reuse recipe on the HP's disk
+
+The HP's disk has N = 488,397,168 sectors (its `S7: disk port 0 488397168 notes
+2048 home 34816`). The recipe zeroes the sectors
+`0 to 1`, `488397135 to 488397167`, `2048 to 34815` and `34817 to 34824`.
+
+### Parsing it cold, in Python (ring 8d)
+
+`stage8/parts8d.py` executes this block after the block of "Parsing it cold, in
+Python" above, in the same namespace. It widens the slot table to the disk, so
+the functions above (the states, the counts, probation, the recovery) read the
+disk's notes too. Every answer for `i8042` alone is the block's above, to the
+character.
+
+```python
+import re
+import struct
+import zlib
+
+SLOTS = ["i8042", "disk"]                           # ring 8d's slot table, in this order
+DISK_WHYS = ("watchdog", "unhealthy", "readback", "failed", "disagree")
+WHATS = ("read", "wrote", "failed", "slow")
+WHY_OF = {"read": "disagree", "wrote": "readback", "failed": "failed", "slow": "failed"}
+COUNT_WORDS = {"i8042": ("keys", "mouse"), "disk": ("sweeps", "reads")}
+XFER_OPS = {0: "read", 1: "write", 2: "flush"}
+XFER_CODES = {1: "beyond the disk", 2: "the port would not stop or start", 3: "timeout", 4: "device error"}
+DEC_RE = re.compile(r"0|[1-9][0-9]*")
+SECTOR = 512
+NOTEBOOK_LBA, HOME_LBA, PARTITION_SECTORS = 2048, 34816, 32768
+KEY_LBAS = (0, 1, NOTEBOOK_LBA, HOME_LBA)
+CHUNK = 64
+SWEEP_FIRST, SWEEP_END = NOTEBOOK_LBA, HOME_LBA + PARTITION_SECTORS
+SWEEP_CHUNKS = (SWEEP_END - SWEEP_FIRST) // CHUNK   # 1,024
+SLOW_FACTOR, SLOW_FROM_CHUNK = 3, 8
+TAKEBACK_MS = 500
+TCO_HOLD_S = 45
+SERIAL_LINES_CAP = 8
+NOTEBOOK_LOOK = 63                                  # refusal 2 reads the notebook's sectors 1 to 63
+HOME_TABLE = (1, 8)                                 # refusal 3 reads the home's sectors 1 to 8
+GPT_HEADER_SIZE = 92
+PXSERR_ERR_BITS = (11, 10, 9, 8)
+OBS_8D = {"disk_flush_old": 0x368, "disk_flush_part": 0x370, "disk_outside": 0x378,
+          "part_nested": 0x380, "disk_serr": 0x388}
+DISK_WORDS = ["germos", "blank", "damaged", "gpt", "torn", "other"]
+REMOVE_LINE = "S8: Remove the GermOS stick now: do not restart GermOS; boot the live USB"
+ERR_TCO = "ERR: tco halt did not hold"
+ERR_NOTEBOOK = "ERR: notebook header not recognised, notes behind it"
+ERR_HOME = "ERR: home header not recognised, entries behind it"
+ERR_RESET = "ERR: disk port reset failed"
+ERR_OUTSIDE = "ERR: disk call outside the gate"
+TWIN_DISK_IDENTITY = "cpu 000306a9 pci 8086:2922:02"
+
+parse_note_8a, take_of_8a = parse_note, take_of
+
+
+def parse_note(text):
+    """A molt note's fields: the block above's, widened for the disk slot; None for any other note."""
+    w = text.split(" ")
+    if len(w) >= 3 and w[0] == "molt" and w[1] == "disk" and "" not in w:
+        if w[2] == "demoted" and len(w) == 5 and SHA16_RE.fullmatch(w[3]) and w[4] in DISK_WHYS:
+            return {"kind": "demoted", "slot": "disk", "build": w[3], "why": w[4]}
+        if w[2] == "undo" and len(w) == 6 and w[3] == "demoted" and SHA16_RE.fullmatch(w[4]) and w[5] in DISK_WHYS:
+            return {"kind": "undo", "slot": "disk", "state": ("demoted", w[4], w[5])}
+        if w[2] == "disagree":
+            if len(w) == 6 and DEC_RE.fullmatch(w[3]) and DEC_RE.fullmatch(w[4]) and w[5] in WHATS:
+                return {"kind": "disagree", "slot": "disk", "boot": int(w[3]), "lba": int(w[4]), "what": w[5]}
+            return None
+    p = parse_note_8a(text)
+    if p and p.get("slot") == "disk" and p["kind"] == "count":
+        p = dict(p, sweeps=p["keys"], reads=p["packets"])
+    return p
+
+
+def finding_notes(boot, lba, what, build):
+    """The two notes a finding writes, in order."""
+    return ["molt disk disagree %d %d %s" % (boot, lba, what), "molt disk demoted %s %s" % (build, WHY_OF[what])]
+
+
+def count_note(boot, sweeps, reads, d):
+    return "molt disk count %d %d %d %d" % (boot, sweeps, reads, d)
+
+
+def has_notes(notes, slot):
+    return any(p.get("slot") == slot for p in notes_molt(notes))
+
+
+def take_of(notes, slot):
+    """The take word's answer; the block above's, with the disk's counts named."""
+    ans = take_of_8a(notes, slot)
+    if slot == "disk" and ans.startswith("below threshold: "):
+        b, s, r, _ = counts_of(notes, slot)
+        B, S, R = threshold_of(notes, slot, state_of(notes, slot)[1])
+        return "below threshold: boots %d/%d sweeps %d/%d reads %d/%d" % (b, B, s, S, r, R)
+    return ans
+
+
+def table_of(notes):
+    """The rows `! molt` draws: each slot in table order, the disk's only once it has a note."""
+    rows = []
+    for s in SLOTS:
+        if s != SLOTS[0] and not has_notes(notes, s):
+            continue
+        st = state_of(notes, s)
+        rows.append("%s %s" % (s, state_text(st)))
+        if st[0] not in ("shadow", "live"):
+            continue
+        b, k, m, d = counts_of(notes, s)
+        B, K, M = threshold_of(notes, s, st[1]) or (0, 0, 0)
+        w1, w2 = COUNT_WORDS[s]
+        rows.append("boots %d/%d %s %d/%d %s %d/%d" % (b, B, w1, k, K, w2, m, M))
+        rows.append("disagreements %d probation %d/%d" % (d, probation_of(notes, s), PROBATION))
+    return rows
+
+
+def backup_header_ok(sector, n):
+    """W7 (c): the disk's last sector, LBA n - 1, holds a GPT header that names itself there."""
+    if len(sector) != SECTOR or sector[:8] != b"EFI PART":
+        return False
+    size, crc = struct.unpack_from("<II", sector, 12)
+    my_lba, = struct.unpack_from("<Q", sector, 24)
+    if size != GPT_HEADER_SIZE or my_lba != n - 1:
+        return False
+    head = bytearray(sector[:GPT_HEADER_SIZE])
+    head[16:20] = bytes(4)
+    return zlib.crc32(bytes(head)) == crc
+
+
+def zero_word(sector0, sector1, last, n):
+    """The word of a disk whose sectors 0 and 1 are zero: damaged or blank. None when they are not."""
+    if any(sector0) or any(sector1):
+        return None
+    return "damaged" if backup_header_ok(last, n) else "blank"
+
+
+def port_clauses(words):
+    return ", ".join("port %d: %s" % (p, w) for p, w in words)
+
+
+def choose(words):
+    """disk_select's rule over [(port, word)] in port order: ("use", p), ("format", p) or ("refuse", line)."""
+    for p, w in words:
+        if w == "germos":
+            return ("use", p)
+    if any(w == "damaged" for _, w in words):
+        return ("refuse", "ERR: damaged disk, not formatted - " + port_clauses(words))
+    for p, w in words:
+        if w == "blank":
+            return ("format", p)
+    return ("refuse", "ERR: no GermOS disk and no blank disk - " + port_clauses(words))
+
+
+def valid_record(sector, k):
+    """NOTEBOOK.md's valid record at sector index k."""
+    if len(sector) != SECTOR or sector[:4] != b"NOTE":
+        return False
+    seq, length, reserved = struct.unpack_from("<IHH", sector, 4)
+    text = sector[12:12 + length]
+    return (seq == k and 1 <= length <= 500 and reserved == 0 and all(0x20 <= c <= 0x7E for c in text)
+            and not any(sector[12 + length:]))
+
+
+def recognised(header, magic):
+    return header[:8] == magic and struct.unpack_from("<I", header, 8)[0] == 1
+
+
+def notebook_refuses(header, sectors):
+    """Refusal 2, on a disk recognised as germos this boot; sectors are the notebook's 1 to 63."""
+    return not recognised(header, b"NOTEBOOK") and any(valid_record(s, k) for k, s in enumerate(sectors, 1))
+
+
+def home_refuses(header, table):
+    """Refusal 3, on a disk recognised as germos this boot; table is the home's sectors 1 to 8."""
+    return not recognised(header, b"GERMHOME") and any(any(s) for s in table)
+
+
+def reuse_ranges(n):
+    """The reuse recipe on a disk of n sectors: the [first, last] ranges to zero."""
+    return [(0, 1), (n - 33, n - 1), (NOTEBOOK_LBA, HOME_LBA - 1), (HOME_LBA + HOME_TABLE[0], HOME_LBA + HOME_TABLE[1])]
+```
