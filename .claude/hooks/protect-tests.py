@@ -352,6 +352,63 @@ PROTECTED = (
     "stage8/WITNESS.md",
     "stage8/test-8c.sh",
     "stage8/checkwitness.py",
+    # Ring 8d (stage8/plan-8d.md item 16): the disk's gate and its two checkers, the
+    # reader of the ring 8d block, the pre-registration, the disk bench (its guest, its
+    # judge and its TCG plugin, deviation 6), the rehearsal and its guest, and the
+    # nineteen disk fixtures. A bent bench or plugin is a bent verdict. Deliberately NOT
+    # frozen here: broker/molt.py, broker/claude_backend.py, broker/witness.py and
+    # stage8/hp-day.py (watched tools, items 19 to 21), stage8/dup8d.py (item 24),
+    # stage8/stage8.asm (the seed's half), stage8/copy8d.py, stage8/hp-copy.sh and
+    # stage8/hp-flash8d.sh (frozen after their own review, items 22 and 23), the two
+    # records, stage8/HP-8d.md, stage8/plan-8d.md and stage8/spec-8d.md (paperwork).
+    "stage8/test-8d.sh",
+    "stage8/checkmolt8d.py",
+    "stage8/checkhp8d.py",
+    "stage8/parts8d.py",
+    "plans/parts/disk.md",
+    "stage8/bench-disk.asm",
+    "stage8/bench-disk.c",
+    "stage8/bench-disk.py",
+    "stage8/rehearse8d.py",
+    "stage8/rehearse8d.asm",
+    "stage8/fixtures/disk-farwrite.asm",
+    "stage8/fixtures/disk-farwrite.bin",
+    "stage8/fixtures/disk-fast.asm",
+    "stage8/fixtures/disk-fast.bin",
+    "stage8/fixtures/disk-fault.asm",
+    "stage8/fixtures/disk-fault.bin",
+    "stage8/fixtures/disk-good.asm",
+    "stage8/fixtures/disk-good.bin",
+    "stage8/fixtures/disk-hang.asm",
+    "stage8/fixtures/disk-hang.bin",
+    "stage8/fixtures/disk-hangsweep.asm",
+    "stage8/fixtures/disk-hangsweep.bin",
+    "stage8/fixtures/disk-homefault.asm",
+    "stage8/fixtures/disk-homefault.bin",
+    "stage8/fixtures/disk-jam.asm",
+    "stage8/fixtures/disk-jam.bin",
+    "stage8/fixtures/disk-keyfault.asm",
+    "stage8/fixtures/disk-keyfault.bin",
+    "stage8/fixtures/disk-liar.asm",
+    "stage8/fixtures/disk-liar.bin",
+    "stage8/fixtures/disk-misread.asm",
+    "stage8/fixtures/disk-misread.bin",
+    "stage8/fixtures/disk-offbyone.asm",
+    "stage8/fixtures/disk-offbyone.bin",
+    "stage8/fixtures/disk-shadowwrite.asm",
+    "stage8/fixtures/disk-shadowwrite.bin",
+    "stage8/fixtures/disk-slow.asm",
+    "stage8/fixtures/disk-slow.bin",
+    "stage8/fixtures/disk-stray.asm",
+    "stage8/fixtures/disk-stray.bin",
+    "stage8/fixtures/disk-wrong.asm",
+    "stage8/fixtures/disk-wrong.bin",
+    "stage8/fixtures/disk-zaphang.asm",
+    "stage8/fixtures/disk-zaphang.bin",
+    "stage8/fixtures/disk-zapnb.asm",
+    "stage8/fixtures/disk-zapnb.bin",
+    "stage8/fixtures/disk-zapnote.asm",
+    "stage8/fixtures/disk-zapnote.bin",
     # 29 November 2026, the orchestrator's freeze (ORCHESTRATION.md): the builder
     # runs unattended now, so its own guards, the plan gate and the team's rules
     # are out of its reach. Only the orchestrator, outside this session, edits them.
