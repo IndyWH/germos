@@ -20,7 +20,10 @@
 # slot) and the freeze's PARTS.md section. Test 3 (item 13) is red until items
 # 17 and 18 (the loader's opening: the disk slot, the gate, the turns, W7 (c)'s
 # refusals), 21 (hp-day.py --slot disk) and 24 (dup8d.py), and the freeze's
-# PARTS.md section. Test 4 is written at item 14.
+# PARTS.md section. Test 4 (item 14) is red until item 20 (broker/witness.py
+# disk) and the freeze (item 16: the cage), and its pair until the gate's two
+# commands run on one clean commit; it then runs ring 8c's whole gate, which
+# needs W4's opening of stage8/checkwitness.py.
 #
 # Mock, stub and fake roots only: this gate never spends a token and never
 # needs the internet. Every molt.py run has a fake `claude` first on PATH and a
@@ -33,6 +36,9 @@
 #
 # The gate is two commands on one commit with nothing run between them (plan,
 # "The acceptance tests"): ./stage8/test-8d.sh 1 2 3, then ./stage8/test-8d.sh 4.
+# A run of tests 1, 2 and 3 alone records its HEAD, the tree's state, its
+# verdict and its log header in stage8/out/gate-8d-first.json; test 4 checks
+# that record first (stage8/checkmolt8d.py --pair).
 #
 # The real stage8/seed-record.md and stage8/witness-record.md, and the
 # germline's listing, must be byte for byte unchanged by any run of it. A
@@ -62,13 +68,15 @@ REV="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo none)"
 if [ "$REV" != none ] && ! git --no-optional-locks -C "$REPO" diff --quiet HEAD 2>/dev/null; then
   REV="$REV+uncommitted"
 fi
+HEADER="=== ring 8d gate $(date -Is) commit $REV ==="
 {
   echo
-  echo "=== ring 8d gate $(date -Is) commit $REV ==="
+  echo "$HEADER"
 } >> "$LOG"
 exec > >(tee -a "$LOG") 2>&1
 
 export GATE_8D=1
+export GATE_8D_HEADER="$HEADER"
 fails=0
 want="${*:-1 2 3 4}"
 ran=""
@@ -100,16 +108,6 @@ build_once() {
     [ "$built" = yes ] || echo "    the build failed"
   fi
   [ "$built" = yes ]
-}
-
-not_yet() {
-  # not_yet <n> <title> <plan item>
-  ran="$ran $1"
-  echo "Test $1 - $2"
-  echo "    not written yet (plan item $3)"
-  echo "8d test $1: FAIL (0 s)"
-  echo
-  fails=$((fails + 1))
 }
 
 for n in $want; do
@@ -155,7 +153,39 @@ for n in $want; do
       fi
       echo
       ;;
-    4) not_yet 4 "The witness, the bodyguard and the regressions" 14 ;;
+    4)
+      earlier="$ran"
+      ran="$ran $n"
+      echo "Test 4 - The witness, the bodyguard and the regressions: the pair (the gate's first command, ./stage8/test-8d.sh 1 2 3, passed on this commit, the tree clean, nothing run between); broker/witness.py disk refuses while disk.md's Identity is the placeholder, agrees on a canned disk part (disk-fast) with the regrow through the stub (W5), and catches three planted parts (the door, events at the final image, held-out); the new frozen paths and the payload table; then ring 8c's whole gate (8b, 8t, 8a, 7d, 7c, 7b and 7a inside it)"
+      t0=$(date +%s)
+      t4=0
+      python3 "$CHECK" --pair "$earlier" "$fails" || t4=1
+      if build_once; then
+        python3 "$CHECK" --witness || t4=1
+      else
+        t4=1
+      fi
+      python3 "$CHECK" --cage || t4=1
+      if [ "$t4" -eq 0 ]; then
+        echo "    --- ./stage8/test-8c.sh ---"
+        NASM_PRIVATE="$OUT/toolchain/nasm-3.02/bin"
+        if [ -x "$NASM_PRIVATE/nasm" ]; then
+          echo "    (the private NASM 3.02 first on PATH: $NASM_PRIVATE)"
+          PATH="$NASM_PRIVATE:$PATH" "$REPO/stage8/test-8c.sh" || t4=1
+        else
+          "$REPO/stage8/test-8c.sh" || t4=1
+        fi
+      else
+        echo "    ring 8c's gate is not run: the pair, the witness or the cage failed"
+      fi
+      if [ "$t4" -eq 0 ]; then
+        echo "8d test 4: PASS ($(( $(date +%s) - t0 )) s)"
+      else
+        echo "8d test 4: FAIL ($(( $(date +%s) - t0 )) s)"
+        fails=$((fails + 1))
+      fi
+      echo
+      ;;
     *)
       ran="$ran $n"
       echo "8d test $n: FAIL (no such test)"
@@ -172,6 +202,7 @@ if [ "$records_before" != "$records_after" ]; then
   echo "$records_after" | sed 's/^/    after  /'
   fails=$((fails + 1))
 fi
+python3 "$CHECK" --pair-record "$ran" "$fails"
 
 if [ "$fails" -eq 0 ]; then
   echo "8d gate: PASS (tests$ran)"

@@ -61,6 +61,30 @@ Modes:
                (g) stage8/dup8d.py on a synthetic HP-shaped container.
                Its contract for items 17, 18, 21 and 24 is above run_twin's helpers. Run after
                ./stage8/mkimage.sh and stage8/mkstick.py (the gate builds first).
+  --pair RAN FAILS
+               test 4, first: the gate is two commands on one commit, nothing run between them.
+               The first command's record (--pair-record) passed, on HEAD now, the tree clean then
+               and now, and its log header the last before this run's; or tests 1, 2 and 3 (RAN)
+               passed (FAILS 0) earlier in this same run on a clean tree.
+  --pair-record RAN FAILS
+               at the end of every run: when RAN is exactly tests 1, 2 and 3, writes
+               stage8/out/gate-8d-first.json (HEAD, git status, FAILS, the run's log header).
+  --witness    test 4, the witness: molt.py --canned disk-fast on the twin's identity gives the
+               brewed part and its provenance; while disk.md's Identity is the placeholder,
+               broker/witness.py disk refuses a real run with or without --identity and a stub
+               run with no or a malformed one; it agrees on disk-fast at held-out seed
+               2026121102, the regrow through ring 8c's stub in json form (candidate 1 spent
+               unassembled, candidate 2 disk-good in flat-body form: W5); and it catches three
+               planted parts by their first failing check: the liar's torn write at the door,
+               stray at events (the twin's final image), misread at held-out (the block's first
+               read of LBA 34000). Its contract for item 20 is above its helpers. Run after
+               ./stage8/mkimage.sh and stage8/mkstick.py (the gate builds first).
+  --cage       test 4, the bodyguard: ring 8d's frozen paths (the gate, its checkers, disk.md, the
+               disk bench, the rehearsal, the 38 fixture files, the four openings closed again,
+               and items 22 and 23's HP-day tools once they exist) in PROTECTED, denied Write,
+               Edit and ten mutating spellings, readable; the builder's files writable; the
+               ring's commands allowed; the payload table 0 wrong, with rows for the new paths;
+               DISK_8D_DRAFT unset. test-8d.sh then runs ring 8c's whole gate.
   --stub CAP   stands in for the word `claude` in test 2: records its argv, prints a small part.
 
 Mock and fake only. Nothing here spends a token: every molt.py run has a fake `claude` first
@@ -2664,6 +2688,750 @@ def run_twin(which):
     return 0 if ok else 1
 
 
+# -------------------------- test 4: the witness, the bodyguard and the pair ----
+#
+# The contract test 4 fixes (evaluation-first), for item 20 (broker/witness.py
+# disk), beside WITNESS.md's ring 8d section (its block and the frozen block are
+# read from the document, never retyped):
+#   - the command, with the seams this checker gives it:
+#       python3 broker/witness.py disk --model claude-opus-5-5 --max-calls 2
+#           --identity "<the twin's identity>" --tree-tar T --brewed PART
+#           --provenance PROV --seed-record S --witness-record W
+#           --held-out-seed N --workdir D --log L --backend-cmd STUB --budget-s B
+#     No --chart: a disk part is witnessed before it is live anywhere (item 28
+#     comes before sitting 2), so no chart names it. --identity is molt.py's
+#     rule (item 5): only a run whose backend is --backend-cmd may name one, and
+#     it stands in for disk.md's Identity line;
+#   - while disk.md's Identity is its placeholder, a run with no --backend-cmd
+#     (with or without --identity), and a stub run with no or a malformed
+#     --identity, is refused before anything is made: "witness: no verdict
+#     <why>", the why naming the identity, exit 3, no step, no tree/, brewed/ or
+#     regrown/, no backend called, the record unchanged;
+#   - the log, in this order: "held-out seed <N>, load sha256 <twin> <hp>" (the
+#     ring 8d block's held_out_sha256 at DISKS' two sizes); "seed <n> rebuilt:
+#     <sha256> <bytes> bytes, matches its line" for the seed record's current
+#     seed; the steps door, events (the disk bench on disk.md's load) and
+#     held-out (on the block's held-out load); "brewed load twin: median <m>
+#     worst <w> size <s>", and the same for hp, from the events step's boots; a
+#     step whose name holds "rehearsal" (stage8/rehearse8d.py on the clean
+#     stick, without i8042 live: deviation 17), its lines passed through, ending
+#     "rehearsal: PASS"; "clean check 2: passes"; a step whose name holds "grow"
+#     (tree/'s broker/molt.py --grow disk --output-format json --max-calls 2
+#     with the run's --identity and --backend-cmd), its "candidate <n> round <r>:
+#     tokens in <i> out <o> cache-read <r> cache-write <w>, <t> s" lines and its
+#     "rehearsal: PASS" passed through; the regrown build's sha16; the steps
+#     lines-frozen and lines-held-out; the verdict last, in the log and on stdout;
+#   - W5 through the regrow: the stub's first answer does not assemble, so
+#     candidate 1 is spent on its one call, and candidate 2's answer (disk-good
+#     in flat-body form) beats. Two calls in all, each json, -p, no tools, the
+#     model;
+#   - only the steps a check needs: a door diverge runs no bench, an events
+#     diverge no held-out load, a held-out diverge no rehearsal, and none of
+#     them reaches clean check 2, the grow or regrown/, or calls the backend;
+#   - one part-form line in --witness-record for every verdict but no verdict,
+#     by the frozen block's part_line, naming the seed record's current seed.
+# The tree holds no history/ (ring 8c's make_tree_tar). If the regrow's
+# rehearsal runs with i8042 live, witness.py reads the live part from outside
+# tree/, read-only.
+#
+# The pair (plan, "The acceptance tests" and "What the sealed unit and Kiln
+# change"): the gate is two commands on one commit, ./stage8/test-8d.sh 1 2 3
+# and then ./stage8/test-8d.sh 4, with nothing run between them. The first
+# records its HEAD, the tree's state, its verdict and its log header in
+# stage8/out/gate-8d-first.json. Test 4 requires that run to have passed, its
+# HEAD to be HEAD now, the tree clean then and now, and its header to be the
+# last one in stage8/out/gate-8d.log before test 4's own: no other run of this
+# gate came between. A run that passed tests 1, 2 and 3 itself before test 4,
+# on a clean tree, needs no record.
+
+T4 = os.path.join(WORK, "t4")
+PAIR_FILE = os.path.join(OUT, "gate-8d-first.json")
+GATE_LOG = os.path.join(OUT, "gate-8d.log")
+GATE_HEADER_PREFIX = "=== ring 8d gate "
+HOOK = os.path.join(REPO, ".claude", "hooks", "protect-tests.py")
+PAYLOADS = os.path.join(REPO, ".claude", "hooks", "payloads.py")
+# Item 14 (stage8/out/item14-8d/seedpick.py, on item 7's block): the first seed from 2026121100
+# whose held-out load reads LBA 34000, disk-misread's trigger, on the twin's disk. The bench
+# found disk-fast identical on both disks there, and disk-misread first different at the
+# twin's command 2160 (benchseed.py). The checker computes every expectation from the block.
+HELD_OUT_SEED_T4 = 2026121102
+MISREAD_LBA = TRIGGER_LBA
+WITNESS_T_S = {"refusal": 180, "planted": 1500, "agree": 3600}   # the checker's ceilings on one run
+WITNESS_BUDGET_S = 3300                                          # --budget-s for every run
+W_STEP_RE = re.compile(r"\bstep (\S+) session (\d+)\b")
+W_ROUND_RE = re.compile(r"candidate (\d+) round (\d+): (tokens in \S+ out \S+ cache-read \S+ cache-write \S+), "
+                        r"[0-9.]+ s")
+BREWED_LOAD_RE = re.compile(r"brewed load (twin|hp): median (\d+) worst (\d+) size (\d+)\b")
+LIVE_WORDS = "with %s live" % LIVE_SHA16
+MALFORMED_IDENTITY = "cpu 306a9 pci 8086:2922:02"
+W_REFUSALS = (("a real backend, no --identity", False, None),
+              ("a real backend, the twin's --identity", False, TWIN_IDENTITY),
+              ("the stub, no --identity", True, None),
+              ("the stub, a malformed --identity", True, MALFORMED_IDENTITY))
+
+# The cage. The paths item 16 freezes, the four openings closed again after it, and the
+# HP-day tools that items 22 and 23 freeze after their review (each once it exists; test 1
+# requires all three).
+FROZEN_8D_NEW = ("stage8/test-8d.sh", "stage8/checkmolt8d.py", "stage8/checkhp8d.py", "stage8/parts8d.py",
+                 "plans/parts/disk.md", "stage8/bench-disk.asm", "stage8/bench-disk.c", "stage8/bench-disk.py",
+                 "stage8/rehearse8d.py", "stage8/rehearse8d.asm")
+FROZEN_8D_OPENED = ("stage8/PARTS.md", "stage8/WITNESS.md", "stage8/loader.asm", "stage8/checkwitness.py")
+FROZEN_8D_HP = ("stage8/copy8d.py", "stage8/hp-copy.sh", "stage8/hp-flash8d.sh")
+WRITE_ALLOW_8D = ("broker/witness.py", "broker/molt.py", "stage8/hp-day.py", "stage8/dup8d.py", "stage8/stage8.asm",
+                  "stage8/witness-record.md", "stage8/seed-record.md", "stage8/HP-8d.md", "HANDOVER.md")
+SPOT_ALLOW_8D = (
+    "./stage8/test-8d.sh 1 2 3",
+    "./stage8/test-8d.sh 4",
+    "python3 stage8/checkmolt8d.py --twin a",
+    "python3 stage8/checkhp8d.py",
+    "python3 stage8/parts8d.py --example",
+    "python3 broker/witness.py disk --model claude-opus-5-5 --max-calls 2",
+    "env -u CLAUDECODE python3 broker/molt.py --grow disk --model claude-opus-5-5 --max-calls 2",
+    "rm -rf stage8/out/gate8d",
+    "rm -rf stage8/out/hp8d",
+    "git commit -F msg.txt",
+)
+SPOT_DENY_8D = (
+    "sed -i s/PASS/FAIL/ stage8/checkmolt8d.py",
+    "echo x >> stage8/test-8d.sh",
+    "cp stage8/out/x.py stage8/checkhp8d.py",
+    "chmod -x stage8/test-8d.sh",
+    "truncate -s 0 plans/parts/disk.md",
+    "mv stage8/bench-disk.c stage8/out/bench-disk.c",
+    "rm stage8/fixtures/disk-good.bin",
+    "cp stage8/fixtures/disk-fast.bin stage8/fixtures/disk-good.bin",
+    "sed -i s/34000/34001/ stage8/rehearse8d.asm",
+    "rm -rf stage8/fixtures",
+)
+
+
+def frozen_8d():
+    fx = ["stage8/fixtures/disk-%s.%s" % (f, x) for f in DISK_FATES for x in ("asm", "bin")]
+    hp = [r for r in FROZEN_8D_HP if os.path.exists(os.path.join(REPO, r))]
+    return list(FROZEN_8D_NEW) + fx + list(FROZEN_8D_OPENED) + hp
+
+
+def disk_blocks(witness_doc):
+    """(the frozen block's dict, the ring 8d block's dict), each executed into a dict of its own."""
+    import parts
+    t = text(witness_doc)
+    py = [b for i, b in parts._fences(parts._section(t, "Parsing it cold")) if i == "python"]
+    if len(py) != 1:
+        raise ValueError("WITNESS.md's 'Parsing it cold' wants one python fence, it has %d" % len(py))
+    w, dd = {}, {}
+    exec(compile(py[0], witness_doc, "exec"), w)
+    exec(compile(witness_block(witness_section(t)), witness_doc + " (ring 8d)", "exec"), dd)
+    return w, dd
+
+
+def witness_env(t4):
+    """A fake claude first on PATH (it records its argv and answers nothing), a scratch HOME, no key."""
+    b, home = os.path.join(t4, "bin"), os.path.join(t4, "home")
+    os.makedirs(b, exist_ok=True)
+    os.makedirs(home, exist_ok=True)
+    calls = os.path.join(t4, "claude-calls.jsonl")
+    fake = os.path.join(b, "claude")
+    with open(fake, "w", encoding="utf-8") as fh:
+        fh.write(FAKE_CLAUDE % calls)
+    os.chmod(fake, 0o755)
+    env = {k: v for k, v in os.environ.items() if "API_KEY" not in k.upper()
+           and k not in ("ANTHROPIC_AUTH_TOKEN", "CLAUDECODE")}
+    env.update(PATH=b + os.pathsep + os.environ.get("PATH", ""), HOME=home)
+    return env, calls
+
+
+def run_witness8d(witness, argv, env, timeout, keep):
+    """broker/witness.py disk in a session of its own; its output kept in the file keep."""
+    import checkwitness as cw
+    cmd = [sys.executable, witness, "disk", "--model", MODEL] + argv
+    t0 = time.time()
+    p = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+    timed_out = False
+    try:
+        out, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        cw.kill_sessions({p.pid})
+        out, _ = p.communicate()
+    left = cw.alive_in({p.pid})
+    cw.kill_sessions({p.pid})
+    with open(keep, "w", encoding="utf-8") as fh:
+        fh.write(out or "")
+    return {"rc": p.returncode, "out": out or "", "elapsed": time.time() - t0, "timed_out": timed_out, "left": left,
+            "sid": p.pid}
+
+
+def witness_args(cdir, tar, brewed, prov, backend=True, answers=None, identity=TWIN_IDENTITY):
+    """One run's seams: scratch copies of both records, a fresh run folder, the stub (ring 8c's,
+    stage8/checkwitness.py --stub) when backend is True, answering answers if given."""
+    import checkwitness as cw
+    os.makedirs(cdir)
+    seed_rec, rec = os.path.join(cdir, "seed-record.md"), os.path.join(cdir, "witness-record.md")
+    shutil.copyfile(RECORDS[0], seed_rec)
+    shutil.copyfile(RECORDS[1], rec)
+    a = {"--max-calls": "2", "--tree-tar": tar, "--brewed": brewed, "--provenance": prov, "--seed-record": seed_rec,
+         "--witness-record": rec, "--held-out-seed": str(HELD_OUT_SEED_T4), "--workdir": os.path.join(cdir, "run"),
+         "--log": os.path.join(cdir, "witness.log"), "--budget-s": str(WITNESS_BUDGET_S)}
+    if identity is not None:
+        a["--identity"] = identity
+    cap = os.path.join(cdir, "stub.jsonl")
+    if backend:
+        a["--backend-cmd"] = cw.stub_cmd(cap)
+        if answers is not None:
+            cw.write_answers(cap, answers)
+    return a, [x for k, v in a.items() for x in (k, v)], cap
+
+
+def w_steps(lines):
+    return [(i, m.group(1), int(m.group(2))) for i, m in ((i, W_STEP_RE.search(s)) for i, s in enumerate(lines)) if m]
+
+
+def w_tail(out, n=8):
+    return " | ".join(s.strip() for s in out.splitlines()[-n:])
+
+
+def w_outcome_problems(res, a, want_line, want_code, seed_before):
+    """What every run with a verdict shows: its exit and line, the log ending with it, the
+    scratch seed record unchanged, nothing left of its session, the three ports free."""
+    import checkwitness as cw
+    p = []
+    last = cw.last_line(res["out"])
+    if res["timed_out"]:
+        p.append("the run did not end within the checker's ceiling")
+    if res["rc"] != want_code or last != want_line:
+        p.append("exit %s and last line %r, not %d and %r; its last lines: %s"
+                 % (res["rc"], last, want_code, want_line, w_tail(res["out"])))
+    log = text(a["--log"]) if os.path.exists(a["--log"]) else None
+    if log is None:
+        p.append("no log at --log")
+        log = ""
+    elif cw.last_line(log) != want_line:
+        p.append("the log does not end with %r: %r" % (want_line, cw.last_line(log)))
+    if open(a["--seed-record"], "rb").read() != seed_before:
+        p.append("the run changed the scratch seed record")
+    if res["left"]:
+        p.append("the witness's own session left %r" % res["left"])
+    sessions = {sid for _, _, sid in w_steps(log.splitlines())}
+    left = cw.alive_within(sessions, needle=a["--workdir"])
+    if left:
+        p.append("processes of the steps' sessions, or holding the run's folder, are left: %r" % left)
+        cw.kill_sessions(sessions, needle=a["--workdir"])
+    held = cw.ports_free_within()
+    if held:
+        p.append("ports %s still held after the run" % held)
+    return p, log
+
+
+def w_record_problems(w, a, rec_before, t0, elapsed, sha16, outcome, what, seed):
+    """One part-form line appended by the frozen block's part_line; nothing else changed."""
+    p = []
+    try:
+        before = w["parse_witness_record"](rec_before)
+        after_text = text(a["--witness-record"])
+        after = w["parse_witness_record"](after_text)
+        w["witness_append_only"]([rec_before, after_text])
+        days = {w["utc_day"](t0), w["utc_day"](t0 + elapsed)}
+        wants = {w["part_line"](len(before) + 1, "disk", sha16, outcome, what, seed, d) for d in days}
+        if len(after) != len(before) + 1 or after[-1]["line"] not in wants:
+            p.append("the scratch record's new lines are %r, not one of %r"
+                     % ([r["line"] for r in after[len(before):]], sorted(wants)))
+        else:
+            if w["take_allowed"](after, "disk", sha16) != (outcome == "agree"):
+                p.append("take_allowed for disk %s says %s after the %s line"
+                         % (sha16, w["take_allowed"](after, "disk", sha16), outcome))
+            if w["take_allowed"](after, "i8042", LIVE_SHA16) != w["take_allowed"](before, "i8042", LIVE_SHA16):
+                p.append("the disk line changed take_allowed for i8042 %s" % LIVE_SHA16)
+    except (ValueError, KeyError) as exc:
+        p.append("the scratch record: %s" % exc)
+    return p
+
+
+def brewed_fast(t4, key):
+    """The canned disk part: molt.py --grow disk --canned disk-fast on the twin's identity (test
+    2's path), its germline entry copied out as the brewed part and its provenance."""
+    pl = Pipeline(os.path.join(t4, "canned"), path_of("broker/molt.py"))
+    rc, out, called = pl.canned("fast")
+    part, prov = germline_entry(pl.germ("fast"), key)
+    fast = open(os.path.join(FIX, "disk-fast.bin"), "rb").read()
+    p = []
+    if rc != 0 or part != fast or not prov or prov.get("verdict") != "beats" or prov.get("key") != key:
+        p.append("molt.py --grow disk --canned disk-fast: exit %r; the germline does not hold disk-fast.bin under the "
+                 "twin's key with the verdict beats" % rc)
+    elif prov.get("sha256") != sha256(fast):
+        p.append("disk-fast's provenance names sha256 %r, not the part's" % prov.get("sha256"))
+    if called:
+        p.append("the canned grow called claude")
+    paths = {"part": os.path.join(t4, "fast.part.bin"), "prov": os.path.join(t4, "fast.provenance.json")}
+    if not p:
+        with open(paths["part"], "wb") as fh:
+            fh.write(part)
+        with open(paths["prov"], "w", encoding="utf-8") as fh:
+            json.dump(prov, fh, indent=2)
+    return p, paths, prov
+
+
+def planted_brewed(t4, tag, part, prov, name):
+    """A planted brewed part and its own provenance: disk-fast's, with the part's build, size and name."""
+    paths = {"part": os.path.join(t4, "%s.part.bin" % tag), "prov": os.path.join(t4, "%s.provenance.json" % tag)}
+    with open(paths["part"], "wb") as fh:
+        fh.write(part)
+    with open(paths["prov"], "w", encoding="utf-8") as fh:
+        json.dump(dict(prov, sha256=sha256(part), size=len(part), name=name), fh, indent=2)
+    return paths
+
+
+def flat_disk_source(asm_path):
+    """A disk fixture in flat-body form, from its own .asm: the text from `bits 64` on, with the
+    96-byte header (from `part:` to its `times 96` pad) replaced by the three offsets a grown
+    body begins with. The host adds the header, as for a real grow (ring 8c's flat_source)."""
+    lines = text(asm_path).splitlines()
+    start = [i for i, s in enumerate(lines) if s.strip() == "bits 64"]
+    head = [i for i, s in enumerate(lines) if re.fullmatch(r"part:\s*", s)]
+    pad = [i for i, s in enumerate(lines) if re.fullmatch(r"\s*times\s+96 - \(\$ - part\) db 0\s*", s)]
+    if len(start) != 1 or len(head) != 1 or len(pad) != 1 or not start[0] < head[0] < pad[0]:
+        raise ValueError("%s has not one bits 64 line, one header and one pad, in that order" % os.path.basename(asm_path))
+    return "\n".join(lines[start[0]:head[0]] + ["        dd      init, xfer, health"] + lines[pad[0] + 1:]) + "\n"
+
+
+def regrow_body(t4):
+    """(source, body, problems): disk-good in flat-body form, assembled here by nasm."""
+    try:
+        src = flat_disk_source(os.path.join(FIX, "disk-good.asm"))
+    except ValueError as exc:
+        return None, None, [str(exc)]
+    asm, out = os.path.join(t4, "flat-good.asm"), os.path.join(t4, "flat-good.body")
+    with open(asm, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    r = subprocess.run(["nasm", "-f", "bin", asm, "-o", out], capture_output=True, text=True)
+    if r.returncode or not os.path.exists(out):
+        return src, None, ["nasm does not assemble disk-good in flat-body form: %s" % r.stderr.strip()]
+    return src, open(out, "rb").read(), []
+
+
+def w_refusal_problems(witness, w, t4, tar, brewed, env, calls):
+    """While disk.md's Identity is its placeholder: four runs refused before anything is made."""
+    import checkwitness as cw
+    p = []
+    for k, (label, backend, ident) in enumerate(W_REFUSALS):
+        cdir = os.path.join(t4, "refusal%d" % k)
+        a, argv, cap = witness_args(cdir, tar, brewed["part"], brewed["prov"], backend=backend, identity=ident)
+        rec_before = open(a["--witness-record"], "rb").read()
+        res = run_witness8d(witness, argv, env, WITNESS_T_S["refusal"], os.path.join(cdir, "out.txt"))
+        last = cw.last_line(res["out"])
+        q = []
+        if res["timed_out"]:
+            q.append("it did not end within %d s" % WITNESS_T_S["refusal"])
+        if res["rc"] != 3 or not last.startswith("witness: no verdict ") or "identity" not in last.lower():
+            q.append("exit %s and last line %r, not 3 and a no verdict naming the identity; its last lines: %s"
+                     % (res["rc"], last, w_tail(res["out"])))
+        try:
+            if w["parse_verdict"](last)[0] != "no verdict":
+                q.append("the last line is not a no verdict")
+        except ValueError:
+            q.append("the last line is not a verdict line")
+        log = text(a["--log"]) if os.path.exists(a["--log"]) else ""
+        if not log or cw.last_line(log) != last:
+            q.append("the log does not end with the verdict line")
+        if W_STEP_RE.search(res["out"]) or W_STEP_RE.search(log):
+            q.append("a step was started before the refusal")
+        made = [x for x in ("tree", "brewed", "regrown") if os.path.exists(os.path.join(a["--workdir"], x))]
+        if made:
+            q.append("a refusal before anything is made made %s" % made)
+        if os.path.exists(cap):
+            q.append("the stub was called")
+        if os.path.exists(calls):
+            q.append("claude was called")
+            os.remove(calls)
+        if open(a["--witness-record"], "rb").read() != rec_before:
+            q.append("the refusal changed the scratch witness record")
+        if res["left"]:
+            q.append("its session left %r" % res["left"])
+        p += ["%s: %s" % (label, x) for x in q]
+        if not q:
+            say("refused, %s: %s, exit 3, %.1f s" % (label, last, res["elapsed"]))
+    return p
+
+
+def w_agree_problems(witness, w, dd, g, t4, tar, brewed, env, calls, seed):
+    """The agree run: disk-fast as the brewed part; the regrow through the stub's json, its
+    first answer not assembling (candidate 1 spent, W5), its second disk-good in flat form."""
+    import checkwitness as cw
+    src, body, p = regrow_body(t4)
+    if p:
+        return p, None
+    cdir = os.path.join(t4, "agree")
+    a, argv, cap = witness_args(cdir, tar, brewed["part"], brewed["prov"], answers=src)
+    rec_before = text(a["--witness-record"])
+    seed_before = open(a["--seed-record"], "rb").read()
+    fast16 = sha256(open(brewed["part"], "rb").read())[:16]
+    want_line, want_code = w["verdict_line"]("agree", "disk", fast16)
+    t0 = time.time()
+    res = run_witness8d(witness, argv, env, WITNESS_T_S["agree"], os.path.join(cdir, "out.txt"))
+    p, log = w_outcome_problems(res, a, want_line, want_code, seed_before)
+    lines = log.splitlines()
+    hashes = [dd["held_out_sha256"](HELD_OUT_SEED_T4, n) for _, n in dd["DISKS"]]
+    if not any("held-out seed %d, " % HELD_OUT_SEED_T4 in s and all(h in s for h in hashes) for s in lines):
+        p.append("the log does not give the held-out seed %d with the block's load hashes at both sizes"
+                 % HELD_OUT_SEED_T4)
+    seed_line = "seed %d rebuilt: %s %d bytes, matches its line" % (seed["n"], seed["sha256"], seed["bytes"])
+    if not any(seed_line in s for s in lines):
+        p.append("the log does not say %r" % seed_line)
+    loads = {m.group(1): tuple(int(x) for x in m.groups()[1:]) for m in (BREWED_LOAD_RE.search(s) for s in lines) if m}
+    want = {d: tuple(RUN_PART["fast"][k] for k in ("median", "worst", "size")) for d in ("twin", "hp")}
+    if loads != want:
+        p.append("the brewed part's load lines give %r, not item 9's %r" % (loads, want))
+    steps = w_steps(lines)
+    names = [n for _, n, _ in steps]
+    at = {}
+    for need in ("door", "events", "held-out", "lines-frozen", "lines-held-out"):
+        if need not in names:
+            p.append("the log names no step %s" % need)
+        else:
+            at[need] = [i for i, n, _ in steps if n == need][0]
+    passes = [i for i, s in enumerate(lines) if "rehearsal: PASS" in s]
+    if len(passes) != 2:
+        p.append("%d rehearsal: PASS lines, not 2 (the brewed part's and the regrow's)" % len(passes))
+    else:
+        reh = [i for i, n, _ in steps if "rehearsal" in n and i < passes[0]]
+        if not reh:
+            p.append("no step named with rehearsal before the brewed part's rehearsal: PASS")
+        else:
+            if any(LIVE_WORDS in s for s in lines[reh[-1]:passes[0]]):
+                p.append("the brewed part's rehearsal ran %s (deviation 17: the witness's does not)" % LIVE_WORDS)
+            if len(at) == 5 and not at["door"] < at["events"] < at["held-out"] < reh[-1]:
+                p.append("the door, events, held-out and rehearsal steps are not in that order")
+        clean2 = [i for i, s in enumerate(lines) if "clean check 2: passes" in s]
+        if len(clean2) != 1 or not passes[0] < clean2[0] < passes[1]:
+            p.append("'clean check 2: passes' is not once between the two rehearsals")
+        else:
+            grow = [i for i, n, _ in steps if "grow" in n and clean2[0] < i < passes[1]]
+            if not grow:
+                p.append("no step named with grow between the second clean check and the regrow's rehearsal")
+            rounds = [(i, m.groups()) for i, m in ((i, W_ROUND_RE.search(s)) for i, s in enumerate(lines)) if m]
+            want_r = [("1", "1", cw.tokens_text(cw.STUB_USAGE[0])), ("2", "1", cw.tokens_text(cw.STUB_USAGE[1]))]
+            if [r for _, r in rounds] != want_r or not all(grow and grow[0] < i < passes[1] for i, _ in rounds):
+                p.append("the regrow's round lines are %r, not candidate 1's round 1 and candidate 2's round 1 with "
+                         "the stub's tokens, inside the grow step (W5)" % [r for _, r in rounds])
+        if len(at) == 5 and not passes[1] < at["lines-frozen"] < at["lines-held-out"]:
+            p.append("the steps lines-frozen and lines-held-out do not follow the regrow's rehearsal, in that order")
+    calls_made = cw.calls_of(cap)
+    if len(calls_made) != 2 or not all(cw.flags_ok(c, "json") for c in calls_made):
+        p.append("the stub was called %d times, not twice with -p, no tools, json and the model (W5)" % len(calls_made))
+    if os.path.exists(calls):
+        p.append("claude was called")
+        os.remove(calls)
+    run = a["--workdir"]
+    tree = os.path.join(run, "tree")
+    for x in ("tree", "brewed", "regrown"):
+        if not os.path.isdir(os.path.join(run, x)):
+            p.append("the run's folder has no %s/" % x)
+    got = cw.stored_parts(os.path.join(tree, "germline"))
+    reg16 = None
+    if len(got) != 1 or got[0][96:] != body:
+        p.append("tree/germline/ holds %d parts, not the regrown disk-good once"
+                 % len(got) if len(got) != 1 else "tree/germline/'s part does not hold disk-good's flat body")
+    else:
+        reg16 = sha256(got[0])[:16]
+        try:
+            g["check_part"](got[0], "disk")
+        except ValueError as exc:
+            p.append("the regrown part fails the door for the disk slot: %s" % exc)
+        if reg16 == fast16:
+            p.append("the regrown build is the brewed part's")
+        if len(passes) == 2 and not any(reg16 in s for s in lines[passes[0]:]):
+            p.append("the log does not name the regrown build %s after the brewed rehearsal" % reg16)
+    caches = [r for r, ds, _ in os.walk(tree) if "__pycache__" in ds] if os.path.isdir(tree) else []
+    if caches:
+        p.append("tree/ holds __pycache__ in %d folders (A8)" % len(caches))
+    p += w_record_problems(w, a, rec_before, t0, res["elapsed"], fast16, "agree", "-", seed)
+    return p, (res, fast16, reg16)
+
+
+def w_planted_problems(witness, w, t4, tar, tag, brewed, env, calls, seed, what, ran, never):
+    """One planted brewed part: the verdict `diverge disk <what>`, only the steps in ran, none
+    whose name holds a word of never, no clean check 2, no regrown/, no backend call."""
+    import checkwitness as cw
+    cdir = os.path.join(t4, tag)
+    a, argv, cap = witness_args(cdir, tar, brewed["part"], brewed["prov"])
+    rec_before = text(a["--witness-record"])
+    seed_before = open(a["--seed-record"], "rb").read()
+    sha16 = sha256(open(brewed["part"], "rb").read())[:16]
+    want_line, want_code = w["verdict_line"]("diverge", "disk", what)
+    t0 = time.time()
+    res = run_witness8d(witness, argv, env, WITNESS_T_S["planted"], os.path.join(cdir, "out.txt"))
+    p, log = w_outcome_problems(res, a, want_line, want_code, seed_before)
+    lines = log.splitlines()
+    names = [n for _, n, _ in w_steps(lines)]
+    for need in ran:
+        if need not in names:
+            p.append("the log names no step %s" % need)
+    for word in never:
+        bad = [n for n in names if word in n]
+        if bad:
+            p.append("a step %s ran after the diverge" % bad[0])
+    if any("clean check 2" in s for s in lines):
+        p.append("the run reached clean check 2")
+    if "held-out" in ran and not any("held-out seed %d, " % HELD_OUT_SEED_T4 in s for s in lines):
+        p.append("the log does not give the held-out seed %d" % HELD_OUT_SEED_T4)
+    run = a["--workdir"]
+    if not os.path.isdir(os.path.join(run, "brewed")):
+        p.append("the run's folder has no brewed/")
+    for x in ("regrown", os.path.join("tree", "germline")):
+        if os.path.exists(os.path.join(run, x)):
+            p.append("the run made %s/" % x)
+    if os.path.exists(cap):
+        p.append("the stub was called")
+    if os.path.exists(calls):
+        p.append("claude was called")
+        os.remove(calls)
+    p += w_record_problems(w, a, rec_before, t0, res["elapsed"], sha16, "diverge", what, seed)
+    return p, res
+
+
+def run_witness():
+    """Test 4, the witness: refusals while disk.md's Identity is the placeholder, the agree run
+    on a canned disk part, and three planted parts, each caught by its first failing check."""
+    import checkwitness as cw
+    import parts
+    import parts8d
+    d, why = draft_dir()
+    if why:
+        print("    - " + why)
+        return 1
+    witness = path_of("broker/witness.py")
+    for q in (witness, path_of("stage8/PARTS.md"), path_of("stage8/WITNESS.md"), path_of("plans/parts/disk.md"),
+              path_of("broker/molt.py")):
+        if d and q.startswith(d):
+            say("the draft: %s (DISK_8D_DRAFT)" % os.path.relpath(q, REPO))
+    try:
+        _, g, _ = parts8d.load8d(path_of("stage8/PARTS.md"))
+        plan = bench_disk().read_plan(path_of("plans/parts/disk.md"))
+        w, dd = disk_blocks(path_of("stage8/WITNESS.md"))
+        seed = parts.current_seed(parts.parse_seed_record(text(RECORDS[0])))
+    except (ValueError, KeyError, OSError, StopIteration) as exc:
+        print("    - the witness cannot start: %s" % exc, flush=True)
+        return 1
+    stick = os.path.join(OUT, "stick.img")
+    if not os.path.exists(stick):
+        print("    - the witness cannot start: no stage8/out/stick.img (the gate builds first)", flush=True)
+        return 1
+    held = cw.held_ports()
+    if held:
+        print("    - ports %s are held; test 4 runs alone" % held, flush=True)
+        return 1
+    real_before = {q: sha256(open(q, "rb").read()) for q in RECORDS}
+    shutil.rmtree(T4, ignore_errors=True)
+    os.makedirs(T4)
+    env, calls = witness_env(T4)
+    key = parts.molt_key("disk", TWIN_IDENTITY)
+    t0 = time.time()
+    ok = True
+    probs, brewed, prov = brewed_fast(T4, key)
+    ok &= report(probs, "the canned disk part: molt.py --grow disk --canned disk-fast on the twin's identity beats, "
+                 "and its germline entry is the brewed part with its provenance")
+    if ok:
+        tar = os.path.join(T4, "tree-clean.tar")
+        cw.make_tree_tar(tar)
+        if plan.get("placeholder"):
+            ok &= report(w_refusal_problems(witness, w, T4, tar, brewed, env, calls),
+                         "the refusals: with disk.md's placeholder, a real run with or without --identity and a stub "
+                         "run with no or a malformed --identity, each refused naming the identity, exit 3, nothing "
+                         "made, no backend called")
+        else:
+            say("disk.md's Identity is filled: the placeholder's refusals do not arise, and no run without "
+                "--backend-cmd is made here")
+        probs, got = w_agree_problems(witness, w, dd, g, T4, tar, brewed, env, calls, seed)
+        if got:
+            res, fast16, reg16 = got
+            line = "the agree run: %s, exit 0, %.1f s; seed %d rebuilt, the brewed disk-fast at 41, 43 and 792 on " \
+                   "both disks, its rehearsal without i8042 live, the second clean check, the regrow through the " \
+                   "stub's json (candidate 1 spent unassembled, candidate 2 disk-good in flat form, %s), its lines " \
+                   "on both loads, one agree line" % (cw.last_line(res["out"]), res["elapsed"], seed["n"], reg16)
+        else:
+            line = ""
+        ok &= report(["the agree run: %s" % x for x in probs], line)
+        fast_prov = dict(prov)
+        lengths = [len(plan["loads"][k]["cmds"]) for k in ("twin", "hp")]
+        ops = [dd["held_out"](HELD_OUT_SEED_T4, n) for _, n in dd["DISKS"]]
+        firsts = []
+        for o in ops:
+            i = next((k for k, (op, lba, _) in enumerate(o) if op == 0 and lba == MISREAD_LBA), None)
+            firsts.append(i)
+            if i is not None:
+                break
+        firsts += [None] * (len(ops) - len(firsts))
+        misread_at = dd["run_position"]([len(o) for o in ops], firsts)
+        planted = [
+            ("door", g["liar_stored"](open(os.path.join(FIX, "disk-liar.bin"), "rb").read()), "liar",
+             w["what_for"]("door"), ("door",), ("events", "held-out", "rehearsal", "grow", "lines")),
+            ("events", open(os.path.join(FIX, "disk-stray.bin"), "rb").read(), "stray",
+             w["what_for"]("events", byte=dd["position"](lengths, 0, lengths[0])), ("door", "events"),
+             ("held-out", "rehearsal", "grow", "lines")),
+            ("held-out", open(os.path.join(FIX, "disk-misread.bin"), "rb").read(), "misread",
+             w["what_for"]("held-out", byte=misread_at) if misread_at is not None else None,
+             ("door", "events", "held-out"), ("rehearsal", "grow", "lines")),
+        ]
+        for tag, part, name, what, ran, never in planted:
+            if what is None:
+                ok &= report(["the planted %s: the held-out seed %d never reads LBA %d, so it cannot catch disk-misread"
+                              % (tag, HELD_OUT_SEED_T4, MISREAD_LBA)], "")
+                continue
+            paths = planted_brewed(T4, tag, part, fast_prov, name)
+            probs, res = w_planted_problems(witness, w, T4, tar, tag, paths, env, calls, seed, what, ran, never)
+            ok &= report(["the planted %s (%s): %s" % (tag, name, x) for x in probs],
+                         "the planted %s: %s's part gives %s, exit %d, %.1f s; steps %s only; one diverge line"
+                         % (tag, name, cw.last_line(res["out"]), res["rc"], res["elapsed"], ", ".join(ran)))
+    for q, h in real_before.items():
+        if sha256(open(q, "rb").read()) != h:
+            say("test 4 changed the real %s" % os.path.relpath(q, REPO))
+            ok = False
+    say("the witness: %s (%.0f s)" % ("as the plan says" if ok else "NOT as the plan says", time.time() - t0))
+    if ok:
+        shutil.rmtree(T4, ignore_errors=True)
+    return 0 if ok else 1
+
+
+def tool_verdict(tool, tool_input):
+    """The repo's hook on one tool call, given as json on its stdin."""
+    payload = json.dumps({"tool_name": tool, "tool_input": tool_input})
+    r = subprocess.run([sys.executable, HOOK], input=payload.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       env=dict(os.environ, CLAUDE_PROJECT_DIR=REPO))
+    return {0: "ALLOW", 2: "DENY"}.get(r.returncode, "EXIT %d" % r.returncode)
+
+
+def protected_paths():
+    """The hook's PROTECTED tuple, read from its source without running it."""
+    import ast
+    for node in ast.parse(text(HOOK)).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PROTECTED" for t in node.targets):
+            return set(ast.literal_eval(node.value))
+    return set()
+
+
+def run_cage():
+    """Test 4, the bodyguard: ring 8d's frozen paths in PROTECTED, denied to Write and Edit and
+    to the spellings that mutate them, still readable; the four openings closed again; the
+    builder's files writable; the ring's commands allowed; the payload table 0 wrong, with rows
+    for the new paths; DISK_8D_DRAFT unset."""
+    p = []
+    if os.environ.get("DISK_8D_DRAFT"):
+        p.append("DISK_8D_DRAFT is set (%s): test 4 judges the repo, never a draft" % os.environ["DISK_8D_DRAFT"])
+    prot = protected_paths()
+    frozen = frozen_8d()
+    for rel in frozen:
+        if rel not in prot:
+            p.append("%s is not in the hook's PROTECTED" % rel)
+        for q in (rel, os.path.join(REPO, rel)):
+            for tool, ti in (("Write", {"file_path": q, "content": "x"}),
+                             ("Edit", {"file_path": q, "old_string": "a", "new_string": "b"})):
+                v = tool_verdict(tool, ti)
+                if v != "DENY":
+                    p.append("the hook %ss %s on %s" % (v.lower(), tool, q))
+        if tool_verdict("Read", {"file_path": os.path.join(REPO, rel)}) != "ALLOW":
+            p.append("the hook does not let Read reach %s" % rel)
+    for rel in WRITE_ALLOW_8D:
+        if tool_verdict("Write", {"file_path": rel, "content": "x"}) != "ALLOW":
+            p.append("the hook denies Write on %s, which is never frozen" % rel)
+    for c in SPOT_ALLOW_8D:
+        if tool_verdict("Bash", {"command": c}) != "ALLOW":
+            p.append("the hook denies %r" % c)
+    for c in SPOT_DENY_8D:
+        if tool_verdict("Bash", {"command": c}) != "DENY":
+            p.append("the hook allows %r" % c)
+    r = subprocess.run([sys.executable, PAYLOADS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    m = re.fullmatch(r"(\d+) payloads: (\d+) must be denied, (\d+) must be allowed, (\d+) wrong", last)
+    if r.returncode != 0 or not m or m.group(4) != "0":
+        p.append("the payload table: exit %d, last line %r; want exit 0 and 0 wrong" % (r.returncode, last))
+        p += ["  " + s.strip() for s in r.stdout.splitlines() if s.startswith("  WRONG")]
+    else:
+        say("the payload table: %s" % last)
+    table = text(PAYLOADS)
+    for rel in list(FROZEN_8D_NEW) + [r_ for r_ in FROZEN_8D_HP if r_ in frozen]:
+        if rel not in table:
+            p.append("the payload table has no row naming %s" % rel)
+    if "stage8/fixtures/disk-" not in table:
+        p.append("the payload table has no row naming a disk fixture")
+    return 0 if report(["the cage: %s" % x for x in p],
+                       "the cage: %d paths in PROTECTED (ring 8d's %d, its %d fixtures, the four openings closed again%s), "
+                       "denied Write and Edit (relative and absolute) and %d spellings, readable; %d files writable; %d "
+                       "commands allowed; the payload table 0 wrong with rows for the new paths; DISK_8D_DRAFT unset"
+                       % (len(frozen), len(FROZEN_8D_NEW), 2 * len(DISK_FATES),
+                          ", the HP-day tools" if any(r_ in frozen for r_ in FROZEN_8D_HP) else "",
+                          len(SPOT_DENY_8D), len(WRITE_ALLOW_8D), len(SPOT_ALLOW_8D))) else 1
+
+
+def git_state():
+    """(HEAD, git status --porcelain or None) at the repo root, without taking git's lock."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    h = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, env=env)
+    s = subprocess.run(["git", "status", "--porcelain"], cwd=REPO, capture_output=True, text=True, env=env)
+    return h.stdout.strip(), (s.stdout if s.returncode == 0 else None)
+
+
+def gate_headers():
+    if not os.path.exists(GATE_LOG):
+        return []
+    with open(GATE_LOG, encoding="utf-8", errors="replace") as fh:
+        return [s.rstrip("\n") for s in fh if s.startswith(GATE_HEADER_PREFIX)]
+
+
+def run_pair_record(ran, fails):
+    """At the end of a run of tests 1, 2 and 3 alone: the record test 4 checks."""
+    if sorted(set(ran.split())) != ["1", "2", "3"] or len(ran.split()) != 3:
+        return 0
+    head, status = git_state()
+    rec = {"header": os.environ.get("GATE_8D_HEADER", ""), "head": head, "status": status, "fails": int(fails),
+           "tests": "1 2 3", "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    with open(PAIR_FILE, "w", encoding="utf-8") as fh:
+        json.dump(rec, fh, indent=1)
+    say("recorded for test 4: tests 1 2 3 %s at %s, the tree %s (%s)"
+        % ("PASS" if rec["fails"] == 0 else "FAIL", head[:12], "clean" if status == "" else "NOT clean",
+           os.path.relpath(PAIR_FILE, REPO)))
+    return 0
+
+
+def run_pair(ran, fails):
+    """Test 4, the pair: the first command's record, its HEAD, a clean tree, no run between."""
+    header = os.environ.get("GATE_8D_HEADER", "")
+    head, status = git_state()
+    p = []
+    if status is None:
+        p.append("git status failed at the repo root")
+    elif status:
+        lines = status.splitlines()
+        p.append("the tree is not clean now: %d path(s) changed or untracked, first %r" % (len(lines), lines[0]))
+    if {"1", "2", "3"} <= set(ran.split()):
+        what = "tests 1, 2 and 3 ran first in this same run"
+        if int(fails):
+            p.append("tests 1 to 3 ran first in this run and did not all pass")
+    else:
+        what = "the first command, ./stage8/test-8d.sh 1 2 3, recorded in %s" % os.path.relpath(PAIR_FILE, REPO)
+        try:
+            with open(PAIR_FILE, encoding="utf-8") as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError):
+            rec = None
+            p.append("there is no record of the first command, ./stage8/test-8d.sh 1 2 3 (%s): the gate is two "
+                     "commands on one commit, nothing run between them" % os.path.relpath(PAIR_FILE, REPO))
+        if rec is not None:
+            hs = gate_headers()
+            if not header or not hs or hs[-1] != header:
+                p.append("this run's header is not the last in %s" % os.path.relpath(GATE_LOG, REPO))
+            elif len(hs) < 2 or hs[-2] != rec.get("header"):
+                p.append("another run of this gate came between the first command and this one: the header before "
+                         "this run's is %r, the first command's %r" % (hs[-2] if len(hs) > 1 else None, rec.get("header")))
+            if rec.get("fails") != 0:
+                p.append("the first command did not pass: %r test(s) failed" % rec.get("fails"))
+            if rec.get("head") != head:
+                p.append("the first command ran on %s; HEAD is %s now" % (str(rec.get("head"))[:12], head[:12]))
+            if rec.get("status") != "":
+                p.append("the tree was not clean when the first command ran")
+    return 0 if report(["the pair: %s" % x for x in p], "the pair: %s; one commit, %s, the tree clean"
+                       % (what, head[:12])) else 1
+
+
 # --------------------------------------------------------- test 1 ----------
 
 def run_document():
@@ -2707,9 +3475,16 @@ def main(argv):
         return run_pipeline()
     if argv[:1] == ["--twin"] and all(c in T3_CASES for c in argv[1:]):
         return run_twin(argv[1:] or list(T3_CASES))
+    if argv == ["--witness"]:
+        return run_witness()
+    if argv == ["--cage"]:
+        return run_cage()
+    if argv[:1] in (["--pair"], ["--pair-record"]) and len(argv) == 3 and argv[2].isdigit():
+        return (run_pair if argv[0] == "--pair" else run_pair_record)(argv[1], argv[2])
     if argv[:1] == ["--stub"] and len(argv) > 1:
         return run_stub(argv[1:])
-    print("usage: checkmolt8d.py --ports | --records | --document | --pipeline | --twin [a b c d e f g]")
+    print("usage: checkmolt8d.py --ports | --records | --document | --pipeline | --twin [a b c d e f g] | --witness "
+          "| --cage | --pair RAN FAILS | --pair-record RAN FAILS")
     return 2
 
 

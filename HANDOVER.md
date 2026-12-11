@@ -6627,9 +6627,72 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
 - **Disk use:** the failing gate kept `stage8/out/gate8d/twin/` (174 MB, the 64 MB planted disks; every full-size disk was removed). `stage8/out/item13-8d/` is 272 KB. 542 GB is free.
 - No real call was made, nothing was written to a record, and the HP, the serial port and 9995 were never touched. hp-day.py ran only as the private stub, against the checker's fake HP.
 
+**Item 14 (11 December 2026): test 4 of `stage8/test-8d.sh`, the witness, the bodyguard and the regressions. Red, as the plan says: the witness until items 19 and 20 (and item 16's sections), the cage until item 16's freeze, and the pair until the gate's two commands run green on one clean commit.** One run, as germos in the unit. Two tracked files changed, `stage8/checkmolt8d.py` (3,492 lines, sha256 `c71a7df9…73ed`) and `stage8/test-8d.sh` (212 lines, `6d31abe4…5c27`, still executable), and this file. Everything else is under `stage8/out/item14-8d/` (untracked): `seedpick.py`, `benchseed.py`, `validate.py`, `spots.py`, `proxies.py`, `exercise.py`, and their logs and the gate outputs.
+- **`test-8d.sh`'s test 4**, in this order: `checkmolt8d.py --pair`, the build (shared with tests 2 and 3), `--witness`, `--cage`; then, only if all three pass, `./stage8/test-8c.sh` whole, with the private NASM 3.02 first on PATH when `stage8/out/toolchain/nasm-3.02/bin/nasm` exists (CLAUDE.md's line for 8c). The run's log header is now kept in `HEADER` and exported as `GATE_8D_HEADER`, and every run ends with `--pair-record "$ran" "$fails"`. The unused `not_yet` helper is gone.
+- **The pair** (plan, "Test 4 checks the HEAD and clean tree that the first command recorded"). A run of exactly tests 1, 2 and 3 writes `stage8/out/gate-8d-first.json`: HEAD, `git status --porcelain`, its fail count and its log header. Test 4 requires that the record passed, that its HEAD is HEAD now, that the tree was clean then and is clean now, and that its header is the last one in `stage8/out/gate-8d.log` before test 4's own, so no other run of this gate came between. A run that passed tests 1, 2 and 3 itself before test 4, on a clean tree, needs no record. `validate.py` ran the logic on a scratch log through 11 cases (the two commands; a run between them; the first failing; dirty then; dirty now; another commit; no record; the same-run pass and fail; and runs of `1 2` and `1 2 3 4` recording nothing): all as meant.
+- **The witness (`--witness`), on the twin's identity, with a fake `claude` first on PATH and a scratch HOME for every run:**
+  - **The canned disk part.** `molt.py --grow disk --canned disk-fast` (test 2's path) must beat and store it. Its germline entry, with its provenance, is the brewed part.
+  - **The refusals, while disk.md's Identity is the placeholder:** a real run (no `--backend-cmd`) with and without `--identity`, and a stub run with no `--identity` or a malformed one. Each must be `witness: no verdict …` naming the identity, exit 3, with no step, no `tree/`, `brewed/` or `regrown/`, no backend called, and the record unchanged. Once the Identity is filled, no run without `--backend-cmd` is made.
+  - **The agree run** at held-out seed **2026121102**. The regrow goes through ring 8c's own stub (`stage8/checkwitness.py --stub`, json form). Its first answer does not assemble, so candidate 1 is spent on its one call (W5); its second is disk-good in flat-body form, which beats. The run must show:
+    - the held-out seed with the block's two load hashes, and seed 3 rebuilt to its line;
+    - the steps door, events and held-out, and `brewed load twin|hp: median 41 worst 43 size 792`;
+    - the brewed rehearsal **without** `with dd052b56e8cee593 live` (deviation 17), then `rehearsal: PASS`;
+    - `clean check 2`, the grow step, round lines `candidate 1 round 1` and `candidate 2 round 1` with the stub's tokens, and the second `rehearsal: PASS`;
+    - the regrown sha16, lines-frozen and lines-held-out;
+    - two json calls; the regrown body in `tree/germline/` once, through the ring 8d door; no `__pycache__`;
+    - one agree line by the frozen `part_line`, with `take_allowed` yes for the disk and i8042's answer unchanged.
+  - **Three planted parts**, each with disk-fast's provenance re-pointed to its own build, each `witness: diverge disk <what>`, exit 1, with one diverge line, only the steps its check needs, no clean check 2, no `regrown/` or `tree/germline/`, and no backend call:
+    - the liar's torn write: `door`, with no bench run;
+    - stray: `events 186`, the twin's final image by the block's `position`, with no held-out load;
+    - misread: `held-out 2160`, the block's first read of LBA 34000 by `run_position`, with no rehearsal.
+  - Every expected value comes from the documents' blocks, read through `path_of`, or from item 9's runs. The real records are hashed before and after.
+- **The seed.** `seedpick.py` read item 7's block and tried seeds from 2026121100. **2026121102** is the first whose held-out load reads LBA 34000 on the twin's disk, at operation 2160; the HP's reads it at 2152. Its load hashes are `1334623d…1361` (twin) and `f1512eda…25ae` (HP). On the real disk bench (`benchseed.py`), **disk-fast is identical on both disks** (144 s), and **disk-misread first differs at the twin's command 2160**, bit 0 of byte 0 of the read (73 s).
+- **The regrow's body** (`validate.py`). disk-good in flat-body form assembles to 712 bytes. Wrapped by the frozen `parts.part_header` as `grown2`, it passes the ring 8d door (item 11's draft PARTS.md), its build is not disk-fast's, and on disk.md's load it **beats**: 41 and 43 against 120 and 122, 808 bytes against 879, on both disks.
+- **The cage (`--cage`).** It checks these paths in PROTECTED, denied Write and Edit (relative and absolute), and readable:
+  - the ten new paths: `test-8d.sh`, `checkmolt8d.py`, `checkhp8d.py`, `parts8d.py`, `plans/parts/disk.md`, `bench-disk.{asm,c,py}` and `rehearse8d.{py,asm}`;
+  - the 38 disk fixture files;
+  - the four openings closed again: PARTS.md, WITNESS.md, loader.asm and checkwitness.py;
+  - `copy8d.py`, `hp-copy.sh` and `hp-flash8d.sh`, each once it exists. Test 1 requires all three, and items 22 and 23 freeze them after their review.
+
+  Nine files stay writable, among them witness.py, molt.py, hp-day.py, dup8d.py, stage8.asm, both records, HP-8d.md and HANDOVER. Ten ring commands are allowed, and ten mutating spellings are denied. The payload table must exit 0 with 0 wrong and name each new non-fixture path and a disk fixture. `DISK_8D_DRAFT` must be unset.
+  - `spots.py`: today the hook allows all ten commands and all nine writable files. Of the denials, only `rm -rf stage8/fixtures` holds today; the other nine wait for the freeze.
+  - `proxies.py`: each of those nine spellings, on a file of the same kind frozen today, is denied, so the freeze will make them hold.
+- **The contract test 4 fixes for item 20** is written above its helpers in the checker (evaluation-first). For the reviewer:
+  1. the command and its seams, with `--identity` and `--max-calls`, and **no `--chart`**: the disk part is witnessed before sitting 2, so no chart names it live;
+  2. the log lines above, and the step names door, events, held-out, `rehearsal…`, `grow…`, lines-frozen and lines-held-out;
+  3. the brewed rehearsal without i8042 live (deviation 17). The tree has no `history/`, so if the regrow's rehearsal runs with live (molt.py's own rule), witness.py must read the live part from outside `tree/`, read-only;
+  4. the brewed provenance is the one `molt.py --canned` writes, and it must carry `sha256` (item 19).
+- **How it was checked before the gate (private, never a gate):** `exercise.py` ran the refusal, agree and planted checks against today's witness.py, which has no `--identity` or `--max-calls` and so stops at argparse. Each check ran to its report without an exception and named what is missing: 12, 17 and 5 problems.
+- **The gates:**
+  - `./stage8/test-8d.sh 1 2 3` → `8d test 1: FAIL (1 s)`, `8d test 2: FAIL (0 s)` and `8d test 3: FAIL (0 s)` as at item 13 (PARTS.md has no ring 8d section); then `recorded for test 4: tests 1 2 3 FAIL at f2324567c721, the tree NOT clean`; `8d gate: FAIL (3 of tests 1 2 3)`. Output `stage8/out/item14-8d/gate-8d-123.out`.
+  - Then `./stage8/test-8d.sh 4`, nothing run between: three pair problems (the tree not clean now, the first command failed, the tree not clean then); the build; `the witness cannot start: PARTS.md has no '## Ring 8d:' section`; the cage red on PROTECTED, the denials and the payload rows, with the table itself at `2544 payloads: 1768 must be denied, 776 must be allowed, 0 wrong`; `ring 8c's gate is not run: the pair, the witness or the cage failed`; `8d test 4: FAIL (52 s)`, `8d gate: FAIL (1 of tests 4)`. Output `gate-8d-4.out`, log `stage8/out/gate-8d.log`.
+  - With `DISK_8D_DRAFT=stage8/out/probe8d/draft/item11`, `checkmolt8d.py --witness`: red on molt.py alone (item 19). `--grow disk --canned disk-fast` dies in the i8042 plan reader (`the plan has no section 'Corpus'`). Output `witness-draft.out`.
+  - `./stage8/test-8b.sh 1` → `8b test 1: PASS (6 s)`, `8b gate: PASS (tests 1)`. `./stage8/test-8c.sh 1` (private NASM first on PATH) → `8c test 1: PASS (71 s)`, `8c gate: PASS (tests 1)`. Outputs `gate-8b-1.out` and `gate-8c-1.out`.
+  - No QEMU was left, and ports 9997 to 9999 were free.
+- **Timing, estimated from items 9, 10 and 12 and ring 8c, not run green:** the canned grow about 275 s; the refusals a few seconds each; the agree run about 13 minutes (the seed, the held-out boots at about 73 s a disk, both rehearsals, the regrow, the lines); the planted runs about 1.5, 2 and 3 minutes; the cage under a minute; then ring 8c's gate at 119 minutes. **Test 4 should take about 145 minutes, under the 3-hour cap by about 35.**
+- **Refusals in this run:** none.
+- **Disk use:** `stage8/out/item14-8d/` is 7.5 MB, after its three bench folders were removed. The failing gates kept `stage8/out/gate8d/` (174 MB, mostly item 13's planted twin disks). 542 GB is free.
+- No real call was made, and nothing was written to a record. The HP, the serial port and broker/probe.py were never used.
+- **One thing to report:** my port check at the end opened a TCP connection to 127.0.0.1:9995, along with 9997 to 9999, to see whether anything was listening. Nothing was, and no byte was sent. No other step connected to 9995.
+
 ## Next action
 
-**Ring 8d item 13 is DONE (11 December 2026): test 3 of `stage8/test-8d.sh`, shadow to live in the twin under W7 (c), red as the plan says** (the record above). On the real repo it stops at PARTS.md's missing ring 8d section (item 16). Through item 11's draft sections, on seed 3, it is red only where later items bring the code:
+**Ring 8d item 14 is DONE (11 December 2026): test 4 of `stage8/test-8d.sh`, the witness, the bodyguard and the regressions, red as the plan says** (the record above). On the real repo, test 4 has four parts:
+- the pair: red until the two commands run green on one clean commit;
+- the witness: red until item 16 appends the sections, and then until items 19 and 20;
+- the cage: red until item 16's freeze, with the payload table itself 0 wrong;
+- ring 8c's gate: runs only after the other three pass.
+
+Through item 11's draft sections, the witness is red on molt.py alone (item 19).
+- **For the orchestrator and the reviewer:**
+  - **Item 26 and the pair.** Plan item 26's "Test 4 again" must run on a committed, clean tree, after `./stage8/test-8d.sh 1 2 3` on that same commit. The pair refuses a dirty tree, so seed 4's line cannot still be uncommitted when test 4 runs, as item 6's note supposed.
+  - **Item 16's freeze.** The `PROTECTED` lines must cover the cage's list: the ten new paths and the 38 fixture files. The payload table needs rows naming each of the ten new paths and at least one disk fixture. The HP-day tools join `PROTECTED` at items 22 and 23, and the cage requires each one once it exists.
+  - **W4's opening of `checkwitness.py` must keep its `--stub`.** Test 4's regrow uses it as its json backend.
+  - **The contract for item 20:** the record's four points, with no `--chart` for the disk.
+  - **The 9995 connection:** my port check opened a TCP connection to 127.0.0.1:9995. Nothing was listening, and nothing was sent.
+- **Next:** item 15, the draft (private drafts under `out/probe8d/draft/`, run through `DISK_8D_DRAFT`, showing that every clause of tests 1 to 4 can pass).
+
+**Before it: ring 8d item 13 is DONE (11 December 2026): test 3 of `stage8/test-8d.sh`, shadow to live in the twin under W7 (c), red as the plan says** (the record above). On the real repo it stops at PARTS.md's missing ring 8d section (item 16). Through item 11's draft sections, on seed 3, it is red only where later items bring the code:
 - hp-day.py's `--slot`/`--sitting` (item 21);
 - every fixture's `S8: part disk …` (items 17 and 18);
 - the damaged-beside-blank refusal (item 17; seed 3 formats the blank port);
