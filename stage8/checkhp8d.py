@@ -47,7 +47,14 @@ The container (copy8d.py writes it; this checker builds its own copy and compare
   then zeros to 512 bytes; then LBA 0 to 67,583; then LBA N-33 to N-1. 67,618 sectors in all,
   little endian, nothing else: no model, no serial number.
 
-copy8d.py (python3, no subprocess, no os.system, nothing spawned):
+copy8d.py (python3, no subprocess, no os.system, nothing spawned). Its text is read before anything
+  runs (the orchestrator's ruling B, 11 December 2026): it imports none of subprocess, pty, ctypes,
+  multiprocessing, asyncio, concurrent, importlib or pexpect; it calls no os.system, os.popen,
+  os.exec*, os.spawn*, os.fork* or os.posix_spawn*, and no __import__, exec or eval; and no FAKED
+  or DENIED tool's name is a word of any of its string constants (docstrings included) or
+  comments, a first-line `#!` aside. Every run of it below is made as the scripts are made: the
+  real interpreter reached through the case's fake `python3`, with PATH holding exactly a fake
+  folder and the safe links; the fakes' log must then hold nothing but those python3 calls.
   --pack N OUT          the 67,617 data sectors on stdin, in order, to the new file OUT; refuses an
                         existing OUT and short input (exit 2, OUT not left behind)
   --check FILE          exit 0 for a whole container whose data hashes to its header; 2 otherwise
@@ -1025,14 +1032,65 @@ def strip_comments(t):
     return "\n".join(l for l in t.split("\n") if not l.lstrip().startswith("#"))
 
 
+PY_BANNED_MODULES = ("subprocess", "pty", "ctypes", "multiprocessing", "asyncio", "concurrent", "importlib",
+                     "pexpect")
+PY_BANNED_OS = re.compile(r"^(system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)$")
+PY_BANNED_BUILTINS = ("__import__", "exec", "eval")
+TOOL_WORD = re.compile(r"[A-Za-z0-9_.+-]+")
+
+
+def py_problems(rel, t):
+    """Ruling B: copy8d.py's text starts nothing and names no FAKED or DENIED tool."""
+    import ast
+    import io
+    import tokenize
+    p = []
+    for bad in ("subprocess", "os.system", "os.popen", "os.exec", "os.spawn", "ctypes", "os.fork"):
+        if bad in t:
+            p.append("%s uses %s: copy8d.py is the pure logic and starts nothing" % (rel, bad))
+    if re.search(r"\bpty\b", t):
+        p.append("%s uses pty: copy8d.py is the pure logic and starts nothing" % rel)
+    try:
+        tree = ast.parse(t)
+        toks = list(tokenize.generate_tokens(io.StringIO(t).readline))
+    except (SyntaxError, tokenize.TokenError, IndentationError) as exc:
+        return p + ["%s does not parse: %s" % (rel, exc)]
+    tools = set(FAKED + DENIED)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            mods = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            for m in mods:
+                if m.split(".")[0] in PY_BANNED_MODULES:
+                    p.append("%s imports %s: copy8d.py starts nothing (ruling B)" % (rel, m))
+            if isinstance(node, ast.ImportFrom) and node.module == "os":
+                for a in node.names:
+                    if PY_BANNED_OS.match(a.name) or a.name == "*":
+                        p.append("%s imports os.%s: copy8d.py starts nothing (ruling B)" % (rel, a.name))
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.name == "os" and a.asname not in (None, "os"):
+                        p.append("%s imports os as %s: the checks read os by its name (ruling B)" % (rel, a.asname))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os" \
+                and PY_BANNED_OS.match(node.attr):
+            p.append("%s calls os.%s: copy8d.py starts nothing (ruling B)" % (rel, node.attr))
+        elif isinstance(node, ast.Name) and node.id in PY_BANNED_BUILTINS:
+            p.append("%s uses %s: copy8d.py starts nothing (ruling B)" % (rel, node.id))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for w in sorted(set(TOOL_WORD.findall(node.value)) & tools):
+                p.append("%s names the tool %r in a string (ruling B)" % (rel, w))
+    for tok in toks:
+        if tok.type == tokenize.COMMENT and not (tok.start[0] == 1 and tok.string.startswith("#!")):
+            for w in sorted(set(TOOL_WORD.findall(tok.string)) & tools):
+                p.append("%s names the tool %r in a comment, line %d (ruling B)" % (rel, w, tok.start[0]))
+    return p
+
+
 def static_problems(scripts):
     p = []
     for rel, path in scripts.items():
         t = open(path, encoding="utf-8").read()
         if rel.endswith(".py"):
-            for bad in ("subprocess", "os.system", "os.popen", "os.exec", "os.spawn", "pty", "ctypes", "os.fork"):
-                if bad in t:
-                    p.append("%s uses %s: copy8d.py is the pure logic and starts nothing" % (rel, bad))
+            p += py_problems(rel, t)
             continue
         body = strip_comments(t)
         if re.search(r"(^|[\s;|&(`!])/(usr/|opt/)?(local/)?s?bin/", body, re.M):
@@ -1258,14 +1316,28 @@ def path_of(rel):
 
 
 def copy8d_cases(run, copy8d):
-    """copy8d.py run directly on containers built here."""
+    """copy8d.py run on containers built here, as the scripts run it (ruling B): through the fake
+    python3 of a case with no disks, PATH holding exactly that case's fake folder and the safe
+    links. The fakes' log must hold nothing but those python3 calls at the end."""
     d = os.path.join(WORK, "copy8d")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": d, "LANG": "C"}
+    fake = Case("copy8d-fake")
+    fake.finish({"stage8/copy8d.py": copy8d})
+    served = os.path.join(fake.dir, "served", "copy8d.py")
+    env = {"PATH": fake.path(), "HOME": os.path.join(fake.dir, "home"), "LANG": "C", "LC_ALL": "C", "TERM": "dumb",
+           "HP8D_ROOT": fake.root}
+    py = shutil.which("python3", path=fake.path())
+    rp = resolution_problems(fake, {})
+    run.line(py == os.path.join(fake.dir, "bin", "python3") and not rp,
+             "copy8d.py runs through the fake folder's python3, PATH the fake folder and the safe links (ruling B)",
+             ["python3 resolves to %r" % py] + rp)
+    calls = [0]
 
     def cp(args, stdin=None):
-        p = subprocess.run([sys.executable, copy8d] + args, input=stdin, capture_output=True, env=env, cwd=d, timeout=300)
+        calls[0] += 1
+        p = subprocess.run([py or sys.executable, served] + args, input=stdin, capture_output=True, env=env, cwd=d,
+                           timeout=300)
         return p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace")
 
     def put(name, data):
@@ -1384,7 +1456,14 @@ def copy8d_cases(run, copy8d):
         f = put("planted.gmc", container_from_sectors(HP_N, s))
         rc, out = cp(["--backup-header", f])
         run.line(rc == 1, "copy8d.py --backup-header fails a planted header (its %s)" % how, ["exit %r: %r" % (rc, out[-200:])])
+    log = fake.log()
+    others = [e for e in log if e.get("tool") != "python3" or (e.get("argv") or [None])[0] != served]
+    run.line(len(log) == calls[0] and not others,
+             "copy8d.py started nothing: the fakes' log holds its %d python3 calls and nothing else (ruling B)" % calls[0],
+             ["%d log entries for %d runs" % (len(log), calls[0])] +
+             ["%s %r" % (e.get("tool"), (e.get("argv") or [])[:3]) for e in others[:5]])
     shutil.rmtree(d, ignore_errors=True)
+    fake.remove()
 
 
 def finding_cases(run, scripts, modes):

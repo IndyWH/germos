@@ -133,8 +133,9 @@ PLACEHOLDER = "pending: the HP's own request at sitting 1"
 IDENT_RE = re.compile(r"cpu ([0-9a-f]{8}) pci ([0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{2})")
 MODEL = "claude-opus-5-5"
 
-# plans/parts/disk.md as item 5 committed it, the placeholder in its Identity line (pins.py).
-DISK_MD_SHA = "edb78789c98cd96e5e8d1c9d6734e179f5545c609d1ec27d36e354263750b7bd"
+# plans/parts/disk.md as item 16 left it (item 5's, with ruling A's wait window in "Measures"), the
+# placeholder in its Identity line. Item 5's was edb78789...b7bd.
+DISK_MD_SHA = "1ea91b22dadc092bb53b68931bd92dbcf3f89b9c6e1373e8af988d3741c3d14f"
 LOAD_PINS = {"twin": (131072, "8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179", 186),
              "hp": (488397168, "06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31", 194)}
 # WITNESS.md's frozen block, and item 5's held-out draft as the ring 8d block holds it:
@@ -848,11 +849,14 @@ def molt_problems(placeholder):
 #     and records the slot and the identity the guest sent (sitting 1 takes the
 #     identity from that record).
 
-RUN_NULL = 3                                                  # item 9's runs: the null harness
-RUN_GENERIC = {"median": 120, "worst": 122, "size": 879}       # the old driver, net, and its size
-RUN_PART = {"fast": {"median": 41, "worst": 43, "size": 792},
-            "slow": {"median": 170, "worst": 172, "size": 808},
-            "hang": {"median": 43, "worst": 45, "size": 808}}
+# Item 16's runs (stage8/out/item16-8d/rulingA.py), with ruling A's window: the wait opens at the
+# first PxCI load after the issue, so what a driver runs before that load is work. Item 9's were
+# 120 and 122 for the old driver, 41 and 43 fast, 170 and 172 slow, 43 and 45 hang.
+RUN_NULL = 3                                                  # the null harness
+RUN_GENERIC = {"median": 133, "worst": 135, "size": 879}       # the old driver, net, and its size
+RUN_PART = {"fast": {"median": 42, "worst": 44, "size": 792},
+            "slow": {"median": 171, "worst": 173, "size": 808},
+            "hang": {"median": 44, "worst": 46, "size": 808}}
 SAME_DIFF = "differential: every code, every read and both final images identical"
 RUN_DIFF = {"wrong": "differential: the twin disk, command 0 (block 1): the read's bytes differ",
             "stray": "differential: the twin disk's final image differs from the plan's model at LBA 40000 "
@@ -1233,15 +1237,15 @@ def run_pipeline():
     ok = True
     probs, fast = fast_problems(pl, plan, key)
     ok &= report(probs, "fast: the door, the bench on the twin's size on port 1 and the HP's on port 0, every code, "
-                 "read and image identical, 41 and 43 against 120 and 122 and 792 bytes against 879 on both, the "
+                 "read and image identical, 42 and 44 against 133 and 135 and 792 bytes against 879 on both, the "
                  "rehearsal with dd052b56e8cee593 live on ports 1 and 0, 'beats', stored under the twin's key")
-    for fate, what in (("slow", "slow: 170 and 172 against 120 and 122 on both disks, 'the generic stays', not "
+    for fate, what in (("slow", "slow: 171 and 173 against 133 and 135 on both disks, 'the generic stays', not "
                                 "rehearsed, nothing stored"),
                        ("wrong", "wrong: the differential fails at the twin's command 0, block 1, a read's bytes; "
                                  "the HP's disk not benched; nothing stored"),
                        ("stray", "stray: every code and read identical, the final image differs at LBA 40000 alone; "
                                  "nothing stored"),
-                       ("hang", "hang: beats the bench (43 and 45, 808 bytes), fails the rehearsal at r-sweep1, "
+                       ("hang", "hang: beats the bench (44 and 46, 808 bytes), fails the rehearsal at r-sweep1, "
                                 "chunk 499; nothing stored")):
         ok &= report(loser_problems(pl, plan, key, fate), what)
     ok &= report(liar_problems(pl, g, key), "liar: its torn write refused at the door, 'bad hash', never benched")
@@ -3268,7 +3272,7 @@ def run_witness():
         probs, got = w_agree_problems(witness, w, dd, g, T4, tar, brewed, env, calls, seed)
         if got:
             res, fast16, reg16 = got
-            line = "the agree run: %s, exit 0, %.1f s; seed %d rebuilt, the brewed disk-fast at 41, 43 and 792 on " \
+            line = "the agree run: %s, exit 0, %.1f s; seed %d rebuilt, the brewed disk-fast at 42, 44 and 792 on " \
                    "both disks, its rehearsal without i8042 live, the second clean check, the regrow through the " \
                    "stub's json (candidate 1 spent unassembled, candidate 2 disk-good in flat form, %s), its lines " \
                    "on both loads, one agree line" % (cw.last_line(res["out"]), res["elapsed"], seed["n"], reg16)

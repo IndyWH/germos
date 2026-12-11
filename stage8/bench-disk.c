@@ -18,9 +18,11 @@
  *
  * The split of a call (disk.md, "Measures"; PARTS.md, the disk part's rule 8):
  *   - an issue is a store of a non-zero value to PxCI of the bench's port;
- *   - its wait runs from that store to the first load of PxCI that shows
- *     every bit issued since the last clear clear. A store while a wait is
- *     open adds its bits to that wait;
+ *   - its wait opens at the first load of PxCI after that store, and runs to
+ *     the first load of PxCI that shows every bit issued since the last
+ *     clear clear. What the driver runs between the store and that first
+ *     load is work (the orchestrator's ruling A, 11 December 2026). A store
+ *     while a wait is pending or open adds its bits to that wait;
  *   - a call's wait is the sum of its waits. A wait never seen clear by the
  *     end of the call is not a wait: its instructions are work;
  *   - the work is every other instruction of the call.
@@ -147,7 +149,7 @@ static void mem(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t vaddr, v
                 issues++;
                 if (!waiting) {
                     waiting = 1;
-                    t_issue = now(vcpu);
+                    t_issue = 0;        /* opened by the first PxCI load (ruling A) */
                     issued = val;
                 } else {
                     issued |= val;
@@ -155,6 +157,8 @@ static void mem(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t vaddr, v
             }
         } else {
             ci_r++;
+            if (waiting && !t_issue)
+                t_issue = now(vcpu);
             if (waiting && (val & issued) == 0) {
                 wait_sum += now(vcpu) - t_issue;
                 waiting = 0;
