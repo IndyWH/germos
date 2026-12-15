@@ -107,6 +107,10 @@ take 1.6-4.2 s on the HP. The check starts only after the sweep ends; the health
 check before a restart stays one turn, and item 21 does not apply L from `order: restart` to `S7: alive`. Every live
 write is still read back at once (M1 unchanged there).
 
+Orchestrator's note, 15 December 2026, after item 17d's review: the 2.1-2.3 s above left out the first main-loop
+turn, which runs the handover's fingerprint reads with chunk 0 (0.261 s in the twin at the HP's note count). With it,
+the longest gap is about 2.4 s on the HP (2.108-2.149 s in the twin). L = 10 s and M at most 17.4 s still hold.
+
 ### The orchestrator's rulings at item 16, 11 December 2026
 
 Given before and after the freeze proposal's review (reviewer CONCERNS, all answered here). They hold over the plan
