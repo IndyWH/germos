@@ -97,6 +97,16 @@ over the wire, so that a new user never needs another system for that either.
 **The orchestrator, on item 6's reading of W1:** confirmed. A misread in shadow gives `disagree`; a write found in
 shadow keeps `readback`; both demote.
 
+### The owner's word, 15 December 2026: M1's fingerprint check spread over turns
+
+Asked after item 17's first review (reviewer CONCERNS; the builder raised it): "Yes". In shadow, the fingerprint check
+at the health mark is spread over main-loop turns, 64 sectors a turn, so the longest gap between answered polls stays
+near 2.1-2.3 s, L stays 10 s and M stays at most 17.4 s; one check over all fingerprinted sectors in one turn would
+take 1.6-4.2 s on the HP. The check starts only after the sweep ends; the healthy note, the count notes and
+`S8: healthy` wait for it to finish, as they wait for the sweep; it reads the notebook's length afresh each turn. The
+check before a restart stays one turn, and item 21 does not apply L from `order: restart` to `S7: alive`. Every live
+write is still read back at once (M1 unchanged there).
+
 ### The orchestrator's rulings at item 16, 11 December 2026
 
 Given before and after the freeze proposal's review (reviewer CONCERNS, all answered here). They hold over the plan
