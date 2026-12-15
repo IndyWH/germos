@@ -6699,6 +6699,7 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
   - **Item 17:** the draft refusals (`seed-refusals.diff`) passed (f) and (g) and may be a start. `bench-disk.py` cuts the old driver from `; ahci_port_base - ` to `; disk_select - `. Any change inside that span moves the generic's 879 bytes, which checkmolt8d.py pins. The draft added nothing inside it.
   - **Item 19:** `grow_part` needs the brief, prompt and rounds seams, and molt.py needs `--live-part` for the witness's regrow (its tree has no `history/`).
   - **Item 21:** the day's own table, drawn from its log by `parts8d.py --serial`, reads i8042 as `generic`. The log holds no i8042 history, so only the disk's rows mean anything there; the draft judges the disk's rows alone.
+  - **Item 21 (added at item 17d, 15 December 2026, on the orchestrator's ruling on the IPM rule):** sitting 1 records the HP's PxCMD (ALPE, ASP) and PxSCTL (IPM, SPD) on the disk's port. The ruling says port 1, but every HP boot on record chose port 0 (`S7: disk port 0 488397168 …`, `history/2026-09-18-ring7c-serial.log:11`, plan-8d.md:235), so the note reads "the port disk_select chooses". The orchestrator should confirm the port. The take-back now accepts DET 3 with IPM 1, 2 or 6, so these registers tell whether the HP's link idles in Partial or Slumber between turns.
   - **Item 24:** `checkmetal.fresh_stick` copies the module's `STICK`; set it to the stick wanted first.
 - **The gates on the repo:** `./stage8/test-8b.sh 1` → `8b test 1: PASS (7 s)`, `8b gate: PASS (tests 1)`. `./stage8/test-8c.sh 1` (private NASM first on PATH) → `8c test 1: PASS (71 s)`, `8c gate: PASS (tests 1)`. `./stage8/test-8d.sh 1` → `8d test 1: FAIL (1 s)`, `8d gate: FAIL (1 of tests 1)`, red for the same reasons as at items 11 to 14: the sections, molt.py's refusals, hp-day.py's `--sitting`, and items 22 and 23's files. Outputs `gate-8b-1.out`, `gate-8c-1.out` and `gate-8d-1.out` in the item's folder. No QEMU was left, and 9997 to 9999 were free.
 - **Refusals in this run:** two from this repo's own hook and one from the harness; none from Kiln's.
@@ -7011,8 +7012,8 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
   - The proposal writes SUD with PxCMD `00000004` (**ST 0, CR 0**), then the COMRESET.
   - Item 17b wrote it with PxCMD `0000c015` (**ST 1, CR 1**).
 - **E, the `mark` build:** the health mark is moved to 5 s after ready.
-  - The proposal: the sweep ended on turn 0x1024, and the first `fp_step` ran on 0x1025.
-  - Item 17b: both on 0x1024.
+  - The proposal: the sweep ended on turn 1,024, and the first `fp_step` ran on turn 1,025. These are decimal: the probe printed `00000400` and `00000401` in hex. The earlier "0x1024/0x1025" was wrong, and was corrected at item 17d.
+  - Item 17b: both on turn 1,024.
 - **E, the timings at the HP's note count:** the pass took 1.57 s. **The longest gap between answered polls from ready to the boot's end was 2.104 s with 2 s polls** (median 2.068) and 0.341 s with 0.2 s polls. Two late answers (0.97 s and 1.23 s) were polls sent before the ready line.
   - **The HP, estimated:** the longest turn is now 0.22 s (an `fp_step`), never a chunk and an `fp_step` together (up to about 0.29 s before). The gap stays about 2.1 to 2.3 s, L stays 10 s, and M stays at most 17.4 s.
 - **The jam:** as at items 17 and 17b: 0x441, then the reset's 0x130, then a first pet check showing 0x50 with no PxSERR error. No pet was withheld.
@@ -7031,9 +7032,100 @@ stage8/out/BOOTX64.EFI (65536 bytes, 0032884eeb0c5c86) is seed 3
 **Disk use:** `stage8/out/item17c-8d/` holds 1.4 GB, mostly the scratch tree and the probe trees; the proposal folder holds 1.5 MB; 532 GB is free.
 No real call was made, and nothing was written to a record. The HP, the serial port, broker/probe.py and 9995 were never used.
 
+**Item 17, fourth run (15 December 2026): the review of item 17c answered, the proposal remade. STOP** (plan stop 10 again).
+
+The reviewer found points A to G fixed, the earlier ten points and the owner's word still holding, and no new code bug. Its verdict was CONCERNS on three points, with the orchestrator's ruling on the IPM rule. This was one run, as germos in the unit, on `98740c8`. **Nothing tracked changed but this file.** `stage8/loader.asm` and `stage8/stage8.asm` were only read, and no frozen test was opened.
+
+**The proposal is in `stage8/out/probe8d/item17d/`**, untracked. `item17/`, `item17b/` and `item17c/` are left as they were; `item17c/` was checked against its own SHA256SUMS. The README maps each point to its routine and lines.
+- `loader-8d.asm`: 6,410 lines, **`5e839190dae7cd7fdc840f75228f5f588a24828a8d928089fc0d261cfc39d632`**.
+- `stage8-8d.asm`: **identical to item 17c's**, `5bc49b21…e910`.
+- Their diffs against HEAD: loader `5d0432c0…6e31` (+1,810 −28); the seed's as at item 17c (`3269380d…d56a`, +475 −17).
+- **The changed lines for the review:**
+  - `loader-17c-to-17d.diff`: 34 lines, +15 −3, `2461c222…2122`;
+  - `stage8-17c-to-17d.diff`: empty.
+- `BOOTX64-8d.EFI`: 73,728 bytes, **`6ebf925274d477f9f08ee0b301f4f700b7ea67546daa342035503a810709c9c2`**.
+- `callers.txt` (131 lines); `evidence/` (45 files, with its own `SHA256SUMS`); the README, `adb784df…4570`; `SHA256SUMS` over every file in the folder.
+- Made by `stage8/out/item17d-8d/mktree17d.py` from the drafts in `stage8/out/probe8d/draft/item17d/`. `bench-disk.py`'s own cut is unchanged: 9,045 bytes of text and 2,114 constants.
+
+**The answers, by point:**
+1. **The IPM rule (the orchestrator's ruling).** The take-back now accepts DET 3 with IPM 1 (active), 2 (Partial) or 6 (Slumber): `0x103`, `0x203` or `0x603` (L:5161-5168). DevSleep (8) and any other value still force the reset.
+   - **Why:** the HBA brings Partial or Slumber back to active when the old driver issues its next command. A firmware that leaves ALPE or ASP on would otherwise reset a healthy link after every turn, and demote a good part.
+   - Linux counts any DET 3 link online; the take-back is stricter for DevSleep.
+   - disk_select's boot test (IPM 1) is unchanged.
+   - **The twin always reports IPM 1**, so the change was shown with three private builds. Each takes IPM as 2, 6 or 8 in the take-back alone, and boots disk-good's behaviour in shadow (`ipmprobe17d.py`):
+     - **IPM 2 and IPM 6:** no finding, no reset, `S8: healthy 7`, nothing changed outside the boot's notes.
+     - **IPM 8:** `molt: disk disagree 7 2048 failed`, `demoted … failed`, healthy, nothing changed.
+     - 0 of 3 cases were not as expected.
+2. **The README's wording.** The code was right.
+   - **a. The first main-loop turn is the longest:** the handover (4 key reads and 1,193 fingerprints at the HP's count) plus chunk 0.
+     - **Measured in the twin** (a private turn probe, `ptree17d.py turn`, at 1,182 notes): **0.261 s**, of which the handover is 0.245 s (0.204 ms a read) and chunk 0 is 0.016 s. The longest later turn was 0.080 s, an `fp_step`.
+     - The boot's first two answers came 0.249 s after the ready line (the end of `notebook_replay`) and 0.508 s after it (one first turn later): item 17c's two "late answers".
+     - **The longest gap over every answered poll**, with the first turn included, was 2.149 s on the probe build and 2.108 s on the proposal's own build. The median was 2.068 s on both.
+     - **The bound** (poll, plus path, plus the longest turn) is about 2.33 s in the twin.
+     - **On the HP, estimated:**
+       - the handover is 1,197 × 0.2134 ms = 0.256 s, growing by 0.21 ms a note;
+       - the first turn is about 0.27 to 0.29 s, at most about 0.33 s;
+       - the longest gap is **about 2.4 s**.
+     - **L stays 10 s, and M stays at most 17.4 s.**
+     - Item 17c's "the longest turn is an `fp_step`, 0.22 s" was wrong, and is corrected.
+     - Newly named limit: the 3× time limit counts from the 8th chunk, so a part slow on chunk 0 lengthens the first turn unjudged.
+   - **b. The watchdog during the take-back.**
+     - **What pets:** only the HR wait and the old driver's command poll breathe.
+     - **What does not:** `gate_stop`, `port_reset`'s waits, `ahci_port_open`'s waits, `ahci_cmd`'s idle wait and the part's own waits.
+     - **The longest stretch without a pet**, from the constants, on the path that ends in a working port: **about 12.0 s**. That is the take-back's stop 1 s, then `port_reset` (stop 1 s, COMRESET, DET 1 s, stop 1 s, BSY/DRQ/ERR 5 s, stop 1 s), then `ahci_port_open` 1.5 s, then the next command's idle wait 0.5 s.
+     - **Against the 30 s TCO:** up to 1 s since the last pet comes before that stretch, plus the part's own turn. So the worst is about 13 s plus the part's turn, leaving about 17 s before the TCO would reset; a turn that long is a hang, the watchdog's to catch.
+     - This bound is by reading; the twin cannot hold those bits.
+   - **c. The turn numbers are decimal:** 1,024 and 1,025 (printed `00000400` and `00000401`). This is corrected in the README, and in item 17c's record above.
+3. **disk_select's SUD, recorded for a later ring (no code changed).** disk_select (L:1721-1724) sets PxCMD.SUD under CAP.SSS without stopping the port first. AHCI 1.3.1 10.3.1 allows SUD to change only with ST and CR both 0, and the firmware may hand over a running port. The take-back's `sud_restore` already writes SUD only after its stop. **For the plan:** a later ring that opens disk_select should stop the port (ST, then CR awaited) before it sets SUD.
+
+**The item 21 note** is added under item 15's "For later items": sitting 1 records the HP's PxCMD (ALPE, ASP) and PxSCTL (IPM, SPD). **For the orchestrator:** the ruling says port 1, but every HP boot on record chose port 0 (`S7: disk port 0 488397168 …`, `history/2026-09-18-ring7c-serial.log:11`), so the note says "the port disk_select chooses".
+
+**Shown privately, never proposed.** Every output is in the proposal's `evidence/`.
+- **The jam, again** (`jamprobe17d.py`), with 0 problems, as at items 17, 17b and 17c:
+  - `takeback force 1 tfd 00000441`;
+  - `reset tfd 00000130`;
+  - `disagree 8 2083 failed`, `demoted … failed`;
+  - `first pet check after the reset tfd 00000050 … serr 00000000`;
+  - `S8: healthy 8`;
+  - no pet withheld.
+- **The bench's cut, unchanged:** `generic 879 bytes` on both disks, the old driver 133 median and 135 worst, disk-good 42/44/792, **`verdict: beats`**.
+- Item 17c's other demonstrations were not run again. The only code change is the link test, whose IPM 1 path in the twin is item 17c's.
+
+**The gates, in the scratch tree** (`stage8/out/item17d-8d/tree/`: `git archive` of `98740c8` with the two files laid over it; item 16c's draft tools for `DISK_8D_DRAFT`; run one at a time by `run17d.py`):
+- `./stage8/test-8d.sh 1`: `8d test 1: FAIL (1 s)`, `8d gate: FAIL (1 of tests 1)`. It is red only for items 22 and 23 and `hp-day.py --help`. With the draft tools: **`8d test 1: PASS (20 s)`**, 134 checks 0 failed, `8d gate: PASS (tests 1) on a draft`.
+- With the draft tools, `./stage8/test-8d.sh 3`: `the twin: as the plan says (1823 s)`, **`8d test 3: PASS (1824 s)`**, `8d gate: PASS (tests 3) on a draft`.
+- `./stage8/test-8a.sh`, whole: `PASS test 1` to `PASS test 4`, `--- ./stage7/test-7d.sh: green ---`, **`All automated tests passed.`** (2,675 s), on the final files.
+- `./stage8/test-8c.sh 1`, with the private NASM first on PATH: **`8c test 1: PASS (71 s)`**, `8c gate: PASS (tests 1)`.
+- No QEMU was left.
+- I stopped one earlier gate run myself after its bench and test 1, when I reworded a comment in the take-back's header. All the runs above are on the final files.
+
+**Refusals in this run:** one, from this repo's own hook, and none from Kiln. Word for word: "BLOCKED by .claude/hooks/protect-tests.py. stage8/test-8d.sh is frozen acceptance machinery, and this call would modify it (a script that writes files)." It came from a heredoc that filled the README's placeholders; the README text names that gate script. This is CLAUDE.md's known false deny, and it was met once by its remedy: the Edit tool for the prose.
+**Disk use:** `stage8/out/item17d-8d/` holds 3.1 GB, mostly the scratch tree's gate scratch and the probe trees; the proposal folder holds 1.2 MB; 531 GB is free.
+No real call was made, and nothing was written to a record. The HP, the serial port and broker/probe.py were never used. The only touch of 9995 was one local bind test of the free ports before the gates; nothing was sent to it.
+
 ## Next action
 
-**Ring 8d item 17, third run, is DONE (15 December 2026): the fresh review's points A to G answered and the proposal remade in `stage8/out/probe8d/item17c/`. STOP** (plan stop 10):
+**Ring 8d item 17, fourth run, is DONE (15 December 2026): the review of item 17c answered and the proposal remade in `stage8/out/probe8d/item17d/`. STOP** (plan stop 10):
+1. A review of the changed lines: `README.md`, `loader-17c-to-17d.diff` (`2461c222…2122`; the seed's diff is empty), `callers.txt` and `evidence/`.
+2. The owner's word on the reviewed diff.
+3. The orchestrator applies `loader-8d.asm` (`5e839190…d632`) and `stage8-8d.asm` (`5bc49b21…e910`, unchanged since item 17c) in one commit. The build should be `6ebf9252…c9c2`.
+4. Item 18 runs the build, ring 8c's whole gate and test 3(f).
+
+The record is above.
+- **In the scratch tree:**
+  - test 1 `PASS` on a draft;
+  - **`8d test 3: PASS (1824 s)`** on a draft;
+  - ring 8a's whole gate `All automated tests passed.`;
+  - `8c test 1: PASS (71 s)`;
+  - the bench's pins stand: 879 bytes, 133 and 135, `beats`.
+- **For the orchestrator and the reviewer:**
+  - The take-back accepts IPM 1, 2 and 6 with DET 3, by the ruling; DevSleep and any other value reset. The twin shows these only through private builds.
+  - The HP's first turn is about 0.3 s, and the longest poll gap about 2.4 s. L stays 10 s, and M stays at most 17.4 s.
+  - The longest stretch without a pet in the take-back is about 12 s, plus the part's own turn and up to 1 s before it.
+  - **The port in the item 21 note:** the ruling said port 1, but the HP's disk is on port 0 by every record. Please confirm.
+  - disk_select's SUD-without-stop is recorded for a later ring.
+
+Earlier — **Ring 8d item 17, third run, was DONE (15 December 2026): the fresh review's points A to G answered and the proposal remade in `stage8/out/probe8d/item17c/`. STOP** (plan stop 10):
 1. A review of the changed lines: `README.md`, `loader-17b-to-17c.diff` (`acfa7289…414b`), `stage8-17b-to-17c.diff` (`7ed01983…9616`), `callers.txt` and `evidence/`.
 2. The owner's word on the reviewed diff.
 3. The orchestrator applies `loader-8d.asm` (`a59a81f2…4486`) and `stage8-8d.asm` (`5bc49b21…e910`) in one commit. The build should be `cb24739b…cbaf`.
@@ -7046,7 +7138,7 @@ The record is above.
   - B's SUD write runs in the twin only under an instrumented loader that takes CAP.SSS as set. There it wrote SUD with ST and CR both 0.
   - These three branches are proven only by reading.
   - A GHC.HR that never clears reuses PARTS.md's `ERR: disk port reset failed`, so no new line.
-  - IPM not 1 now forces a reset after every turn. If the HP's link idles in a low power state between turns, each turn would reset and the part would be demoted `failed`. The old driver sets no ALPE, and drives usually ship with DIPM off, so this is not expected. That is safe, but the sitting would show it.
+  - IPM not 1 now forces a reset after every turn. If the HP's link idles in a low power state between turns, each turn would reset and the part would be demoted `failed`. The old driver sets no ALPE, and drives usually ship with DIPM off, so this is not expected. That is safe, but the sitting would show it. (Superseded at item 17d by the orchestrator's ruling: IPM 2 and 6 are accepted.)
 
 Earlier — **Ring 8d item 17, second run, was DONE (15 December 2026): the reviewer's findings answered and the proposal remade in `stage8/out/probe8d/item17b/`. STOP** (plan stop 10):
 1. A fresh review of the changed lines: `README.md`, `loader-17-to-17b.diff` `9be103ea…7e52`, `stage8-17-to-17b.diff` `c709b3ea…4551`, `callers.txt`.
