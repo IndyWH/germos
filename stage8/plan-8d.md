@@ -111,6 +111,16 @@ Orchestrator's note, 15 December 2026, after item 17d's review: the 2.1-2.3 s ab
 turn, which runs the handover's fingerprint reads with chunk 0 (0.261 s in the twin at the HP's note count). With it,
 the longest gap is about 2.4 s on the HP (2.108-2.149 s in the twin). L = 10 s and M at most 17.4 s still hold.
 
+### The owner's word, 16 December 2026: the take's walk without the part (option b)
+
+Asked after item 17g's review and the take-gap measurement (stage8/out/probe8d/take-gap/, germos ff5309d): "Option b".
+Every `molt` word's notebook walk (`molt_scan`) is read by the old driver alone; the disk part takes no turn in it, in
+shadow and live. In the twin at 1,193 notes that walk takes 0.243 s, against 1.487 s with the part. The sweep, the
+fingerprint check and every other gate path are unchanged. Item 21's `hp-day.py` resets its silence clock on any
+`order:` answer, not only `order: count`; with both, the longest gap stays about 2.4 s, L 10 s, M at most 17.4 s.
+The other whole-notebook walks (the restart's `fp_check`, outside L; the owner's `! trial` words) stay as they are
+and are named in item 17's README.
+
 ### The orchestrator's rulings at item 16, 11 December 2026
 
 Given before and after the freeze proposal's review (reviewer CONCERNS, all answered here). They hold over the plan
