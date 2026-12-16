@@ -596,6 +596,7 @@ The tools are reviewed, frozen after review, and on the launcher's watched list.
 | 23 | **The unrepairable line's wording.** Spec-8d:120 says "do not restart GermOS: remove the GermOS stick and boot the live USB". The plan prints `S8: Remove the GermOS stick now: do not restart GermOS; boot the live USB`, on the console and raw to serial | The stick comes first, before any restart |
 | 24 | **W7 (c):** `damaged` (refused even beside a blank port), the notebook refusal, the home refusal, the latter two only on a disk recognised as `germos` that boot. This supersedes DISK.md's `blank` and selection sentences, NOTEBOOK.md's fresh-notebook rule, and HOME.md's home format, for every disk | A restart's harm comes from the boot's own destructive steps |
 | 25 | `germos tco hold`, and the silence stop with its stated margin | To prove the halt on the Q77 once, and to warn before a watchdog restart |
+| 26 | Every `molt` word's notebook walk (`molt_scan`) is read by the old driver alone, around `disk_gate`, in shadow and live; in shadow those reads are made once, not twice (stage8/spec.md:117; spec-8d.md:72 and 194, decision 3) | The owner's word of 16 December (option b): the walk in one turn through the gate widened the poll gap past L's sizing rule |
 
 ## Conventions for every item
 
