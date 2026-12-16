@@ -1701,6 +1701,7 @@ ahci_identify:
 disk_select:
         xor     r12d, r12d
         mov     dword [ports_mask], 0
+        mov     dword [germos_boot], 0  ; W7 (c): set only when a germos port is chosen
 .port:
         cmp     r12d, MAX_PORTS
         jae     .choose
@@ -1788,7 +1789,11 @@ disk_select:
         mov     al, DISK_GERMOS
         call    port_with_word
         cmp     eax, -1
-        jne     .chosen
+        jne     .chosen_germos
+        mov     al, DISK_DAMAGED        ; W7 (c): any damaged port refuses, a blank one beside it or not
+        call    port_with_word
+        cmp     eax, -1
+        jne     .damaged
         mov     al, DISK_BLANK
         call    port_with_word
         cmp     eax, -1
@@ -1800,6 +1805,9 @@ disk_select:
         mov     [ahci_sectors], eax
         call    gpt_write               ; the table, then "S7: gpt written"
         mov     eax, [ahci_port]
+        jmp     .chosen
+.chosen_germos:
+        mov     dword [germos_boot], 1
 .chosen:
         call    ahci_port_open          ; open again: another port may have held the list
         mov     eax, [ahci_port]
@@ -1813,6 +1821,16 @@ disk_select:
 .no_disk:
         lea     rsi, [err_no_sata]
         call    serial_err
+.damaged:
+        ; ERR: damaged disk, not formatted - port 0: blank, port 1: damaged
+        lea     rsi, [msg_err]
+        call    serial_puts
+        lea     rsi, [err_damaged]
+        call    serial_puts
+        call    port_names
+        lea     rsi, [msg_crlf]
+        call    serial_puts
+        jmp     refuse_tail
 .refuse:
         ; ERR: no GermOS disk and no blank disk - port 0: other, port 1: gpt
         lea     rsi, [msg_err]
@@ -1865,6 +1883,9 @@ word_string:
         je      .out
         lea     rsi, [word_torn]
         cmp     al, DISK_TORN
+        je      .out
+        lea     rsi, [word_damaged]
+        cmp     al, DISK_DAMAGED
         je      .out
         lea     rsi, [word_other]
 .out:
@@ -1919,11 +1940,101 @@ disk_classify:
         call    gpt_validate
         ret
 .blank:
+        call    backup_valid            ; W7 (c): a valid backup header makes it damaged
+        test    eax, eax
+        jnz     .damaged
         mov     al, DISK_BLANK
+        ret
+.damaged:
+        mov     al, DISK_DAMAGED
         ret
 .other:
         mov     al, DISK_OTHER
         ret
+
+; backup_valid - W7 (c) (ring 8d item 15's draft): EAX = 1 when the open port's last sector,
+; LBA N - 1, holds a valid backup GPT header - EFI PART, size 92, MyLBA N - 1, its CRC-32 over
+; the 92 bytes with the CRC field zero - else 0. Reads into sector_buf; preserves R12 and R13.
+backup_valid:
+        mov     ebx, [ahci_sectors]
+        dec     ebx
+        mov     eax, VBLK_T_IN
+        lea     rdi, [sector_buf]
+        call    ahci_rw
+        lea     rsi, [sector_buf]
+        mov     rax, 'EFI PART'
+        cmp     [rsi], rax
+        jne     .no
+        cmp     dword [rsi + 12], 92
+        jne     .no
+        mov     eax, [ahci_sectors]
+        dec     eax                     ; N - 1, the high half zero
+        cmp     [rsi + 24], rax
+        jne     .no
+        mov     eax, 0xFFFFFFFF
+        mov     ecx, 16
+        call    crc32_update
+        push    rsi
+        lea     rsi, [crc_zero4]
+        mov     ecx, 4
+        call    crc32_update
+        pop     rsi
+        push    rsi
+        add     rsi, 20
+        mov     ecx, 72
+        call    crc32_update
+        pop     rsi
+        not     eax
+        cmp     eax, [rsi + 16]
+        jne     .no
+        mov     eax, 1
+        ret
+.no:
+        xor     eax, eax
+        ret
+
+; port_names - every identified port as "port <p>: <word>", comma separated, in port order
+; (the clauses of disk_select's refusal lines). Clobbers RAX, RDX, RSI, R12, R13.
+port_names:
+        xor     r12d, r12d
+        xor     r13d, r13d
+.name:
+        cmp     r12d, MAX_PORTS
+        jae     .named
+        bt      dword [ports_mask], r12d
+        jnc     .name_next
+        test    r13d, r13d
+        jz      .first_name
+        lea     rsi, [msg_comma]
+        call    serial_puts
+.first_name:
+        lea     rsi, [msg_port]
+        call    serial_puts
+        mov     eax, r12d
+        call    serial_putdec
+        lea     rsi, [msg_colon]
+        call    serial_puts
+        lea     rdx, [port_word]
+        movzx   eax, byte [rdx + r12]
+        call    word_string
+        call    serial_puts
+        inc     r13d
+.name_next:
+        inc     r12d
+        jmp     .name
+.named:
+        ret
+
+; refuse_tail - W7 (c) (ring 8d item 15's draft): after a refusal's ERR: line, the remove line,
+; the watchdog found, halted whether or not this boot armed it, and read back; then the halt.
+; Writes nothing to any disk. Never returns.
+refuse_tail:
+        lea     rsi, [msg_remove]
+        call    serial_puts
+        call    tco_find
+        call    tco_halt                ; ring 8d: it reads the halt back itself
+.halt:
+        jmp     halt_forever
 
 ; buf_zero - RSI = a buffer, ECX = its length in qwords. EAX = 1 if every
 ; qword is zero, else 0. Preserves everything else.
@@ -2202,8 +2313,41 @@ blk_rw:
         cmp     ebx, [rbp + PART_SECTORS]
         jae     .beyond
         add     ebx, [rbp + PART_BASE]
-        call    ahci_rw
+        call    disk_gate               ; ring 8d: the one entry but nb_read_old's; the old driver before the handover
         pop     rbx
+        ret
+.beyond:
+        lea     rsi, [err_disk_beyond]
+        call    serial_err
+
+; nb_read_old - EBX = a sector of the notes partition, RDI = a 512-byte
+; buffer: read there by the old driver alone, whatever the gate's state
+; (item 17h, the owner's word of 16 December 2026, option b: molt_scan's
+; walk gives the disk part no turn, in shadow and live). Before the
+; handover it is disk_rw's read itself. After it, the gate's own
+; old-driver read (old_rw, as disk_gate's .old path), counted in dk_walk,
+; never in dk_reads, which counts only reads both drivers made and found
+; equal, or reads the part served. It sets no state, so nothing outlives
+; the call. Returns only on success: a failure is the old driver's named
+; ERR: line and a halt, as through the gate. EAX is ignored. Preserves
+; everything.
+nb_read_old:
+        push    rax
+        mov     eax, VBLK_T_IN
+        cmp     dword [gate_on], 0
+        jne     .after
+        call    disk_rw
+        pop     rax
+        ret
+.after:
+        push    rbx
+        cmp     ebx, [part_notes + PART_SECTORS]
+        jae     .beyond
+        add     ebx, [part_notes + PART_BASE]
+        call    old_rw
+        inc     dword [dk_walk]
+        pop     rbx
+        pop     rax
         ret
 .beyond:
         lea     rsi, [err_disk_beyond]
@@ -2258,6 +2402,27 @@ notebook_init:
         ret
 
 .format:
+        cmp     dword [germos_boot], 0  ; W7 (c): only on a disk recognised as germos this boot
+        je      .format_now
+        mov     ebx, 1
+.look:
+        cmp     ebx, 64
+        jae     .format_now
+        cmp     ebx, [disk_sectors]
+        jae     .format_now
+        mov     eax, VBLK_T_IN
+        lea     rdi, [sector_buf]
+        call    disk_rw
+        call    record_valid
+        test    eax, eax
+        jnz     .refuse
+        inc     ebx
+        jmp     .look
+.refuse:
+        lea     rsi, [err_nb_behind]
+        call    serial_err_line
+        jmp     refuse_tail
+.format_now:
         lea     rdi, [sector_buf]       ; the header, from a clean sector
         mov     ecx, 64
         xor     eax, eax
@@ -2379,6 +2544,27 @@ home_init:
         ret
 
 .format:
+        cmp     dword [germos_boot], 0  ; W7 (c): only on a disk recognised as germos this boot
+        je      .format_now
+        mov     ebx, HOME_TABLE_FIRST
+.look:
+        mov     eax, VBLK_T_IN
+        lea     rdi, [sector_buf]
+        call    home_rw
+        lea     rsi, [sector_buf]
+        mov     ecx, 64
+        call    buf_zero
+        test    eax, eax
+        jz      .refuse
+        inc     ebx
+        cmp     ebx, HOME_TABLE_FIRST + HOME_TABLE_SECTORS
+        jb      .look
+        jmp     .format_now
+.refuse:
+        lea     rsi, [err_home_behind]
+        call    serial_err_line
+        jmp     refuse_tail
+.format_now:
         lea     rdi, [sector_buf]       ; the header, from a clean sector
         mov     ecx, 64
         xor     eax, eax
@@ -2738,10 +2924,8 @@ put_state_of:
         jne     .out
         mov     al, ' '
         stosb
-        lea     rsi, [w_watchdog]
-        cmp     byte [rbx + SS_WHY], WHY_WATCHDOG
-        je      .word
-        lea     rsi, [w_unhealthy]
+        movzx   eax, byte [rbx + SS_WHY]
+        call    why_word
 .word:
         call    str_copy
 .out:   ret
@@ -2751,12 +2935,15 @@ put_state_of:
 ; molt_scan - the notebook read from disk, every molt note applied in
 ; journal order (parts.py's history, counts_of, probation_of, arrival and
 ; unhealthy_run as one forward pass). Clobbers registers freely; uses
-; sector_buf.
+; sector_buf. Each note is read by the old driver alone (nb_read_old,
+; item 17h): at boot, before the handover, and for every molt word after
+; it, so the disk part takes no turn in this walk.
 molt_scan:
         xor     eax, eax
         mov     [ms_any], eax
         mov     [ms_boots], eax
         mov     [ms_run], eax
+        mov     [ms_has_disk], eax
         mov     dword [ms_last], -1
         lea     rdi, [ms_slots]
         mov     ecx, SLOT_N * SS_SIZE
@@ -2768,7 +2955,7 @@ molt_scan:
         ja      .done
         mov     eax, VBLK_T_IN
         lea     rdi, [sector_buf]
-        call    disk_rw
+        call    nb_read_old             ; item 17h: the old driver alone, never a part turn
         movzx   ecx, word [sector_buf + 8]
         cmp     ecx, 5
         jb      .next
@@ -2977,6 +3164,8 @@ w_state:
         ret
 
 ; w_why - EDX = a word's index: EAX = WHY_WATCHDOG or WHY_UNHEALTHY, or -1.
+; Ring 8d: also readback, failed and disagree, which only the disk slot's
+; notes carry (PARTS.md, "The notes, for the disk slot").
 w_why:
         push    rdi
         push    rcx
@@ -2990,10 +3179,42 @@ w_why:
         mov     ecx, 9
         call    w_is
         je      .out
+        mov     eax, WHY_READBACK
+        lea     rdi, [w_readback]
+        mov     ecx, w_readback_len
+        call    w_is
+        je      .out
+        mov     eax, WHY_FAILED
+        lea     rdi, [w_failed]
+        mov     ecx, w_failed_len
+        call    w_is
+        je      .out
+        mov     eax, WHY_DISAGREE
+        lea     rdi, [w_disagree]
+        mov     ecx, w_disagree_len
+        call    w_is
+        je      .out
         mov     eax, -1
 .out:   pop     rcx
         pop     rdi
         ret
+
+; why_word - EAX = a WHY_ value: RSI = its word. Preserves everything else.
+why_word:
+        lea     rsi, [w_watchdog]
+        cmp     eax, WHY_WATCHDOG
+        je      .out
+        lea     rsi, [w_unhealthy]
+        cmp     eax, WHY_UNHEALTHY
+        je      .out
+        lea     rsi, [w_readback]
+        cmp     eax, WHY_READBACK
+        je      .out
+        lea     rsi, [w_failed]
+        cmp     eax, WHY_FAILED
+        je      .out
+        lea     rsi, [w_disagree]
+.out:   ret
 
 ; slot_rec - EAX = a slot's table index: RBX = its record. Preserves the rest.
 slot_rec:
@@ -3148,6 +3369,7 @@ ms_apply:
         jc      .ret
         mov     [ms_vals + 8], eax
         mov     [ms_last], r12d
+        call    ms_mark
         cmp     r12d, 0
         jl      .ret
         mov     eax, r12d
@@ -3187,6 +3409,7 @@ ms_apply:
         call    w_hex16
         jc      .ret
         mov     [ms_last], r12d
+        call    ms_mark
         cmp     r12d, 0
         jl      .ret
         mov     eax, r12d
@@ -3211,6 +3434,7 @@ ms_apply:
         je      .ret
         mov     dword [ms_run], 0
         mov     [ms_last], r12d
+        call    ms_mark
         cmp     r12d, 0
         jl      .ret
         mov     r14d, eax
@@ -3228,6 +3452,7 @@ ms_apply:
         call    ms_undo_state           ; ms_newst, or CF
         jc      .ret
         mov     [ms_last], r12d
+        call    ms_mark
         cmp     r12d, 0
         jl      .ret
         mov     eax, r12d
@@ -3268,6 +3493,7 @@ ms_apply:
         call    w_dec
         jc      .ret
         mov     [ms_vals + 8], eax
+        call    ms_mark
         cmp     r12d, 0
         jl      .ret
         mov     eax, r12d
@@ -3288,6 +3514,14 @@ ms_apply:
         add     rsi, ACC_SIZE
         dec     ecx
         jmp     .c_acc
+
+; ms_mark - R12D = the slot of a note just read as one of its kinds: the
+; panel rule's flag, set for the disk slot (ring 8d). Preserves everything.
+ms_mark:
+        cmp     r12d, SLOT_DISK
+        jne     .ret
+        mov     dword [ms_has_disk], 1
+.ret:   ret
 
 ; ms_undo_state - the words from 3 as a state (parts.py's state_words):
 ; ms_newst = kind, why, build; CF if not a state.
@@ -3563,6 +3797,7 @@ slot_on_probation:
 molt_boot:
         mov     dword [part_loaded], 0
         mov     dword [part_state], 0
+        mov     dword [disk_state], 0   ; ring 8d: the disk slot's, likewise
         call    molt_scan
         cmp     dword [ms_any], 0
         je      .generic
@@ -3641,18 +3876,13 @@ molt_boot:
         call    str_copy
         mov     eax, [boot_n]
         call    put_dec
-        mov     al, ' '
-        stosb
+        ; ring 8d: each loaded slot's pair, in the table's order
+        mov     edx, [part_state]
         xor     eax, eax
-        call    put_slot
-        mov     al, ' '
-        stosb
-        lea     rsi, [w_shadow]
-        cmp     dword [part_state], ST_SHADOW
-        je      .bn_state
-        lea     rsi, [w_live]
-.bn_state:
-        call    str_copy
+        call    .bn_pair
+        mov     edx, [disk_state]
+        mov     eax, SLOT_DISK
+        call    .bn_pair
         mov     byte [rdi], 0
         lea     rsi, [ldr_note]
         call    molt_note
@@ -3668,6 +3898,8 @@ molt_boot:
         jmp     .gates
 .shadow_init:
         call    mouse_init
+        cmp     dword [part_state], 0   ; ring 8d: the disk slot alone loaded: ring 7d's gates stay
+        je      .no_gates
 .gates:
         ; the stubs that feed the raw ring, in place of ring 7d's gates
         lea     rdi, [idt + 0x21*16]
@@ -3676,12 +3908,35 @@ molt_boot:
         lea     rdi, [idt + 0x2C*16]
         lea     rax, [irq12_part]
         call    idt_set_gate
+.no_gates:
         ret
 .kat_fail:
         lea     rsi, [err_kat]
         call    serial_err_line
 .generic:
         call    mouse_init
+        ret
+; .bn_pair - EAX = a slot, EDX = its state this boot (0 when not loaded), RDI
+; the note: " <slot> shadow|live" appended when loaded. Clobbers RAX, RSI.
+.bn_pair:
+        test    edx, edx
+        jz      .bn_ret
+        push    rdx
+        push    rax
+        mov     al, ' '
+        stosb
+        pop     rax
+        call    put_slot
+        mov     al, ' '
+        stosb
+        pop     rdx
+        lea     rsi, [w_shadow]
+        cmp     edx, ST_SHADOW
+        je      .bn_word
+        lea     rsi, [w_live]
+.bn_word:
+        call    str_copy
+.bn_ret:
         ret
 
 ; molt_ready - S7: keyboard ready is out: S8: lines go raw from here, and
@@ -3808,11 +4063,9 @@ demote_note:
         rep     movsb
         mov     al, ' '
         stosb
-        lea     rsi, [w_watchdog]
-        cmp     r13d, WHY_WATCHDOG
-        je      .w
-        lea     rsi, [w_unhealthy]
-.w:     call    str_copy
+        mov     eax, r13d
+        call    why_word
+        call    str_copy
         mov     byte [rdi], 0
         lea     rsi, [ldr_note]
         call    molt_note
@@ -3852,7 +4105,7 @@ door:
         lea     rdi, [part_region]
         test    r12d, r12d
         jz      .read
-        lea     rdi, [comp_region + APP_BLOB_OFF]   ; a slot this ring cannot load: judged only
+        lea     rdi, [part_region_disk]             ; ring 8d: the disk slot's own region
 .read:
         mov     r9, rdi                 ; the bytes' home
         push    rbx
@@ -3884,11 +4137,14 @@ door:
         mov     edx, r12d
         call    check_part
         jc      .bad_header
-        test    r12d, r12d
-        jnz     .judged
         movzx   eax, byte [r13 + SS_KIND]
-        mov     [part_state], eax
         mov     dword [part_loaded], 1
+        test    r12d, r12d
+        jnz     .disk_slot
+        mov     [part_state], eax
+        jmp     .judged
+.disk_slot:
+        mov     [disk_state], eax       ; ring 8d: loaded in its own region
 .judged:
         lea     rdi, [ldr_line]            ; "S8: part <slot> <state> <b>"
         lea     rsi, [w_s8_part]
@@ -4075,7 +4331,28 @@ check_part:
 ; slot i8042's region: RSP 16-aligned and kept in memory, since a part may
 ; clobber every register but RSP; DF cleared after. Returns RAX.
 part_call:
+        xor     r10d, r10d              ; slot i8042
+; part_call_slot - ring 8d: R10D = the slot whose region holds the part; EAX,
+; RDI, RSI, RDX, RCX as part_call's. A call while another part call runs is
+; refused (RAX = -1) and counted in the obs page's part_nested; a call into
+; the disk part outside a turn is refused and counted in disk_outside.
+part_call_slot:
+        cmp     dword [part_busy], 0
+        jne     .nested
         lea     r11, [part_region]
+        test    r10d, r10d
+        jz      .region
+        lea     r11, [part_region_disk]
+        cmp     dword [disk_turn], 0
+        jne     .region
+        inc     qword [obs_page + OBS_8D_OUTSIDE]
+        mov     rax, -1
+        ret
+.nested:
+        inc     qword [obs_page + OBS_8D_NESTED]
+        mov     rax, -1
+        ret
+.region:
         mov     eax, [r11 + rax]
         add     rax, r11
         push    rbx
@@ -4084,11 +4361,13 @@ part_call:
         push    r13
         push    r14
         push    r15
+        mov     dword [part_busy], 1
         mov     [part_saved_rsp], rsp
         and     rsp, -16
         call    rax
         mov     rsp, [part_saved_rsp]
         cld
+        mov     dword [part_busy], 0
         pop     r15
         pop     r14
         pop     r13
@@ -4223,6 +4502,8 @@ tco_evidence:
 
 ; tco_halt - TCO_TMR_HLT set in TCO1_CNT when there is a TCO; NMI_NOW is
 ; write-1-to-clear, so it is never written back. Clobbers RAX, RDX.
+; Ring 8d: the halt is read back, on every call; a halt that did not hold is
+; "ERR: tco halt did not hold" by serial_err_line, and the caller goes on.
 tco_halt:
         mov     edx, [tco_base]
         test    edx, edx
@@ -4232,6 +4513,13 @@ tco_halt:
         and     ax, 0xFEFF
         or      ax, 0x0800
         out     dx, ax
+        in      ax, dx
+        test    ax, 0x0800
+        jnz     .out
+        push    rsi
+        lea     rsi, [err_tco_hold]
+        call    serial_err_line
+        pop     rsi
 .out:   ret
 
 ; tco_arm - PARTS.md's arming and its line. Clobbers RAX, RCX, RDX, RSI,
@@ -4306,6 +4594,25 @@ tco_arm:
 ; with a part loaded, which leaves any wait. Preserves every register;
 ; the flags are not preserved.
 molt_breath:
+        cmp     dword [gate_on], 0      ; ring 8d: after the handover, the old driver's
+        je      .breathe                ; command wait outside the gate is a named halt
+        cmp     dword [in_gate], 0
+        jne     .breathe
+        push    rax
+        push    rdx
+        mov     rax, [rsp + 16]         ; the caller's return address
+        lea     rdx, [ahci_cmd]
+        cmp     rax, rdx
+        jb      .inside
+        lea     rdx, [ahci_rw]
+        cmp     rax, rdx
+        jae     .inside
+        lea     rsi, [err_outside]
+        call    serial_err
+.inside:
+        pop     rdx
+        pop     rax
+.breathe:
         mov     dword [in_wait], 1
         inc     qword [heartbeat]
         cmp     dword [tco_armed], 0
@@ -4350,12 +4657,31 @@ molt_pet:
         test    al, 0xC0
         jnz     .out
         cmp     dword [part_state], ST_LIVE     ; 4. a live part's health
-        jne     .pet
+        jne     .disk
         mov     eax, PH_HEALTH
         lea     rdi, [svc3_live]
         call    part_call
         test    rax, rax
         jnz     .out
+.disk:
+        cmp     dword [disk_state], 0   ; ring 8d: the disk slot's conditions 5 and 4
+        je      .pet
+        cmp     dword [tb_wait], 0      ; a breath of the take-back's own waits (tb_breath; item
+        jne     .health                 ; 17's fifth run): no port register is read while it works
+        mov     rdi, [ahci_port_regs]
+        test    dword [rdi + PX_IS], PXIS_TFES
+        jnz     .out
+        test    dword [rdi + PX_TFD], TFD_ERR
+        jnz     .out
+        test    dword [rdi + PX_SERR], PXSERR_ERRS
+        jnz     .out
+.health:
+        cmp     dword [disk_active], 0  ; its last health answer, while it takes live turns
+        je      .pet
+        cmp     dword [disk_state], ST_LIVE
+        jne     .pet
+        cmp     qword [disk_health], 0
+        jne     .out
 .pet:
         mov     edx, [tco_base]
         add     edx, TCO_RLD
@@ -4384,14 +4710,32 @@ exc_blame:
         call    serial_puts
         mov     rax, r8
         call    serial_putdec
+        xor     r11d, r11d              ; ring 8d: the slot whose region holds the RIP
         lea     rcx, [part_region]
+        mov     rax, r9
+        sub     rax, rcx
+        jb      .try_disk
+        cmp     rax, PART_MAX
+        jb      .in_part
+.try_disk:
+        mov     r11d, SLOT_DISK
+        lea     rcx, [part_region_disk]
         mov     rax, r9
         sub     rax, rcx
         jb      .seed
         cmp     rax, PART_MAX
         jae     .seed
+.in_part:
         mov     r10, rax
         lea     rsi, [msg_in_part]
+        call    serial_puts
+        lea     rdi, [ldr_hex]
+        mov     eax, r11d
+        call    put_slot
+        mov     byte [rdi], 0
+        lea     rsi, [ldr_hex]
+        call    serial_puts
+        lea     rsi, [msg_in_part_at]
         call    serial_puts
         lea     rdi, [ldr_hex]
         mov     eax, r10d
@@ -4408,6 +4752,1536 @@ exc_blame:
         lea     rsi, [msg_crlf]
         call    serial_puts
         ret
+
+; ===========================================================================
+; Ring 8d: the disk gate, the turns, the take-back and the checks (PARTS.md, "Ring 8d: the disk";
+; plan-8d.md, "The loader's one opening"). From the handover every disk access from outside this block
+; goes through disk_gate but molt_scan's walk (nb_read_old) and germos disk reset's key-sector reads
+; (order_disk_reset), both by old_rw; inside it the gate's own code (such as the sweep, turn_checks,
+; fp_read and repair) uses old_rw too; the old driver above (ahci_port_base to ahci_identify, cut by
+; bench-disk.py and left byte for byte) is driven only from here. A finding is recorded at once and
+; journaled outside the gate (disk_journal), since the gate may be serving the very note being appended.
+; ===========================================================================
+
+; disk_gate - EAX = VBLK_T_IN, VBLK_T_OUT or GATE_FLUSH; EBX = the absolute
+; LBA; RDI = a 512-byte buffer. The one entry of blk_rw and of the seed's
+; flushes. Before the handover it is the old driver itself. After it: in
+; shadow the old driver serves and the part gets a turn on every read; live
+; the part serves, every write read back; once the part is demoted, or on a
+; boot that did not load it, the old driver. Returns only on success.
+; Preserves everything.
+disk_gate:
+        cmp     dword [gate_on], 0
+        jne     .gated
+        cmp     eax, GATE_FLUSH
+        je      old_flush
+        jmp     ahci_rw
+.gated:
+        SAVE_ALL
+        mov     [g_op], eax
+        mov     [g_lba], ebx
+        mov     [g_buf], rdi
+        cmp     eax, GATE_FLUSH
+        jne     .rw
+        call    old_flush               ; every flush on the old driver's turn
+        jmp     .out
+.rw:
+        cmp     dword [disk_active], 0
+        je      .old
+        cmp     dword [disk_state], ST_LIVE
+        je      .live
+        cmp     eax, VBLK_T_IN          ; shadow: the part is never asked to write
+        jne     .old
+        call    gate_shadow_read
+        jmp     .out
+.live:
+        call    gate_live
+        jmp     .out
+.old:
+        call    old_rw
+        cmp     dword [g_op], VBLK_T_OUT
+        jne     .out
+        call    fp_written              ; EBX, RDI: the sector's fingerprint follows it
+.out:
+        RESTORE_ALL
+        ret
+
+; old_rw - the old driver, driven by the gate: EAX, EBX (absolute), RDI as
+; ahci_rw's. Preserves everything.
+old_rw:
+        push    rcx
+        mov     ecx, [in_gate]
+        mov     dword [in_gate], 1
+        call    ahci_rw
+        mov     [in_gate], ecx
+        pop     rcx
+        ret
+
+; old_hash - EBX = an absolute LBA, RDI = 512 bytes: read there by the old
+; driver, and RAX = their hash, taken at once, before any part code runs
+; (item 17's second review, finding 1(b)). Clobbers RCX, RDX; preserves the
+; rest.
+old_hash:
+        push    rsi
+        mov     eax, VBLK_T_IN
+        call    old_rw
+        mov     rsi, rdi
+        call    fp_hash
+        pop     rsi
+        ret
+
+; repair - EBX = an absolute LBA, RSI = the 512 bytes that belong there, RAX
+; = the hash those bytes had when the old driver read them or their copy was
+; taken (item 17's second review, finding 1). The source is hashed again
+; first, and on an LBA the fingerprints cover (fp_find) it must match its
+; fingerprint too. Any mismatch - the part changed the copy, or the disk had
+; changed before it was read - and nothing is written: disk_unrepairable
+; halts, EBX the LBA. Else the old driver writes it; its fingerprint is left
+; as it was, since a repair restores what the fingerprint holds and never
+; replaces it (finding 1(c)); and the cache is flushed at once, the gate's
+; own flush (old_flush, what disk_gate does for GATE_FLUSH, called here so
+; the gate's request in g_op, g_lba and g_buf is kept: finding 5).
+; Preserves everything.
+repair:
+        push    rax
+        push    rcx
+        push    rdx
+        push    rdi
+        mov     rdi, rax                ; the hash the source must still have
+        call    fp_hash
+        cmp     rax, rdi
+        jne     .refuse
+        call    fp_find
+        jc      .write
+        cmp     rax, [rdx]
+        jne     .refuse
+.write:
+        mov     eax, VBLK_T_OUT
+        mov     rdi, rsi
+        call    old_rw
+        call    old_flush
+        pop     rdi
+        pop     rdx
+        pop     rcx
+        pop     rax
+        ret
+.refuse:
+        jmp     disk_unrepairable       ; nothing written
+
+; old_flush - FLUSH CACHE EXT by the old driver, never in a part's turn;
+; counted in the obs page (disk_flush_old) after the handover on a boot that
+; loaded the disk slot. Preserves everything.
+old_flush:
+        push    rax
+        push    rbx
+        push    rcx
+        push    rdx
+        push    rdi
+        mov     ecx, [in_gate]
+        mov     dword [in_gate], 1
+        mov     al, 0xEA
+        xor     ebx, ebx
+        xor     edx, edx
+        lea     rdi, [flush_buf]
+        call    ahci_cmd
+        mov     [in_gate], ecx
+        cmp     dword [gate_on], 0
+        je      .out
+        cmp     dword [disk_state], 0
+        je      .out
+        inc     qword [obs_page + OBS_8D_FLUSH_OLD]
+        cmp     dword [disk_turn], 0
+        je      .out
+        inc     qword [obs_page + OBS_8D_FLUSH_PART]
+.out:
+        pop     rdi
+        pop     rdx
+        pop     rcx
+        pop     rbx
+        pop     rax
+        ret
+
+; gate_shadow_read - a real read in shadow (g_lba, g_buf): the old driver
+; reads into the caller's buffer, hashed at once (g_hash); the part's turn
+; reads into gate_b; then the checks (turn_checks), whatever the part
+; answered. All well - the part answered 0, the checks found nothing, the
+; caller's buffer still has its hash, and the part's sector equals it: one
+; read counted. Anything else (item 17's second review, findings 1 and 3):
+; the old driver reads g_lba again into gate_a, hashed. The disk changed
+; there: the first read written back by repair, which checks it first,
+; "wrote". It did not, but the part changed the caller's buffer: the buffer
+; given back from gate_a, "wrote". Else "failed" for a failure, or "read"
+; for a misread; a finding of turn_checks' own was recorded first.
+gate_shadow_read:
+        mov     ebx, [g_lba]
+        mov     rdi, [g_buf]
+        call    old_hash
+        mov     [g_hash], rax
+        mov     eax, VBLK_T_IN
+        mov     ebx, [g_lba]
+        lea     rdi, [gate_b]
+        call    part_turn
+        mov     [gs_rc], eax
+        call    turn_checks
+        setc    al
+        movzx   eax, al
+        mov     [gs_ck], eax
+        mov     rsi, [g_buf]
+        call    fp_hash
+        xor     ecx, ecx
+        cmp     rax, [g_hash]
+        setne   cl
+        mov     [gs_buf], ecx           ; 1: the part changed the caller's buffer
+        or      ecx, [gs_rc]
+        or      ecx, [gs_ck]
+        jnz     .again
+        mov     rsi, [g_buf]
+        lea     rdi, [gate_b]
+        mov     ecx, 64
+        repe    cmpsq
+        jne     .again
+        inc     dword [dk_reads]
+        ret
+.again:
+        mov     ebx, [g_lba]
+        lea     rdi, [gate_a]
+        call    old_hash
+        cmp     rax, [g_hash]
+        je      .unchanged
+        mov     ebx, [g_lba]            ; the disk changed: the first read written back, checked
+        mov     rsi, [g_buf]
+        mov     rax, [g_hash]
+        call    repair
+        mov     eax, F_WROTE
+        jmp     finding
+.unchanged:
+        mov     ebx, [g_lba]
+        cmp     dword [gs_buf], 0
+        je      .why
+        mov     rdi, [g_buf]            ; the caller's buffer, as the disk holds it
+        lea     rsi, [gate_a]
+        mov     ecx, 64
+        rep     movsq
+        mov     eax, F_WROTE
+        jmp     finding
+.why:
+        mov     eax, F_FAILED
+        cmp     dword [gs_rc], 0
+        jne     finding
+        cmp     dword [gs_ck], 0
+        jne     .ret                    ; turn_checks' own finding stands
+        mov     eax, F_READ             ; the disk did not change: a misread
+        jmp     finding
+.ret:   ret
+
+; gate_live - the part serves (g_op, g_lba, g_buf). A write: the caller's
+; bytes hashed before the turn (g_hash); after it they must still have that
+; hash, else the write the caller asked for is lost and disk_unrepairable
+; halts, after the checks (finding 1); the old driver reads the sector back,
+; and a sector that does not match is written again from the caller's bytes
+; by live_redo, "wrote". A failure: the old driver redoes the command, a
+; write by live_redo, "failed". A read the part served after which the
+; checks found something is read again by the old driver into the caller's
+; buffer (finding 6). Then the checks.
+gate_live:
+        cmp     dword [g_op], VBLK_T_OUT
+        jne     .turn
+        mov     rsi, [g_buf]
+        call    fp_hash
+        mov     [g_hash], rax
+.turn:
+        mov     eax, [g_op]
+        mov     ebx, [g_lba]
+        mov     rdi, [g_buf]
+        call    part_turn
+        test    eax, eax
+        jnz     .failed
+        cmp     dword [g_op], VBLK_T_OUT
+        je      .written
+        call    turn_checks
+        jc      .reread
+        inc     dword [dk_reads]        ; a read the part served
+        ret
+.reread:
+        mov     eax, VBLK_T_IN          ; the checks found something: the old driver's read
+        mov     ebx, [g_lba]
+        mov     rdi, [g_buf]
+        jmp     old_rw
+.written:
+        mov     rsi, [g_buf]
+        call    fp_hash
+        cmp     rax, [g_hash]
+        jne     .lost
+        mov     eax, VBLK_T_IN
+        mov     ebx, [g_lba]
+        lea     rdi, [gate_a]
+        call    old_rw
+        mov     rsi, [g_buf]
+        lea     rdi, [gate_a]
+        mov     ecx, 64
+        repe    cmpsq
+        je      .verified
+        mov     ebx, [g_lba]
+        mov     eax, F_WROTE
+        call    finding
+        call    live_redo               ; written again from the caller's bytes
+        jmp     turn_checks
+.verified:
+        mov     ebx, [g_lba]
+        mov     rdi, [g_buf]
+        call    fp_written
+        jmp     turn_checks
+.lost:
+        call    turn_checks
+        mov     ebx, [g_lba]
+        jmp     disk_unrepairable
+.failed:
+        mov     ebx, [g_lba]
+        mov     eax, F_FAILED
+        call    finding
+        cmp     dword [g_op], VBLK_T_OUT
+        je      .redo
+        mov     eax, VBLK_T_IN
+        mov     ebx, [g_lba]
+        mov     rdi, [g_buf]
+        call    old_rw
+        jmp     turn_checks
+.redo:
+        call    live_redo
+        jmp     turn_checks
+
+; live_redo - the caller's write (g_lba, g_buf) done by the old driver: its
+; bytes first hashed again against g_hash (a part that changed them leaves
+; nothing to write: the checks, then disk_unrepairable); written, read back
+; into gate_a and compared (a mismatch is the old driver's own "disk request
+; failed", a halt); it is the caller's own write, so its fingerprint follows
+; as every verified write's does; then the cache flushed (finding 5).
+; Clobbers RAX, RBX, RCX, RDX, RSI, RDI.
+live_redo:
+        mov     rsi, [g_buf]
+        call    fp_hash
+        cmp     rax, [g_hash]
+        jne     .lost
+        mov     eax, VBLK_T_OUT
+        mov     ebx, [g_lba]
+        mov     rdi, [g_buf]
+        call    old_rw
+        mov     eax, VBLK_T_IN          ; the old driver's own read-back
+        lea     rdi, [gate_a]
+        call    old_rw
+        mov     rsi, [g_buf]
+        lea     rdi, [gate_a]
+        mov     ecx, 64
+        repe    cmpsq
+        jne     .unread
+        mov     rdi, [g_buf]
+        call    fp_written
+        jmp     old_flush
+.lost:
+        call    turn_checks
+        mov     ebx, [g_lba]
+        jmp     disk_unrepairable
+.unread:
+        lea     rsi, [err_disk_failed]
+        call    serial_err
+
+; part_turn - one turn of the disk part with one command: init(svc, port),
+; xfer(op, lba, buf, svc), on a live boot health(svc), then the take-back.
+; EAX = the op, EBX = the LBA, RDI = the buffer. EAX = the xfer's answer, or
+; 0x100 when it answered 0 and the take-back needed a reset. Clobbers RAX,
+; RCX, RDX, RSI, RDI, R8-R11.
+part_turn:
+        mov     [t_op], eax
+        mov     [t_lba], ebx
+        mov     [t_buf], rdi
+        call    turn_init
+        mov     edi, [t_op]
+        mov     esi, [t_lba]
+        mov     rdx, [t_buf]
+        lea     rcx, [svc3_disk]
+        mov     eax, PH_XFER
+        mov     r10d, SLOT_DISK
+        call    part_call_slot
+        mov     [t_rc], eax
+        jmp     turn_end
+
+; turn_init - a turn begins: the part's init(svc, port).
+turn_init:
+        mov     dword [disk_turn], 1
+        lea     rdi, [svc3_disk]
+        mov     esi, [ahci_port]
+        mov     eax, PH_INIT
+        mov     r10d, SLOT_DISK
+        jmp     part_call_slot
+
+; turn_end - a turn ends (t_rc its answer): health on a live boot, its answer
+; kept for the pet; then the take-back, forced to reset when the part
+; failed. EAX as part_turn's.
+turn_end:
+        cmp     dword [disk_state], ST_LIVE
+        jne     .back
+        lea     rdi, [svc3_disk]
+        mov     eax, PH_HEALTH
+        mov     r10d, SLOT_DISK
+        call    part_call_slot
+        mov     [disk_health], rax      ; the whole RAX, as i8042's health is tested (finding 9)
+.back:
+        mov     dword [disk_turn], 0
+        xor     edi, edi
+        cmp     dword [t_rc], 0
+        setne   dil
+        call    takeback
+        test    eax, eax
+        jz      .rc
+        cmp     dword [t_rc], 0
+        jne     .rc
+        mov     dword [t_rc], 0x100
+.rc:    mov     eax, [t_rc]
+        ret
+
+; takeback - the gate's own: the port stopped (gate_stop, 500 ms for each
+; wait); one COMRESET when the stop fails, BSY or DRQ is still set, or EDI =
+; 1 (the part failed); then the port reopened the old driver's way. PxSERR
+; is ORed into the obs page before it is cleared. EAX = 1 when a reset ran.
+; A reset that fails is "ERR: disk port reset failed", and a halt.
+; Item 17: also a COMRESET when PxTFD.ERR or PxIS.TFES is still set after
+; the stop, whatever the part answered. The old driver's stop and reopen
+; leave PxTFD as the last register FIS left it (item 8's jam: 0x441), and
+; the pet's condition 5 reads PxTFD.ERR; the reset's own register FIS
+; replaces it (port_reset waits for it) before any breath, so no pet check
+; after a turn sees an error the part left. A part that answered 0 with ERR
+; set is then a failure (part_turn's 0x100).
+; Item 17's second review: also a COMRESET when a command is still issued
+; or queued before the stop (PxCI or PxSACT non-zero: NCQ commands the stop
+; would drop, finding 4), and when the port or the controller is not as the
+; old driver left it (finding 8): PxSSTS.DET not 3, PxSCTL.DET not 0, or,
+; before the stop, GHC.AE clear or, under CAP.SSS, PxCMD.SUD clear -
+; hba_restore sets AE again first (SUD: port_reset, below).
+; Item 17's third review: hba_restore comes before any port register is
+; read (C: AE first, AHCI 1.3.1 3.1.2), and first awaits GHC.HR clear, a
+; second at most (G, 10.4.3); HR still set is the reset's failure, and HR
+; seen set forces the reset. SUD is only tested before the stop (B); it is
+; set again inside port_reset, with ST and CR both 0. The link's condition
+; is DET 3 (G).
+; Item 17's fourth run (the orchestrator's ruling on the IPM rule): with
+; DET 3, IPM 1 (active), 2 (Partial) or 6 (Slumber) is a healthy link - a
+; firmware may leave link power management on (PxCMD.ALPE, ASP), and the
+; HBA brings Partial or Slumber back to active when a command is issued.
+; Linux counts any DET 3 link online; this is stricter: DevSleep (8) and
+; any other IPM still force the reset. disk_select's boot test (IPM 1) is
+; unchanged.
+; Item 17's fifth run (the orchestrator's ruling on the watchdog): every
+; bounded wait of the take-back breathes at each try (tb_breath), as the
+; GHC.HR wait did - gate_stop's, port_reset's and the reopen's - so the pet
+; goes on, skipping only the port-register conditions. The reopen is
+; tb_open, ahci_port_open's writes with breathing waits (ahci_port_open
+; lies in the span bench-disk.py cuts, and is left as it is). With the
+; constants, no stretch inside the take-back goes past PET_MS plus one try
+; (or the COMRESET's 2 ms) without a reload, when the pet's other
+; conditions hold.
+; Item 17's sixth run (the narrow review of item 17e, point 1): on every
+; return, reset or not, PxCMD's ALPE and ASP are written back as the
+; handover kept them (lpm_restore, under CAP.SALP), before the reopen. A
+; part's link power management then costs only its own turns.
+takeback:
+        mov     [tb_force], edi
+        mov     rdi, [ahci_port_regs]
+        call    hba_restore
+        jc      .failed                 ; GHC.HR still set after a second
+        test    eax, eax
+        jz      .regs
+        mov     dword [tb_force], 1     ; HR had been set, AE cleared, or SUD clear
+.regs:
+        mov     eax, [rdi + PX_SERR]
+        or      [obs_page + OBS_8D_SERR], rax
+        mov     eax, [rdi + PX_CI]
+        or      eax, [rdi + PXSACT_REG]
+        jz      .stop
+        mov     dword [tb_force], 1     ; a command still issued or queued
+.stop:
+        call    gate_stop
+        jc      .reset
+        test    dword [rdi + PX_TFD], TFD_BSY | TFD_DRQ | TFD_ERR
+        jnz     .reset
+        test    dword [rdi + PX_IS], PXIS_TFES
+        jnz     .reset
+        mov     eax, [rdi + PX_SSTS]
+        and     eax, 0xF0F
+        cmp     eax, 0x103              ; the link: DET 3 with IPM 1 (active),
+        je      .sctl
+        cmp     eax, 0x203              ; 2 (Partial)
+        je      .sctl
+        cmp     eax, 0x603              ; or 6 (Slumber): a command wakes the link
+        jne     .reset                  ; DevSleep (8), any other IPM, or DET not 3
+.sctl:
+        test    dword [rdi + PXSCTL_REG], 0xF
+        jnz     .reset                  ; DET asked of the link: not "no action"
+        cmp     dword [tb_force], 0
+        jne     .reset
+        mov     dword [tb_reset], 0
+        jmp     .open
+.reset:
+        call    port_reset
+        jc      .failed
+        mov     dword [tb_reset], 1
+.open:
+        call    lpm_restore             ; ALPE and ASP as the handover kept them (port stopped)
+        mov     eax, [ahci_port]
+        call    tb_open                 ; ahci_port_open's way, breathing
+        mov     eax, [tb_reset]
+        ret
+.failed:
+        lea     rsi, [err_reset]
+        call    serial_err
+
+; tb_open - the take-back's reopen (item 17's fifth run, the orchestrator's
+; ruling on the watchdog): EAX = the port's index. ahci_port_open's writes in
+; its order - the port stopped (gate_stop: ahci_port_stop's two waits), the
+; command list, FIS area and table zeroed and given, PxSERR and PxIS
+; cleared, PxIE masked, FRE set, BSY and DRQ awaited clear (AHCI_STOP_TRIES
+; x 200 us), ST set - with each wait's try breathing (tb_breath).
+; ahci_port_open itself lies in the span bench-disk.py cuts and is left as
+; it is: it still opens the ports at boot and after germos disk reset. A
+; port that will not stop, or a task file still busy, is ahci_port_open's
+; own "ERR: ..." line (err_ahci_stop) and a halt. Clobbers RAX, RCX, RDI,
+; R8.
+tb_open:
+        mov     [ahci_port], eax
+        call    ahci_port_base
+        mov     [ahci_port_regs], rdi
+        call    gate_stop               ; ST, CR; FRE, FR - each try breathes
+        jc      .would_not
+
+        lea     rdi, [ahci_clb]         ; the list, the FIS area and the table
+        mov     ecx, (1024 + 256 + 256) / 8     ; contiguous in BSS, zeroed
+        xor     eax, eax
+        rep     stosq
+
+        mov     rdi, [ahci_port_regs]
+        lea     rax, [ahci_clb]
+        mov     [rdi + PX_CLB], eax
+        shr     rax, 32
+        mov     [rdi + PX_CLBU], eax    ; zero: BSS lies below 4 GB
+        lea     rax, [ahci_fb]
+        mov     [rdi + PX_FB], eax
+        shr     rax, 32
+        mov     [rdi + PX_FBU], eax
+        mov     dword [rdi + PX_SERR], 0xFFFFFFFF       ; write-1-to-clear
+        mov     dword [rdi + PX_IS], 0xFFFFFFFF
+        mov     dword [rdi + PX_IE], 0
+        or      dword [rdi + PX_CMD], PXCMD_FRE
+        mov     r8d, AHCI_STOP_TRIES
+.wait_tfd:
+        test    dword [rdi + PX_TFD], TFD_BSY | TFD_DRQ
+        jz      .idle
+        mov     ax, PIT_200US
+        call    pit_wait
+        call    tb_breath
+        dec     r8d
+        jnz     .wait_tfd
+.would_not:
+        lea     rsi, [err_ahci_stop]
+        call    serial_err
+.idle:
+        or      dword [rdi + PX_CMD], PXCMD_ST
+        ret
+
+; tb_breath - a breath at each try of the take-back's own bounded waits
+; (item 17's fifth run, the orchestrator's ruling on the watchdog):
+; gate_stop's two, port_reset's DET and BSY waits, tb_open's, and
+; hba_restore's GHC.HR wait. The heartbeat and the pet as at any bounded
+; wait (molt_breath.breathe: no caller test), with tb_wait set while the pet
+; runs, so that it skips only the disk's port-register conditions - the port
+; may hold the very error the take-back is clearing. Every other condition,
+; the disk part's own health on a live boot included, still holds the pet
+; back. Preserves every register; the flags are not preserved.
+tb_breath:
+        mov     dword [tb_wait], 1
+        call    molt_breath.breathe
+        mov     dword [tb_wait], 0
+        ret
+
+; hba_restore - RDI = the port's registers. The controller made usable
+; again before any port register is touched (item 17's third review, points
+; C and G; AHCI 1.3.1 3.1.2 and 10.4.3): steps 1 and 2 read and write GHC
+; alone; step 3, with AE set, reads CAP and PxCMD.
+; 1. GHC.HR set (an HBA reset in progress, which resets every port's
+;    registers) is awaited clear, HR_TRIES x 200 us (a second), with a
+;    breath every step so the pet goes on (tb_breath: the pet reads no
+;    port register). Still set: CF, and nothing else is written.
+; 2. GHC.AE clear is set again (GHC.IE kept clear, HR written 0, as
+;    ahci_find leaves them).
+; 3. Under CAP.SSS, PxCMD.SUD clear is only noted: SUD may change only with
+;    ST and CR both 0 (10.3.1), so port_reset sets it after its stop (B).
+; CF clear: EAX = 1 when HR had been set, AE had been cleared or SUD is
+; clear (the take-back must reset), else 0. Preserves RDI, RCX and R8;
+; clobbers RAX, RDX.
+hba_restore:
+        push    rcx
+        push    r8
+        xor     ecx, ecx
+        mov     rdx, [ahci_abar]
+        test    dword [rdx + HBA_GHC], GHCR_HR
+        jz      .ae
+        inc     ecx                     ; the ports were reset under us: ours is reset again
+        mov     r8d, HR_TRIES
+.hr:    mov     ax, PIT_200US
+        call    pit_wait
+        call    tb_breath               ; the heartbeat and the pet, no port register read
+        test    dword [rdx + HBA_GHC], GHCR_HR
+        jz      .ae
+        dec     r8d
+        jnz     .hr
+        stc                             ; the HBA reset never ended
+        jmp     .out
+.ae:
+        mov     eax, [rdx + HBA_GHC]
+        test    eax, GHC_AE
+        jnz     .sss
+        inc     ecx
+        or      eax, GHC_AE
+        and     eax, ~(GHC_IE | GHCR_HR)        ; HR: never written 1 here
+        mov     [rdx + HBA_GHC], eax
+.sss:
+        test    dword [rdx + HBA_CAP], CAP_SSS
+        jz      .done
+        test    dword [rdi + PX_CMD], PXCMD_SUD
+        jnz     .done
+        inc     ecx                     ; SUD clear: set in port_reset, never here
+.done:
+        xor     eax, eax
+        test    ecx, ecx
+        setnz   al                      ; CF clear
+.out:   pop     r8
+        pop     rcx
+        ret
+
+; sud_restore - RDI = a stopped port's registers (ST and CR both 0): under
+; CAP.SSS, PxCMD.SUD set again when it is clear, as disk_select left it
+; (item 17's third review, B; AHCI 1.3.1 10.3.1). Preserves everything but
+; the flags.
+sud_restore:
+        push    rax
+        mov     rax, [ahci_abar]
+        test    dword [rax + HBA_CAP], CAP_SSS
+        jz      .out
+        test    dword [rdi + PX_CMD], PXCMD_SUD
+        jnz     .out
+        or      dword [rdi + PX_CMD], PXCMD_SUD
+.out:   pop     rax
+        ret
+
+; sud_wanted - RDI = a port's registers: CF set when CAP.SSS is set and
+; PxCMD.SUD is clear. Preserves everything but the flags.
+sud_wanted:
+        push    rax
+        mov     rax, [ahci_abar]
+        test    dword [rax + HBA_CAP], CAP_SSS
+        jz      .no
+        test    dword [rdi + PX_CMD], PXCMD_SUD
+        jnz     .no
+        pop     rax
+        stc
+        ret
+.no:    pop     rax
+        clc
+        ret
+
+; lpm_restore - RDI = the port's registers (item 17's sixth run, the narrow
+; review of item 17e, point 1). When the handover has kept them (lpm_on)
+; and CAP.SALP is 1, PxCMD's ALPE and ASP are written back to the kept
+; values if they differ: one read-modify-write that keeps every other bit as
+; read and writes ICC as 0 (no transition asked). With CAP.SALP 0 the two
+; bits are reserved, and nothing is written. AHCI 1.3.1 3.3.7 puts no ST or
+; CR condition on them, and a COMRESET does not rewrite PxCMD, so a part
+; that set them would otherwise leave every later command of the boot to
+; pay a link wake (up to 10 ms from Slumber), the old driver's included:
+; on a live boot, fp_check's one turn at the health mark. A part that sets
+; them again each turn pays the wakes inside its own turns, where the
+; sweep's 3x limit judges it. Called by the take-back on every return
+; (reset or not), with the port stopped, and by disk_port_reset. Preserves
+; everything but the flags.
+lpm_restore:
+        cmp     dword [lpm_on], 0
+        je      .ret
+        push    rax
+        push    rdx
+        mov     rax, [ahci_abar]
+        test    dword [rax + HBA_CAP], SALP_CAP
+        jz      .out
+        mov     eax, [rdi + PX_CMD]
+        mov     edx, eax
+        and     edx, LPM_BITS
+        cmp     edx, [lpm_kept]
+        je      .out
+        and     eax, ~(LPM_BITS | LPM_ICC)
+        or      eax, [lpm_kept]
+        mov     [rdi + PX_CMD], eax
+.out:   pop     rdx
+        pop     rax
+.ret:   ret
+
+; gate_stop - RDI = the port's registers: ST cleared and CR awaited, then
+; FRE cleared and FR awaited, each at most AHCI_STOP_TRIES x 200 us (500
+; ms). CF set when either would not clear; never halts. Preserves RDI;
+; clobbers RAX, R8. Item 17's fifth run: each try breathes (tb_breath).
+gate_stop:
+        and     dword [rdi + PX_CMD], ~PXCMD_ST
+        mov     r8d, AHCI_STOP_TRIES
+.cr:    test    dword [rdi + PX_CMD], PXCMD_CR
+        jz      .cr_clear
+        mov     ax, PIT_200US
+        call    pit_wait
+        call    tb_breath
+        dec     r8d
+        jnz     .cr
+        stc
+        ret
+.cr_clear:
+        and     dword [rdi + PX_CMD], ~PXCMD_FRE
+        mov     r8d, AHCI_STOP_TRIES
+.fr:    test    dword [rdi + PX_CMD], PXCMD_FR
+        jz      .stopped
+        mov     ax, PIT_200US
+        call    pit_wait
+        call    tb_breath
+        dec     r8d
+        jnz     .fr
+        stc
+        ret
+.stopped:
+        clc
+        ret
+
+; port_reset - RDI = the port's registers: a COMRESET (PxSCTL.DET 1 for 2
+; ms, then 0), DET 3 awaited (a second), PxSERR cleared; then the old
+; driver's FIS area given and FRE set, so that the device's register FIS
+; lands, BSY, DRQ and ERR awaited clear (five seconds), and the port
+; stopped again for the reopen (ahci_port_open; the take-back's tb_open).
+; Staggered spin-up's SUD, set by
+; disk_select on such a controller, is set again here if it was cleared
+; (the third review's B, below). CF set on a failure.
+; Preserves RDI; clobbers RAX, R8. Item 17: ERR joins the wait, so a task
+; file a jam left (ERR, ABRT: 0x441) is replaced by the device's own
+; register FIS before the port reopens, whether or not the HBA resets
+; PxTFD at the COMRESET; a device that still shows ERR after five seconds
+; is "disk port reset failed", named, not a pet withheld unnamed.
+; Item 17's second review, finding 7: once DET is 3, FRE is cleared and FR
+; awaited (500 ms) before PxFB is written, as AHCI 1.3 asks (PxFB only while
+; FRE and FR are both 0); an FR that will not clear is CF, PxFB untouched.
+; Item 17's third review: (A) that second stop is gate_stop itself, so FRE
+; is cleared only once CR is 0 (AHCI 1.3.1 10.3.2) - the order ST, CR, FRE,
+; FR - and a CR or FR that will not clear is CF, PxFB untouched; this path
+; is reached when the first stop failed at its CR wait. (B) Under CAP.SSS,
+; a clear PxCMD.SUD is set again after the first stop, with ST and CR both
+; 0 (10.3.1), before the COMRESET (10.4.2); if that stop failed and SUD is
+; clear, SUD cannot be set: CF, nothing more written.
+; Item 17's fifth run: each try of the DET and BSY waits breathes
+; (tb_breath), as gate_stop's do; the COMRESET's own 2 ms does not. This
+; also holds when germos disk reset calls it (disk_port_reset).
+port_reset:
+        call    gate_stop               ; ST must be clear for a COMRESET; the reset settles the rest
+        jnc     .stopped
+        call    sud_wanted
+        jc      .ret                    ; CR runs and SUD is clear: no legal way on
+        jmp     .comreset
+.stopped:
+        call    sud_restore             ; ST and CR both 0 here
+.comreset:
+        mov     eax, [rdi + PXSCTL_REG]
+        and     eax, ~0xF
+        or      eax, 1
+        mov     [rdi + PXSCTL_REG], eax
+        mov     ax, PIT_1MS
+        call    pit_wait
+        call    pit_wait
+        mov     eax, [rdi + PXSCTL_REG]
+        and     eax, ~0xF
+        mov     [rdi + PXSCTL_REG], eax
+        mov     r8d, RESET_TRIES
+.det:   mov     eax, [rdi + PX_SSTS]
+        and     eax, 0xF
+        cmp     eax, 3
+        je      .det_ok
+        mov     ax, PIT_200US
+        call    pit_wait
+        call    tb_breath
+        dec     r8d
+        jnz     .det
+        stc
+        ret
+.det_ok:
+        cmp     dword [disk_state], 0
+        je      .serr
+        mov     eax, [rdi + PX_SERR]
+        or      [obs_page + OBS_8D_SERR], rax
+.serr:
+        mov     dword [rdi + PX_SERR], 0xFFFFFFFF
+        call    gate_stop               ; ST, CR, then FRE, FR (A)
+        jc      .ret                    ; an engine still runs: PxFB is not touched
+.fb:
+        lea     rax, [ahci_fb]
+        mov     [rdi + PX_FB], eax
+        shr     rax, 32
+        mov     [rdi + PX_FBU], eax
+        or      dword [rdi + PX_CMD], PXCMD_FRE
+        mov     r8d, BUSY_TRIES
+.busy:  test    dword [rdi + PX_TFD], TFD_BSY | TFD_DRQ | TFD_ERR
+        jz      .idle
+        mov     ax, PIT_200US
+        call    pit_wait
+        call    tb_breath
+        dec     r8d
+        jnz     .busy
+        stc
+.ret:   ret                             ; CF set
+.idle:
+        jmp     gate_stop
+
+; turn_checks - after every part turn: the four key sectors read by the old
+; driver against their copies (a changed one restored from its copy), and
+; the notebook's first free sector checked still not a valid record (one
+; that is, written as zeros), each a finding "wrote". The first free sector
+; is the one after a sector this turn's write was asked for. CF set when
+; this call found something. Clobbers RAX, RBX, RCX, RDX, RSI, RDI.
+turn_checks:
+        mov     dword [ck_found], 0
+        mov     dword [ck_i], 0
+.key:
+        mov     ecx, [ck_i]
+        cmp     ecx, 4
+        jae     .free
+        lea     rdx, [key_lbas]
+        mov     ebx, [rdx + rcx*4]
+        mov     eax, VBLK_T_IN
+        lea     rdi, [gate_a]
+        call    old_rw
+        mov     ecx, [ck_i]
+        shl     ecx, 9
+        lea     rsi, [key_copy]
+        add     rsi, rcx
+        lea     rdi, [gate_a]
+        mov     ecx, 64
+        repe    cmpsq
+        je      .key_next
+        mov     ecx, [ck_i]
+        lea     rdx, [key_hash]
+        mov     rax, [rdx + rcx*8]      ; the copy's hash, taken at the handover
+        shl     ecx, 9
+        lea     rsi, [key_copy]
+        add     rsi, rcx
+        call    repair                  ; EBX = the key's LBA: restored from its copy, checked
+        mov     eax, F_WROTE
+        call    finding
+        mov     dword [ck_found], 1
+.key_next:
+        inc     dword [ck_i]
+        jmp     .key
+.free:
+        mov     ebx, [nb_next]
+        add     ebx, [part_notes + PART_BASE]
+        cmp     dword [t_op], VBLK_T_OUT
+        jne     .ff
+        cmp     ebx, [t_lba]
+        jne     .ff
+        inc     ebx
+.ff:
+        mov     eax, ebx
+        sub     eax, [part_notes + PART_BASE]
+        cmp     eax, [disk_sectors]
+        jae     .done
+        mov     edx, eax                ; its index
+        mov     eax, VBLK_T_IN
+        lea     rdi, [gate_a]
+        call    old_rw
+        push    rbx
+        mov     ebx, edx
+        lea     rsi, [gate_a]
+        call    rec_valid_buf
+        pop     rbx
+        test    eax, eax
+        jz      .done
+        lea     rdi, [gate_a]
+        mov     ecx, 64
+        xor     eax, eax
+        rep     stosq
+        lea     rsi, [gate_a]
+        call    fp_hash
+        call    repair                  ; EBX: zeros, never fingerprinted (fp_find: past fp_nb_n)
+        mov     eax, F_WROTE
+        call    finding
+        mov     dword [ck_found], 1
+.done:
+        cmp     dword [ck_found], 0
+        je      .clean
+        stc
+        ret
+.clean:
+        clc
+        ret
+
+; rec_valid_buf - RSI = a sector, EBX = its index: EAX = 1 when it is a
+; valid record by NOTEBOOK.md's rule (record_valid's, on any buffer), else
+; 0. Preserves everything else.
+rec_valid_buf:
+        push    rcx
+        push    rdx
+        push    rsi
+        push    rdi
+        mov     rdi, rsi
+        cmp     dword [rdi], 'NOTE'
+        jne     .no
+        cmp     [rdi + 4], ebx
+        jne     .no
+        movzx   ecx, word [rdi + 8]
+        test    ecx, ecx
+        jz      .no
+        cmp     ecx, NOTE_MAX
+        ja      .no
+        cmp     word [rdi + 10], 0
+        jne     .no
+        lea     rsi, [rdi + NB_TEXT_OFF]
+        mov     edx, ecx
+.text:  lodsb
+        cmp     al, 0x20
+        jb      .no
+        cmp     al, 0x7E
+        ja      .no
+        dec     edx
+        jnz     .text
+        mov     edx, 512 - NB_TEXT_OFF
+        sub     edx, ecx
+.pad:   test    edx, edx
+        jz      .yes
+        lodsb
+        test    al, al
+        jnz     .no
+        dec     edx
+        jmp     .pad
+.yes:   mov     eax, 1
+        jmp     .out
+.no:    xor     eax, eax
+.out:   pop     rdi
+        pop     rsi
+        pop     rdx
+        pop     rcx
+        ret
+
+; finding - EAX = what (F_READ, F_WROTE, F_FAILED, F_SLOW), EBX = the LBA:
+; the boot's first finding kept for disk_journal, and the part takes no
+; more turns this boot. A later one only has its repair. Preserves everything.
+finding:
+        mov     dword [disk_active], 0
+        cmp     dword [fd_what], 0
+        jne     .ret
+        mov     [fd_what], eax
+        mov     [fd_lba], ebx
+        mov     dword [fd_pending], 1
+.ret:   ret
+
+; ---------------------------------------------------------- fingerprints --
+
+; fp_hash - RSI = 512 bytes: RAX = their fingerprint, 64 bits (it finds a
+; change; it is not a cryptographic hash). Clobbers RCX, RDX.
+fp_hash:
+        push    rsi
+        mov     rax, 0xcbf29ce484222325
+        mov     ecx, 64
+.q:     xor     rax, [rsi]
+        mov     rdx, 0x100000001b3
+        imul    rax, rdx
+        mov     rdx, rax
+        shr     rdx, 29
+        xor     rax, rdx
+        add     rsi, 8
+        dec     ecx
+        jnz     .q
+        pop     rsi
+        ret
+
+; fp_slot - EBX = an absolute LBA: RDX = its fingerprint's address, CF
+; clear, when the fingerprints cover it - the notebook's sectors 0 to
+; fp_nb_n (fp_nb_n itself is an append, and grows it), the home's 0 to 8;
+; else CF. Clobbers RAX, RDX.
+fp_slot:
+        mov     eax, ebx
+        sub     eax, [part_notes + PART_BASE]
+        jb      .no
+        cmp     eax, [part_notes + PART_SECTORS]
+        jae     .home
+        cmp     eax, FP_MAX
+        jae     .no
+        cmp     eax, [fp_nb_n]
+        ja      .no
+        jb      .nb
+        inc     dword [fp_nb_n]
+.nb:    lea     rdx, [fp_nb]
+        lea     rdx, [rdx + rax*8]
+        clc
+        ret
+.home:
+        mov     eax, ebx
+        sub     eax, [part_home + PART_BASE]
+        jb      .no
+        cmp     eax, HOME_FP
+        jae     .no
+        lea     rdx, [fp_home]
+        lea     rdx, [rdx + rax*8]
+        clc
+        ret
+.no:    stc
+        ret
+
+; fp_find - EBX = an absolute LBA: RDX = its fingerprint's address, CF
+; clear, when the fingerprints cover it now - the notebook's sectors 0 to
+; fp_nb_n - 1, the home's 0 to 8; else CF. Unlike fp_slot it never grows
+; the notebook's (item 17's second review: repair's check). Clobbers RCX,
+; RDX.
+fp_find:
+        mov     ecx, ebx
+        sub     ecx, [part_notes + PART_BASE]
+        jb      .no
+        cmp     ecx, [part_notes + PART_SECTORS]
+        jae     .home
+        cmp     ecx, [fp_nb_n]
+        jae     .no
+        lea     rdx, [fp_nb]
+        lea     rdx, [rdx + rcx*8]
+        clc
+        ret
+.home:
+        mov     ecx, ebx
+        sub     ecx, [part_home + PART_BASE]
+        jb      .no
+        cmp     ecx, HOME_FP
+        jae     .no
+        lea     rdx, [fp_home]
+        lea     rdx, [rdx + rcx*8]
+        clc
+        ret
+.no:    stc
+        ret
+
+; fp_written - EBX = an absolute LBA just written and verified, or just
+; read at the handover, RDI = its bytes: its fingerprint follows (once the
+; fingerprints are on). Preserves everything.
+fp_written:
+        cmp     dword [fp_on], 0
+        je      .ret
+        push    rax
+        push    rcx
+        push    rdx
+        push    rsi
+        call    fp_slot
+        jc      .out
+        push    rdx
+        mov     rsi, rdi
+        call    fp_hash
+        pop     rdx
+        mov     [rdx], rax
+.out:   pop     rsi
+        pop     rdx
+        pop     rcx
+        pop     rax
+.ret:   ret
+
+; fp_read - EBX = an absolute LBA: into fp_buf. In shadow, while the part
+; takes turns, a real read through the gate (both drivers: the orchestrator's
+; ruling D); otherwise the old driver's: on a live boot the "jne old_rw"
+; below, since disk_state is ST_LIVE (ruling G), and on any boot once the
+; part is demoted the "je old_rw" (disk_active 0). Preserves everything but
+; RAX and RDI.
+fp_read:
+        mov     eax, VBLK_T_IN
+        lea     rdi, [fp_buf]
+        cmp     dword [disk_active], 0
+        je      old_rw
+        cmp     dword [disk_state], ST_SHADOW
+        jne     old_rw
+        jmp     disk_gate
+
+; disk_handover - the main loop's first turn on a boot that loaded the disk slot: the four key
+; sectors copied and every used sector fingerprinted (the notebook's 0 to nb_next - 1, the
+; home's 0 to 8), by the old driver; from here every disk access from outside the ring 8d block
+; but nb_read_old's and order_disk_reset's (by old_rw) goes through disk_gate. Clobbers freely.
+; Item 17's sixth run (the narrow review of item 17e, point 1): first, before
+; any part turn, PxCMD's ALPE and ASP are kept as the firmware and
+; disk_select left them (lpm_kept, lpm_on), for lpm_restore.
+disk_handover:
+        mov     rdi, [ahci_port_regs]
+        mov     eax, [rdi + PX_CMD]
+        and     eax, LPM_BITS
+        mov     [lpm_kept], eax
+        mov     dword [lpm_on], 1
+        xor     eax, eax
+        mov     [key_lbas], eax
+        mov     dword [key_lbas + 4], 1
+        mov     eax, [part_notes + PART_BASE]
+        mov     [key_lbas + 8], eax
+        mov     eax, [part_home + PART_BASE]
+        mov     [key_lbas + 12], eax
+        xor     r12d, r12d
+.key:   lea     rdx, [key_lbas]
+        mov     ebx, [rdx + r12*4]
+        mov     eax, VBLK_T_IN
+        mov     rdi, r12
+        shl     rdi, 9
+        lea     rcx, [key_copy]
+        add     rdi, rcx
+        call    old_rw
+        mov     rsi, rdi                ; the copy's hash, for repair's check (finding 1)
+        call    fp_hash
+        lea     rdx, [key_hash]
+        mov     [rdx + r12*8], rax
+        inc     r12d
+        cmp     r12d, 4
+        jb      .key
+        mov     dword [fp_nb_n], 0
+        mov     dword [fp_on], 1
+        xor     r12d, r12d
+.nb:    cmp     r12d, [nb_next]
+        jae     .home
+        cmp     r12d, FP_MAX
+        jae     .home
+        mov     ebx, r12d
+        add     ebx, [part_notes + PART_BASE]
+        mov     eax, VBLK_T_IN
+        lea     rdi, [fp_buf]
+        call    old_rw
+        call    fp_written              ; an append each: fp_nb_n grows
+        inc     r12d
+        jmp     .nb
+.home:  xor     r12d, r12d
+.h:     mov     ebx, r12d
+        add     ebx, [part_home + PART_BASE]
+        mov     eax, VBLK_T_IN
+        lea     rdi, [fp_buf]
+        call    old_rw
+        call    fp_written
+        inc     r12d
+        cmp     r12d, HOME_FP
+        jb      .h
+        mov     dword [disk_active], 1
+        mov     dword [gate_on], 1
+        ret
+
+; fp_check - before a restart, and at the health mark of a live boot, on a
+; boot that loaded the disk slot: every fingerprinted sector read (fp_read)
+; and its fingerprint checked in one turn, the notebook first, then the home
+; (fp_one_nb, fp_one_home). A changed key sector is restored from its copy
+; and a changed home table sector from the seed's own copy (home_table), by
+; repair: findings "wrote". A changed note cannot be repaired:
+; disk_unrepairable, which halts. A shadow boot's check at the health mark is
+; fp_step's, over turns. Clobbers freely.
+fp_check:
+        cmp     dword [fp_on], 0
+        je      .ret
+        xor     r12d, r12d
+.nb:    cmp     r12d, [fp_nb_n]
+        jae     .home
+        call    fp_one_nb
+        inc     r12d
+        jmp     .nb
+.home:  xor     r12d, r12d
+.h:     call    fp_one_home
+        inc     r12d
+        cmp     r12d, HOME_FP
+        jb      .h
+.ret:   ret
+
+; fp_step - the owner's word of 15 December 2026 (plan-8d.md, "M1's
+; fingerprint check spread over turns"): a shadow boot's check at the health
+; mark, over main loop turns. At most EAX sectors a call (FP_STEP, 64): the
+; notebook from where the last call stopped to fp_nb_n, read afresh each
+; call, then the home's nine; a note appended meanwhile is checked before
+; the pass ends. EAX = 1 when the pass has ended (fpc_done set; the health
+; mark then makes no other check), else 0. Clobbers freely.
+fp_step:
+        cmp     dword [fp_on], 0
+        je      .done
+        mov     r13d, eax
+.nb:    test    r13d, r13d
+        jz      .more
+        mov     r12d, [fpc_nb]
+        cmp     r12d, [fp_nb_n]
+        jae     .home
+        call    fp_one_nb
+        inc     dword [fpc_nb]
+        dec     r13d
+        jmp     .nb
+.home:  test    r13d, r13d
+        jz      .more
+        mov     r12d, [fpc_h]
+        cmp     r12d, HOME_FP
+        jae     .end
+        call    fp_one_home
+        inc     dword [fpc_h]
+        dec     r13d
+        jmp     .home
+.end:   mov     r12d, [fpc_nb]
+        cmp     r12d, [fp_nb_n]
+        jb      .nb                     ; a note appended during the pass
+.done:  mov     dword [fpc_done], 1
+        mov     eax, 1
+        ret
+.more:  xor     eax, eax
+        ret
+
+; fp_one_nb - R12D = a notebook sector's index, below fp_nb_n: read by
+; fp_read and its fingerprint checked. The header changed: restored from its
+; copy by repair, "wrote". A note changed: disk_unrepairable. Preserves R12
+; and R13; clobbers RAX, RBX, RCX, RDX, RSI, RDI.
+fp_one_nb:
+        mov     ebx, r12d
+        add     ebx, [part_notes + PART_BASE]
+        call    fp_read
+        lea     rsi, [fp_buf]
+        call    fp_hash
+        lea     rdx, [fp_nb]
+        cmp     rax, [rdx + r12*8]
+        je      .ret
+        test    r12d, r12d
+        jnz     .note
+        mov     ebx, [key_lbas + 8]     ; the notebook's header, a key sector
+        lea     rsi, [key_copy + 2 * 512]
+        mov     rax, [key_hash + 2 * 8]
+        call    repair
+        mov     eax, F_WROTE
+        jmp     finding
+.note:
+        mov     ebx, r12d
+        add     ebx, [part_notes + PART_BASE]
+        jmp     disk_unrepairable
+.ret:   ret
+
+; fp_one_home - R12D = a home sector's index, 0 to 8: read by fp_read and
+; its fingerprint checked. Changed: the header restored from its copy, a
+; table sector from the seed's own copy (whose bytes must match the
+; fingerprint: repair's check), "wrote". Preserves R12 and R13; clobbers
+; RAX, RBX, RCX, RDX, RSI, RDI.
+fp_one_home:
+        mov     ebx, r12d
+        add     ebx, [part_home + PART_BASE]
+        call    fp_read
+        lea     rsi, [fp_buf]
+        call    fp_hash
+        lea     rdx, [fp_home]
+        cmp     rax, [rdx + r12*8]
+        je      .ret
+        test    r12d, r12d
+        jnz     .table
+        lea     rsi, [key_copy + 3 * 512]       ; the home's header, a key sector
+        mov     rax, [key_hash + 3 * 8]
+        jmp     .restore
+.table:
+        mov     rax, [rdx + r12*8]              ; a table sector, from the seed's copy
+        lea     rsi, [home_table]
+        mov     ecx, r12d
+        dec     ecx
+        shl     ecx, 9
+        add     rsi, rcx
+.restore:
+        call    repair                  ; EBX = the sector
+        mov     eax, F_WROTE
+        jmp     finding
+.ret:   ret
+
+; disk_journal - a pending finding's two notes, by the old driver: "molt
+; disk disagree <n> <lba> <what>", then "molt disk demoted <sha16> <why>";
+; then a flush. Outside the gate: from the main loop, the health mark and a
+; restart. Clobbers freely.
+disk_journal:
+        cmp     dword [fd_pending], 0
+        je      .ret
+        mov     dword [fd_pending], 0
+        lea     rdi, [gate_note]
+        lea     rsi, [w_disk_disagree]
+        call    str_copy
+        mov     eax, [boot_n]
+        call    put_dec
+        mov     al, ' '
+        stosb
+        mov     eax, [fd_lba]
+        call    put_dec
+        mov     al, ' '
+        stosb
+        mov     eax, [fd_what]
+        lea     rsi, [w_read]
+        mov     r13d, WHY_DISAGREE
+        cmp     eax, F_READ
+        je      .what
+        lea     rsi, [w_wrote]
+        mov     r13d, WHY_READBACK
+        cmp     eax, F_WROTE
+        je      .what
+        lea     rsi, [w_failed]
+        mov     r13d, WHY_FAILED
+        cmp     eax, F_FAILED
+        je      .what
+        lea     rsi, [w_slow]
+.what:  call    str_copy
+        mov     byte [rdi], 0
+        lea     rsi, [gate_note]
+        call    molt_note
+        inc     dword [dk_d]
+        mov     dword [disk_demoted], 1
+        mov     eax, SLOT_DISK
+        call    demote_note
+        mov     eax, GATE_FLUSH
+        call    disk_gate
+.ret:   ret
+
+; disk_unrepairable - EBX = a note's LBA whose fingerprint changed, or a
+; sector repair would not write: the finding "wrote" journaled (its two
+; notes and the flush, by the old driver); a flush whatever disk_journal had
+; to do (item 17's second review, finding 5: the boot's finding may have
+; been journaled already); the watchdog halted and read back; the remove
+; line on the console and raw on serial; a halt. Reached from inside a live
+; write (live_redo, gate_live), the notes go where that write was to go,
+; nb_next not yet moved: the note whose bytes are gone.
+disk_unrepairable:
+        mov     eax, F_WROTE
+        call    finding
+        call    disk_journal
+        call    old_flush
+        mov     dword [tco_armed], 0    ; no pet from here
+        call    tco_halt
+        cmp     dword [cur_col], 0
+        je      .line
+        mov     al, 10
+        call    console_putc
+.line:
+        lea     rsi, [msg_remove_con]
+        call    console_puts
+        mov     al, 10
+        call    console_putc
+        lea     rsi, [msg_remove]
+        call    serial_raw_puts
+        jmp     halt_forever
+
+; sweep_chunk - EAX = a chunk, 0 to 1,023 (shadow's sweep): the old driver
+; reads its 64 sectors into sw_a, each hashed before any part code runs
+; (sw_hash); the part's turn reads them into sw_b; the take-back; the checks,
+; whatever the part answered. Then each sector: after a failure, a reset, a
+; finding of the checks, or when any sector of A lost its hash (the part
+; wrote into A: item 17's third review, F), every sector is read again by
+; the old driver; otherwise only one where A and B differ. Where the disk
+; no longer holds A's hash, A is written back by repair, which checks it first (item 17's second
+; review, findings 1 and 2). The finding, after the repairs: "wrote" where
+; the disk changed or A was written into, "failed" for a failure or reset,
+; "read" where only B differed; a finding of turn_checks' own comes first.
+; Both sides timed into sw_old_tsc and sw_part_tsc, port start-ups included,
+; the hashing in neither; from the 8th chunk a part side over 3 times the
+; old driver's is "slow". Clobbers freely.
+sweep_chunk:
+        shl     eax, 6
+        add     eax, SWEEP_FIRST
+        mov     [sw_lba], eax
+        mov     dword [t_op], VBLK_T_IN
+        mov     [t_lba], eax
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     r12, rax
+        xor     r13d, r13d
+.old:   mov     ebx, [sw_lba]
+        add     ebx, r13d
+        mov     eax, VBLK_T_IN
+        mov     rdi, r13
+        shl     rdi, 9
+        lea     rcx, [sw_a]
+        add     rdi, rcx
+        call    old_rw
+        inc     r13d
+        cmp     r13d, SWEEP_CHUNK
+        jb      .old
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     rcx, rax
+        sub     rax, r12
+        add     [sw_old_tsc], rax
+        xor     r13d, r13d              ; every sector of A hashed now, before any part code
+.hash:  mov     rsi, r13                ; runs (finding 1(b)); neither side's time
+        shl     rsi, 9
+        lea     rcx, [sw_a]
+        add     rsi, rcx
+        call    fp_hash
+        lea     rdx, [sw_hash]
+        mov     [rdx + r13*8], rax
+        inc     r13d
+        cmp     r13d, SWEEP_CHUNK
+        jb      .hash
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     r12, rax
+        call    turn_init
+        mov     dword [t_rc], 0
+        mov     dword [sw_i], 0
+.part:  mov     ecx, [sw_i]
+        cmp     ecx, SWEEP_CHUNK
+        jae     .parted
+        xor     edi, edi
+        mov     esi, [sw_lba]
+        add     esi, ecx
+        shl     ecx, 9
+        lea     rdx, [sw_b]
+        add     rdx, rcx
+        lea     rcx, [svc3_disk]
+        mov     eax, PH_XFER
+        mov     r10d, SLOT_DISK
+        call    part_call_slot
+        test    eax, eax
+        jnz     .xfer_failed
+        inc     dword [sw_i]
+        jmp     .part
+.xfer_failed:
+        mov     [t_rc], eax
+.parted:
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     rcx, rax
+        sub     rax, r12
+        add     [sw_part_tsc], rax
+        mov     r12, rcx
+        call    turn_end
+        mov     [sw_rc], eax
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        sub     rax, r12
+        add     [sw_old_tsc], rax       ; the reopen: the old driver's port start-up
+        call    turn_checks             ; whatever the part answered (finding 2)
+        setc    al
+        movzx   eax, al
+        mov     [sw_ck], eax
+        mov     dword [sw_first], -1    ; the first sector where A and B differ
+        mov     dword [sw_touched], -1  ; the first whose A no longer has its hash
+        mov     dword [sw_changed], -1  ; the first the disk changed at, written back
+        xor     r13d, r13d              ; item 17's third review, F: every sector of A
+.touch: mov     rsi, r13                ; looked at first, so a part that wrote into A
+        shl     rsi, 9                  ; anywhere has all 64 read again, as a failure has
+        lea     rcx, [sw_a]
+        add     rsi, rcx
+        call    fp_hash
+        lea     rdx, [sw_hash]
+        cmp     rax, [rdx + r13*8]
+        je      .touch_next
+        mov     [sw_touched], r13d      ; the part wrote into A
+        jmp     .touched
+.touch_next:
+        inc     r13d
+        cmp     r13d, SWEEP_CHUNK
+        jb      .touch
+.touched:
+        xor     r13d, r13d
+.cmp:
+        mov     eax, [sw_rc]            ; a failure, a reset or a finding of the checks
+        or      eax, [sw_ck]            ; (finding 2), or A written into (F): every
+        jnz     .again                  ; sector read again
+        cmp     dword [sw_touched], -1
+        jne     .again
+        mov     rsi, r13
+        shl     rsi, 9
+        lea     rdi, [sw_b]
+        add     rdi, rsi
+        lea     rcx, [sw_a]
+        add     rsi, rcx
+        mov     ecx, 64
+        repe    cmpsq
+        je      .cmp_next
+        cmp     dword [sw_first], -1
+        jne     .again
+        mov     [sw_first], r13d
+.again:
+        mov     ebx, [sw_lba]
+        add     ebx, r13d
+        lea     rdi, [gate_a]
+        call    old_hash
+        lea     rdx, [sw_hash]
+        cmp     rax, [rdx + r13*8]
+        je      .cmp_next               ; the disk holds what A was read as
+        mov     rax, [rdx + r13*8]      ; it changed here: A written back by repair, which
+        mov     rsi, r13                ; checks A first (EBX = the sector)
+        shl     rsi, 9
+        lea     rcx, [sw_a]
+        add     rsi, rcx
+        call    repair
+        cmp     dword [sw_changed], -1
+        jne     .cmp_next
+        mov     [sw_changed], r13d
+.cmp_next:
+        inc     r13d
+        cmp     r13d, SWEEP_CHUNK
+        jb      .cmp
+        mov     eax, [sw_changed]       ; then the finding, after the repairs; one of
+        cmp     eax, -1                 ; turn_checks' own was recorded first
+        jne     .wrote
+        cmp     dword [sw_rc], 0
+        jne     .failed
+        mov     eax, [sw_touched]
+        cmp     eax, -1
+        jne     .wrote
+        cmp     dword [sw_ck], 0
+        jne     .ret
+        mov     eax, [sw_first]
+        cmp     eax, -1
+        je      .limit
+        mov     ebx, [sw_lba]
+        add     ebx, eax
+        mov     eax, F_READ
+        jmp     finding
+.wrote:
+        mov     ebx, [sw_lba]
+        add     ebx, eax
+        mov     eax, F_WROTE
+        jmp     finding
+.limit:
+        mov     eax, [sw_lba]
+        sub     eax, SWEEP_FIRST
+        shr     eax, 6
+        cmp     eax, SLOW_FROM
+        jb      .ret
+        mov     rax, [sw_old_tsc]
+        lea     rax, [rax + rax * 2]
+        cmp     [sw_part_tsc], rax
+        jbe     .ret
+        mov     ebx, [sw_lba]
+        mov     eax, F_SLOW
+        jmp     finding
+.failed:
+        mov     ebx, [sw_lba]
+        mov     eax, [sw_i]
+        cmp     eax, SWEEP_CHUNK
+        jae     .failed_at
+        add     ebx, eax
+.failed_at:
+        mov     eax, F_FAILED
+        jmp     finding
+.ret:   ret
+
+; disk_port_reset - germos disk reset's reset (PARTS.md, "The orders"): the
+; port stopped, a COMRESET, the port reopened the old driver's way. CF set
+; when the reset failed (nothing halts). Item 17's second review: GHC.AE set
+; again first, as the take-back does.
+; Item 17's third review: hba_restore's HR wait and AE first (C, G); a GHC.HR
+; that never clears is the reset's failure; SUD is set inside port_reset (B).
+; Item 17's sixth run: ALPE and ASP written back as the handover kept them
+; (lpm_restore; nothing on a boot with no handover), the port stopped.
+; Clobbers RAX, RCX, RDX, RDI, R8.
+disk_port_reset:
+        mov     rdi, [ahci_port_regs]
+        call    hba_restore
+        jc      .ret
+        call    port_reset
+        jc      .ret
+        call    lpm_restore
+        mov     eax, [ahci_port]
+        call    ahci_port_open
+        clc
+.ret:   ret
 
 ; ---------------------------------------------------------------------------
 ; The loader's constants, inside .text and so read-only with it: its
@@ -4435,6 +6309,7 @@ word_blank:     db      'blank', 0
 word_gpt:       db      'gpt', 0
 word_torn:      db      'torn', 0
 word_other:     db      'other', 0
+word_damaged:   db      'damaged', 0
 crc_zero4:      dd      0
 guid_notes_type: db     0x57,0x55,0x84,0x50,0x34,0xee,0x31,0x47,0x8b,0x83,0xd1,0xd6,0xf1,0x4f,0xd8,0xc5
 guid_home_type: db      0x07,0x40,0x6d,0x45,0x03,0xd8,0xa0,0x41,0xa6,0x61,0xca,0x73,0x6d,0xdc,0xf9,0x6b
@@ -4475,6 +6350,11 @@ err_ahci_spinup: db     'ahci port ', 0                            ; ring 7c: un
 err_ahci_spinup_tail: db ' did not come up after spin-up', 13, 10, 0   ; appeared after SUD but never reached DET 3
 err_sector_size: db     'disk sector is not 512 bytes', 0
 err_no_germos:  db      'no GermOS disk and no blank disk - ', 0
+err_damaged:    db      'damaged disk, not formatted - ', 0
+err_nb_behind:  db      'notebook header not recognised, notes behind it', 0
+err_home_behind: db     'home header not recognised, entries behind it', 0
+err_tco_hold:   db      'tco halt did not hold', 0
+msg_remove:     db      'S8: Remove the GermOS stick now: do not restart GermOS; boot the live USB', 13, 10, 0
 err_gpt_readback: db    'the table written does not read back as GermOS', 0
 err_bar_io:     db      'virtio capability names an I/O BAR or a BAR beyond 5 - not a modern device', 0
 err_bar_high:   db      'BAR lies beyond the physical address width', 0
@@ -4539,6 +6419,12 @@ MWORD w_undo, 'undo'
 MWORD w_count, 'count'
 MWORD w_owner, 'owner'
 MWORD w_all, 'all'
+MWORD w_readback, 'readback'            ; ring 8d: the disk's own demotion reasons
+MWORD w_failed, 'failed'
+MWORD w_disagree, 'disagree'
+MWORD w_read, 'read'                    ; ring 8d: a finding's <what>
+MWORD w_wrote, 'wrote'
+MWORD w_slow, 'slow'
 
 msg_s8_kat:     db      'S8: sha256 ok', 0
 err_kat:        db      'sha256 known answer', 0
@@ -4557,8 +6443,13 @@ msg_hold_esc:   db      'hold Esc for the seed', 0
 msg_s8_tco:     db      'S8: watchdog tco 30 s', 0
 msg_s8_locked:  db      'S8: watchdog tco locked', 0
 msg_s8_none:    db      'S8: watchdog none', 0
-msg_in_part:    db      ' in part i8042 +0x', 0
+msg_in_part:    db      ' in part ', 0
+msg_in_part_at: db      ' +0x', 0
 msg_in_seed:    db      ' in seed', 0
+err_reset:      db      'disk port reset failed', 0             ; ring 8d
+err_outside:    db      'disk call outside the gate', 0
+w_disk_disagree: db     'molt disk disagree ', 0
+msg_remove_con: db      'S8: Remove the GermOS stick now: do not restart GermOS; boot the live USB', 0
 
 ; ---------------------------------------------------------------------------
 ; LOADER_STATE - the loader's mutable state, one page-aligned block the seed
@@ -4603,6 +6494,7 @@ part_saved_rsp: resq    1               ; RSP across a call into a part
 evidence:       resd    1               ; SECOND_TO_STS as read at step 2
 esc_held:       resd    1               ; the window's verdict
 tco_base:       resd    1               ; TCOBASE, PMBASE + 0x60; 0 none
+germos_boot:    resd    1               ; W7 (c): 1 when disk_select chose a germos port this boot
 pm_base:        resd    1               ; PMBASE
 rcba:           resd    1               ; RCBA when enabled, mapped; 0 not
 tco_armed:      resd    1               ; the verdict: 1 when the TCO was armed
@@ -4623,6 +6515,64 @@ ldr_line:       resb    160             ; an S8: line
 ldr_note:       resb    160             ; the boot note
 ldr_hex:        resb    32              ; a build's first 16 hex
 ldr_kat:        resb    32              ; the known answer's digest
+
+; Ring 8d: the disk slot, its gate, turns and checks (PARTS.md, "Ring 8d: the disk")
+ms_has_disk:    resd    1               ; the notebook holds a note for the disk slot (the panel rule)
+disk_state:     resd    1               ; ST_SHADOW or ST_LIVE for the disk slot, 0 none
+disk_active:    resd    1               ; the disk part still takes turns this boot
+disk_demoted:   resd    1               ; a finding demoted it this boot: no more count notes
+gate_on:        resd    1               ; the handover is done: every disk access from outside the ring 8d block through disk_gate but nb_read_old's and order_disk_reset's (by old_rw)
+in_gate:        resd    1               ; the old driver is being driven by old_rw or old_flush: the gate, nb_read_old, fp_read or order_disk_reset
+disk_turn:      resd    1               ; a disk part's turn is running
+part_busy:      resd    1               ; a call into a part is running
+fp_on:          resd    1               ; the fingerprints are taken
+fp_nb_n:        resd    1               ; notebook sectors fingerprinted, from sector 0
+fd_what:        resd    1               ; the boot's first finding, 0 none
+fd_lba:         resd    1
+fd_pending:     resd    1               ; its notes are still to be journaled
+dk_sweeps:      resd    1               ; this boot's counts for the disk slot
+dk_reads:       resd    1
+dk_d:           resd    1
+dk_walk:        resd    1               ; item 17h: molt_scan's reads after the handover, the old driver's alone
+g_op:           resd    1               ; the gate's request
+g_lba:          resd    1
+t_op:           resd    1               ; a turn's command
+t_lba:          resd    1
+t_rc:           resd    1
+tb_force:       resd    1
+tb_reset:       resd    1
+tb_wait:        resd    1               ; a take-back wait's breath (tb_breath): the pet reads no port register
+lpm_on:         resd    1               ; item 17's sixth run: 1 once the handover kept PxCMD's ALPE and ASP,
+lpm_kept:       resd    1               ; and those two bits as found (LPM_BITS of PxCMD)
+ck_found:       resd    1
+ck_i:           resd    1
+sw_i:           resd    1
+sw_lba:         resd    1
+sw_changed:     resd    1
+gs_rc:          resd    1               ; item 17's second review: a shadow read's part answer,
+gs_ck:          resd    1               ; its checks' CF,
+gs_buf:         resd    1               ; and 1 when the part changed the caller's buffer
+sw_rc:          resd    1               ; a sweep chunk's the same,
+sw_ck:          resd    1
+sw_first:       resd    1               ; its first A-B difference,
+sw_touched:     resd    1               ; its first sector of A written into
+fpc_nb:         resd    1               ; fp_step: the notebook's next sector,
+fpc_h:          resd    1               ; the home's,
+fpc_done:       resd    1               ; and 1 when the pass has ended
+        alignb  8
+g_buf:          resq    1
+t_buf:          resq    1
+sw_t0:          resq    1
+disk_health:    resq    1               ; the disk part's last health answer, the whole RAX
+g_hash:         resq    1               ; the hash of g_buf's bytes: read (shadow) or given (live)
+key_lbas:       resd    4               ; the four key sectors: LBA 0 and 1, each partition's first
+        alignb  16
+key_hash:       resq    4               ; their copies' hashes, taken with them
+sw_hash:        resq    SWEEP_CHUNK     ; a sweep chunk's A, each sector hashed as read
+gate_note:      resb    160             ; a finding's disagree note
+key_copy:       resb    4 * 512         ; their copies, taken at the handover
+fp_home:        resq    HOME_FP         ; the home's header and table, fingerprinted
+fp_nb:          resq    FP_MAX          ; the notebook's used sectors, fingerprinted
         alignb  4096
 loader_state_end:
 %endmacro

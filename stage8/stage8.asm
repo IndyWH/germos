@@ -226,6 +226,7 @@ org 0                           ; file offsets == RVAs
 %define DISK_GPT            2
 %define DISK_TORN           3
 %define DISK_OTHER          4
+%define DISK_DAMAGED        5           ; W7 (c), ring 8d item 15's draft
 %define GPT_FIRST_USABLE    34
 %define GPT_ENTRIES         128
 %define GPT_ENTRY           128
@@ -679,8 +680,45 @@ org 0                           ; file offsets == RVAs
         pop     rax
 %endmacro
 
-%define SLOT_N          1               ; the slot table: i8042 alone
+%define SLOT_N          2               ; ring 8d: the slot table, i8042 then disk
 %define SLOT_I8042      0
+%define SLOT_DISK       1
+
+; Ring 8d (PARTS.md, "Ring 8d: the disk"): the disk slot's gate, turns and checks. The names keep
+; out of the prefixes bench-disk.py copies from this file for the old driver (PX_, AHCI_, OBS_DISK_ ...).
+%define PH_XFER         24              ; the disk slot's offset 24: xfer(op, lba, buf, svc)
+%define GATE_FLUSH      2               ; disk_gate's third operation, beside VBLK_T_IN and VBLK_T_OUT
+%define PXSCTL_REG      0x2C            ; PxSCTL: DET in bits 3:0, the COMRESET
+%define PXSACT_REG      0x34            ; PxSACT: NCQ commands still queued (item 17's second review)
+%define PXSERR_ERRS     0x0F00          ; PxSERR bits 11 to 8: the pet's condition 5 for the disk
+%define WHY_READBACK    3               ; the disk's own demotion reasons (W1)
+%define WHY_FAILED      4
+%define WHY_DISAGREE    5
+%define F_READ          1               ; a finding's <what>
+%define F_WROTE         2
+%define F_FAILED        3
+%define F_SLOW          4
+%define OBS_8D_FLUSH_OLD 0x368          ; the obs page's ring 8d words
+%define OBS_8D_FLUSH_PART 0x370
+%define OBS_8D_OUTSIDE  0x378
+%define OBS_8D_NESTED   0x380
+%define OBS_8D_SERR     0x388
+%define SWEEP_FIRST     2048            ; both partitions, LBA 2,048 to 67,583
+%define SWEEP_CHUNKS    1024
+%define SWEEP_CHUNK     64
+%define SLOW_FROM       7               ; the 8th chunk, counted from 0
+%define FP_MAX          32768           ; the notebook's sectors that can hold a fingerprint
+%define HOME_FP         9               ; the home's header and table
+%define FP_STEP         64              ; a shadow boot's fingerprint check: sectors a main loop turn
+%define SERIAL_CAP_DISK 8               ; serial_line, the disk's table: lines a boot
+%define TCO_HOLD_MS     45000           ; germos tco hold
+%define RESET_TRIES     5000            ; x 200 us: a second for DET 3 after a COMRESET
+%define BUSY_TRIES      25000           ; x 200 us: five seconds for BSY to clear after it
+%define GHCR_HR         1               ; GHC.HR, bit 0: an HBA reset in progress (item 17's third review, G)
+%define HR_TRIES        5000            ; x 200 us: a second for GHC.HR to clear (AHCI 1.3.1 10.4.3)
+%define SALP_CAP        (1 << 26)       ; CAP.SALP: PxCMD.ALPE and ASP are writable (item 17's sixth run)
+%define LPM_BITS        0x0C000000      ; PxCMD.ALPE (bit 26) and ASP (bit 27), kept at the handover
+%define LPM_ICC         0xF0000000      ; PxCMD.ICC, bits 31:28: written 0, no transition asked
 
 ; A part ("A part")
 %define PART_MAX        65536
@@ -7329,11 +7367,10 @@ trial2_saved:
         push    rbx
         push    rdx
         push    rdi
-        mov     al, 0xEA
+        mov     eax, GATE_FLUSH         ; ring 8d: through the gate, on the old driver's turn
         xor     ebx, ebx
-        xor     edx, edx
         lea     rdi, [flush_buf]
-        call    ahci_cmd
+        call    disk_gate
         pop     rdi
         pop     rdx
         pop     rbx
@@ -9611,6 +9648,77 @@ svc3_fill:
         mov     [rdi + 64], rax
         lea     rax, [up_mouse_shadow]
         mov     [rdi + 72], rax
+        ; ring 8d: the disk slot's table (PARTS.md, "ABI 3's service table,
+        ; for the disk slot"): the same services, its own pool, pci_write32
+        ; refusing everything in shadow, serial_line capped at 8 lines a boot,
+        ; the sector count at 64 and zero at 72; one table, shadow and live
+        lea     rdi, [svc3_disk]
+        mov     dword [rdi], PART_ABI
+        mov     dword [rdi + 4], 80
+        lea     rax, [svc_pci_read32]
+        mov     [rdi + 8], rax
+        lea     rax, [svc_pci_write32_disk]
+        mov     [rdi + 16], rax
+        lea     rax, [svc_map_mmio]
+        mov     [rdi + 24], rax
+        lea     rax, [svc_dma_pages_disk]
+        mov     [rdi + 32], rax
+        lea     rax, [svc_ticks_ms]
+        mov     [rdi + 40], rax
+        lea     rax, [svc_pit_wait]
+        mov     [rdi + 48], rax
+        lea     rax, [svc_serial_line_disk]
+        mov     [rdi + 56], rax
+        mov     eax, [ahci_sectors]
+        mov     [rdi + 64], rax
+        mov     qword [rdi + 72], 0
+        ret
+
+; svc_pci_write32_disk - the disk table's: in shadow everything refused (0),
+; live as ABI 3's.
+svc_pci_write32_disk:
+        cmp     dword [disk_state], ST_LIVE
+        je      svc_pci_write32
+        xor     eax, eax
+        ret
+
+; svc_dma_pages_disk - dma_pages(count) from the disk slot's own 16 pages.
+svc_dma_pages_disk:
+        test    edi, edi
+        jz      .none
+        cmp     edi, DMA_POOL_PAGES
+        ja      .none
+        mov     eax, [dma_used_disk]
+        add     eax, edi
+        cmp     eax, DMA_POOL_PAGES
+        ja      .none
+        push    rdi
+        mov     eax, [dma_used_disk]
+        shl     eax, 12
+        lea     rdx, [dma_pool_disk]
+        add     rdx, rax
+        push    rdx
+        mov     ecx, edi
+        shl     ecx, 9
+        mov     rdi, rdx
+        xor     eax, eax
+        rep     stosq
+        pop     rax
+        pop     rdi
+        add     [dma_used_disk], edi
+        ret
+.none:  xor     eax, eax
+        ret
+
+; svc_serial_line_disk - serial_line(ptr, len), at most SERIAL_CAP_DISK lines
+; a boot; later calls write nothing and answer 0.
+svc_serial_line_disk:
+        cmp     dword [serial_lines_disk], SERIAL_CAP_DISK
+        jae     .capped
+        inc     dword [serial_lines_disk]
+        jmp     svc_serial_line
+.capped:
+        xor     eax, eax
         ret
 
 svc_nop:
@@ -10137,8 +10245,17 @@ part_loop:
         xor     edi, edi
         call    shadow_compare
 .compared:
+        call    disk_main               ; ring 8d: the handover, a finding's notes, the sweep
         cmp     dword [health_done], 0
         jne     .turn
+        cmp     dword [disk_state], ST_SHADOW   ; ring 8d: a shadow boot's mark waits for the sweep too
+        jne     .mark_time
+        cmp     dword [sw_ended], 1     ; 0: the sweep runs; 1: it ended on this turn; 2: before
+        jb      .turn
+        ja      .mark_time
+        mov     dword [sw_ended], 2     ; item 17's third review, E: the turn that ran the last
+        jmp     .turn                   ; chunk runs no fp_step and no mark; they start on the next
+.mark_time:
         rdtsc
         shl     rdx, 32
         or      rax, rdx
@@ -10147,6 +10264,15 @@ part_loop:
         imul    rcx, rcx, HEALTH_MS
         cmp     rax, rcx
         jb      .turn
+        cmp     dword [disk_state], ST_SHADOW   ; ring 8d (the owner's word of 15 December 2026):
+        jne     .mark                           ; a shadow boot's fingerprints, FP_STEP sectors a
+        cmp     dword [fpc_done], 0             ; turn from the mark's time on; the mark waits
+        jne     .mark                           ; for the pass's end
+        mov     eax, FP_STEP
+        call    fp_step
+        test    eax, eax
+        jz      .turn
+.mark:
         call    health_mark
 .turn:
         cli
@@ -10276,6 +10402,8 @@ feed_raw:
         push    r13
         push    r14
         push    r15
+        cmp     dword [part_state], 0   ; ring 8d: i8042's part not loaded (the disk slot alone)
+        je      .done
 .next:
         mov     eax, [raw_tail]
         cmp     eax, [raw_head]
@@ -10623,18 +10751,130 @@ count_point:
         mov     edi, 1
         call    shadow_compare
 .note:
-        call    count_note
+        call    count_notes
         ret
+
+; count_notes - ring 8d: the count note of each slot still loaded, in the
+; table's order: i8042's when its part loaded; the disk's when its part
+; loaded and no finding has demoted it this boot.
+count_notes:
+        cmp     dword [part_state], 0
+        je      .disk
+        call    count_note
+.disk:
+        cmp     dword [disk_state], 0
+        je      .ret
+        cmp     dword [disk_demoted], 0
+        jne     .ret
+        call    disk_count_note
+.ret:   ret
+
+; disk_count_note - "molt disk count <n> <sweeps> <reads> <d>" (PARTS.md,
+; "The notes, for the disk slot").
+disk_count_note:
+        lea     rdi, [note_text]
+        lea     rsi, [w_molt_sp]
+        call    str_copy
+        mov     eax, SLOT_DISK
+        call    put_slot
+        lea     rsi, [w_sp_count_sp]
+        call    str_copy
+        mov     eax, [boot_n]
+        call    put_dec
+        call    disk_counts_text
+        mov     byte [rdi], 0
+        lea     rsi, [note_text]
+        call    molt_note
+        ret
+
+; disk_counts_text - " <sweeps> <reads> <d>" at RDI, this boot's.
+disk_counts_text:
+        mov     al, ' '
+        stosb
+        mov     eax, [dk_sweeps]
+        call    put_dec
+        mov     al, ' '
+        stosb
+        mov     eax, [dk_reads]
+        call    put_dec
+        mov     al, ' '
+        stosb
+        mov     eax, [dk_d]
+        call    put_dec
+        ret
+
+; disk_main - ring 8d, at each main loop turn on a boot that loaded the disk
+; slot: the handover at the first; a finding's notes; in shadow, one chunk
+; of the sweep a turn, and when the sweep ends, whole or stopped, its line
+; "S8: sweep disk <old ms> <part ms>" raw, after any finding's notes.
+disk_main:
+        cmp     dword [disk_state], 0
+        je      .ret
+        cmp     dword [gate_on], 0
+        jne     .on
+        call    disk_handover
+.on:
+        call    disk_journal
+        cmp     dword [disk_state], ST_SHADOW
+        jne     .ret
+        cmp     dword [sw_ended], 0
+        jne     .ret
+        cmp     dword [disk_active], 0
+        je      .end
+        mov     eax, [sw_chunk]
+        call    sweep_chunk
+        inc     dword [sw_chunk]
+        cmp     dword [disk_active], 0
+        je      .end
+        cmp     dword [sw_chunk], SWEEP_CHUNKS
+        jb      .ret
+        mov     dword [dk_sweeps], 1    ; all 1,024 chunks compared, no finding
+.end:
+        cmp     dword [fd_pending], 0   ; a finding's notes go first, at the next turn
+        jne     .ret
+        mov     dword [sw_ended], 1
+        lea     rdi, [l_buf]
+        lea     rsi, [msg_sweep]
+        call    str_copy
+        mov     rax, [sw_old_tsc]
+        xor     edx, edx
+        div     qword [tsc_per_ms]
+        call    put_dec
+        mov     al, ' '
+        stosb
+        mov     rax, [sw_part_tsc]
+        xor     edx, edx
+        div     qword [tsc_per_ms]
+        call    put_dec
+        mov     byte [rdi], 0
+        lea     rsi, [l_buf]
+        call    s8_line
+.ret:   ret
 
 ; health_mark - 60,000 ms after the ready line (PARTS.md, "The health
 ; mark"): "molt healthy <n>", the count note, then "S8: healthy <n>" raw.
+; Ring 8d: on a boot that loaded the disk slot, the fingerprints are checked
+; first, with their findings and repairs (an unrepairable one halts there):
+; on a live boot here, in one turn; on a shadow boot over the turns before
+; the mark (fp_step, from the main loop: the owner's word of 15 December
+; 2026), so fpc_done is set and none is made here. Then the count notes of
+; each slot still loaded.
 health_mark:
         mov     dword [health_done], 1
         call    feed_raw
         cmp     dword [part_state], ST_SHADOW
-        jne     .notes
+        jne     .disk
         mov     edi, 1
         call    shadow_compare
+.disk:
+        cmp     dword [disk_state], 0
+        je      .notes
+        call    disk_journal
+        cmp     dword [fpc_done], 0
+        jne     .checked
+        call    fp_check
+.checked:
+        call    disk_journal
 .notes:
         lea     rdi, [note_text]
         lea     rsi, [w_molt_healthy]
@@ -10644,7 +10884,7 @@ health_mark:
         mov     byte [rdi], 0
         lea     rsi, [note_text]
         call    molt_note
-        call    count_note
+        call    count_notes
         lea     rdi, [l_buf]
         lea     rsi, [w_s8_healthy]
         call    str_copy
@@ -10735,13 +10975,24 @@ molt_finish:
 
 order_poll:
         cmp     dword [restart_pending], 0
-        je      .rx
+        je      .hold
         rdtsc
         shl     rdx, 32
         or      rax, rdx
         cmp     rax, [restart_at]
         jae     order_do_reset
-.rx:
+.hold:
+        cmp     dword [hold_pending], 0 ; ring 8d: germos tco hold's 45 s
+        je      .rx
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        cmp     rax, [hold_at]
+        jb      .rx
+        mov     dword [hold_pending], 0
+        lea     rsi, [msg_order_hold_ok]
+        jmp     serial_raw_puts
+.rx:                                    ; ring 8d (M1): every byte waiting, to the line's end, this turn
         mov     dx, COM1 + 5
         in      al, dx
         test    al, 1
@@ -10758,9 +11009,10 @@ order_poll:
         lea     rdx, [order_buf]
         mov     [rdx + rcx], al
         inc     dword [order_len]
+        jmp     .rx
 .ret:   ret
 .full:  mov     dword [order_over], 1
-        ret
+        jmp     .rx
 .eol:
         mov     ecx, [order_len]
         test    ecx, ecx
@@ -10794,6 +11046,18 @@ order_poll:
         lea     rdi, [ow_molt_undo]
         call    order_word
         je      order_molt
+        lea     rdi, [ow_molt_disk]     ; ring 8d: the disk slot's four orders
+        call    order_word
+        je      order_molt
+        lea     rdi, [ow_molt_take_disk]
+        call    order_word
+        je      order_molt
+        lea     rdi, [ow_disk_reset]
+        call    order_word
+        je      order_disk_reset
+        lea     rdi, [ow_tco_hold]
+        call    order_word
+        je      order_tco_hold
 order_unknown:
         lea     rsi, [msg_order_q]
         jmp     serial_raw_puts
@@ -10837,6 +11101,20 @@ order_count:
         lea     rdi, [order_out]
         lea     rsi, [msg_order_count]
         call    str_copy
+        cmp     dword [disk_state], 0   ; ring 8d: a boot that loaded the disk slot answers its counts
+        je      .i8042
+        mov     eax, [dk_sweeps]
+        call    put_dec
+        mov     al, ' '
+        stosb
+        mov     eax, [dk_reads]
+        call    put_dec
+        mov     al, ' '
+        stosb
+        mov     eax, [dk_d]
+        call    put_dec
+        jmp     .end
+.i8042:
         mov     eax, [cnt_kb]
         call    put_dec
         mov     al, ' '
@@ -10847,6 +11125,7 @@ order_count:
         stosb
         mov     eax, [cnt_d]
         call    put_dec
+.end:
         mov     word [rdi], 0x0A0D
         mov     byte [rdi + 2], 0
         lea     rsi, [order_out]
@@ -10988,16 +11267,21 @@ order_spin:
 ; two fallbacks. Returns only with "order: reset failed" said.
 order_do_reset:
         mov     dword [restart_pending], 0
+        cmp     dword [disk_state], 0   ; ring 8d: the fingerprints first, with their findings
+        je      .counts
+        call    disk_journal
+        call    fp_check
+        call    disk_journal
+.counts:
         cmp     dword [part_loaded], 0
         je      .flush
         call    count_point
         call    tsc_line
 .flush:
-        mov     al, 0xEA
+        mov     eax, GATE_FLUSH         ; ring 8d: through the gate, on the old driver's turn
         xor     ebx, ebx
-        xor     edx, edx
         lea     rdi, [flush_buf]
-        call    ahci_cmd
+        call    disk_gate
         call    tco_halt
         mov     dx, 0xCF9
         mov     al, 0x06
@@ -11060,8 +11344,131 @@ order_molt:
         lea     rsi, [msg_order_done]
         jmp     serial_raw_puts
 
+; order_disk_reset - ring 8d, "germos disk reset" (PARTS.md, "The orders"):
+; the four key sectors read, a flush through the gate, the port's COMRESET
+; and its reopening the old driver's way (timed), and the key sectors read
+; again and compared. "order: disk reset ok <ms>" or "order: disk reset
+; failed". Busy during a trial's sitting.
+order_disk_reset:
+        cmp     dword [trial_active], 0
+        jne     order_busy
+        call    reset_keys_lbas
+        xor     r12d, r12d
+.before:
+        lea     rdx, [key_lbas]
+        mov     ebx, [rdx + r12*4]
+        mov     rdi, r12
+        shl     rdi, 9
+        lea     rcx, [key_tmp]
+        add     rdi, rcx
+        mov     eax, VBLK_T_IN
+        call    old_rw
+        inc     r12d
+        cmp     r12d, 4
+        jb      .before
+        mov     eax, GATE_FLUSH
+        xor     ebx, ebx
+        lea     rdi, [flush_buf]
+        call    disk_gate
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     r13, rax
+        call    disk_port_reset
+        jc      .failed
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        sub     rax, r13
+        xor     edx, edx
+        div     qword [tsc_per_ms]
+        mov     r13, rax                ; the reset's milliseconds
+        xor     r12d, r12d
+.after:
+        lea     rdx, [key_lbas]
+        mov     ebx, [rdx + r12*4]
+        mov     eax, VBLK_T_IN
+        lea     rdi, [gate_a]
+        call    old_rw
+        mov     rsi, r12
+        shl     rsi, 9
+        lea     rcx, [key_tmp]
+        add     rsi, rcx
+        lea     rdi, [gate_a]
+        mov     ecx, 64
+        repe    cmpsq
+        jne     .failed
+        inc     r12d
+        cmp     r12d, 4
+        jb      .after
+        lea     rdi, [order_out]
+        lea     rsi, [msg_order_reset_ok]
+        call    str_copy
+        mov     rax, r13
+        call    put_dec
+        mov     word [rdi], 0x0A0D
+        mov     byte [rdi + 2], 0
+        lea     rsi, [order_out]
+        jmp     serial_raw_puts
+.failed:
+        lea     rsi, [msg_order_reset_bad]
+        jmp     serial_raw_puts
+
+; reset_keys_lbas - the four key sectors' LBAs, as the handover sets them
+; (a boot that did not load the disk slot has no handover).
+reset_keys_lbas:
+        xor     eax, eax
+        mov     [key_lbas], eax
+        mov     dword [key_lbas + 4], 1
+        mov     eax, [part_notes + PART_BASE]
+        mov     [key_lbas + 8], eax
+        mov     eax, [part_home + PART_BASE]
+        mov     [key_lbas + 12], eax
+        ret
+
+; order_tco_hold - ring 8d, "germos tco hold": the watchdog halted and read
+; back, then 45 s with the main loop running and no pet; order_poll answers
+; "order: tco hold ok" when they have passed. With no armed watchdog, or a
+; halt that did not hold, "order: tco hold failed" at once, and the pets go
+; on. After an ok the boot stays unguarded until a restart.
+order_tco_hold:
+        cmp     dword [hold_pending], 0
+        jne     order_busy
+        cmp     dword [tco_armed], 0
+        je      .failed
+        call    tco_halt
+        mov     edx, [tco_base]
+        add     edx, TCO1_CNT
+        in      ax, dx
+        test    ax, 0x0800
+        jz      .failed
+        mov     dword [tco_armed], 0
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, TCO_HOLD_MS
+        add     rax, rcx
+        mov     [hold_at], rax
+        mov     dword [hold_pending], 1
+        ret
+.failed:
+        lea     rsi, [msg_order_hold_bad]
+        jmp     serial_raw_puts
+
 ow_germos:              db 'germos ', 0
 ow_count:               db 'count', 0
+ow_molt_disk:           db 'molt disk', 0
+ow_molt_take_disk:      db 'molt take disk', 0
+ow_disk_reset:          db 'disk reset', 0
+ow_tco_hold:            db 'tco hold', 0
+msg_order_reset_ok:     db 'order: disk reset ok ', 0
+msg_order_reset_bad:    db 'order: disk reset failed', 13, 10, 0
+msg_order_hold_ok:      db 'order: tco hold ok', 13, 10, 0
+msg_order_hold_bad:     db 'order: tco hold failed', 13, 10, 0
+msg_sweep:              db 'S8: sweep disk ', 0
+w_sp_sweeps_sp:         db ' sweeps ', 0
+w_sp_reads_sp:          db ' reads ', 0
 ow_restart:             db 'restart', 0
 ow_molt:                db 'molt', 0
 ow_molt_slot:           db 'molt i8042', 0
@@ -11250,6 +11657,11 @@ molt_table:
 .slot:
         cmp     r12d, SLOT_N
         jae     .done
+        cmp     r12d, SLOT_DISK         ; ring 8d: the disk's rows only once a disk note exists
+        jne     .drawn
+        cmp     dword [ms_has_disk], 0
+        je      .next
+.drawn:
         mov     eax, r12d
         call    slot_rec
         mov     r14, rbx
@@ -11278,12 +11690,12 @@ molt_table:
         mov     eax, [ms_vals]
         mov     edx, [thr_tmp]
         call    put_frac
-        lea     rsi, [w_sp_keys_sp]
+        call    count_word1             ; ring 8d: " keys " or " sweeps "
         call    str_copy
         mov     eax, [ms_vals + 4]
         mov     edx, [thr_tmp + 4]
         call    put_frac
-        lea     rsi, [w_sp_mouse_sp]
+        call    count_word2             ; " mouse " or " reads "
         call    str_copy
         mov     eax, [ms_vals + 8]
         mov     edx, [thr_tmp + 8]
@@ -11313,6 +11725,21 @@ molt_table:
         call    panel_line
         inc     r13d
         ret
+
+; count_word1, count_word2 - R12D = a slot: RSI = its count words, " keys "
+; and " mouse " for i8042, " sweeps " and " reads " for the disk (ring 8d).
+count_word1:
+        lea     rsi, [w_sp_keys_sp]
+        cmp     r12d, SLOT_DISK
+        jne     .out
+        lea     rsi, [w_sp_sweeps_sp]
+.out:   ret
+count_word2:
+        lea     rsi, [w_sp_mouse_sp]
+        cmp     r12d, SLOT_DISK
+        jne     .out
+        lea     rsi, [w_sp_reads_sp]
+.out:   ret
 
 ; put_frac - EAX/EDX: "a/b" at RDI. Clobbers RAX, RCX, RDX, R8.
 put_frac:
@@ -11422,12 +11849,12 @@ molt_take:
         mov     eax, [ms_vals]
         mov     edx, [thr_tmp]
         call    put_frac
-        lea     rsi, [w_sp_keys_sp]
+        call    count_word1             ; ring 8d: the slot's count words
         call    str_copy
         mov     eax, [ms_vals + 4]
         mov     edx, [thr_tmp + 4]
         call    put_frac
-        lea     rsi, [w_sp_mouse_sp]
+        call    count_word2
         call    str_copy
         mov     eax, [ms_vals + 8]
         mov     edx, [thr_tmp + 8]
@@ -11594,6 +12021,10 @@ molt_fetch:
         call    str_copy
         push    rbx
         mov     ebx, LPC_BDF
+        cmp     r12d, SLOT_DISK         ; ring 8d: the AHCI function disk_select used
+        jne     .bdf
+        mov     ebx, [ahci_bdf]
+.bdf:
         xor     ecx, ecx
         call    pci_cfg_read32
         mov     r13d, eax
@@ -12746,6 +13177,36 @@ lkq:            resb    LKQ_N * 16      ; live: the part's keys for the main loo
 part_region:    resb    PART_MAX
         alignb  4096
 dma_pool:       resb    DMA_POOL_PAGES * 4096
+
+; Ring 8d: the disk slot's own region, pool and table, and the buffers its turns are given
+; (B: the part's) or that the old driver reads into beside them (A). Never in LOADER_STATE.
+; Item 17's second review, finding 1(a): the part's (its region, its pool, sw_b, gate_b)
+; first, then a whole page touched by nobody, then the old driver's (sw_a, gate_a, fp_buf,
+; key_tmp), so a part that runs past a buffer it was given reaches no repair's source.
+        alignb  4096
+part_region_disk: resb  PART_MAX
+        alignb  4096
+dma_pool_disk:  resb    DMA_POOL_PAGES * 4096
+sw_b:           resb    SWEEP_CHUNK * 512       ; a sweep chunk, the part's
+gate_b:         resb    512                     ; a shadowed real read, the part's
+        alignb  4096
+disk_gap:       resb    4096                    ; the gap: never read or written
+sw_a:           resb    SWEEP_CHUNK * 512       ; the same chunk, the old driver's
+gate_a:         resb    512                     ; the old driver's read-back and second read
+fp_buf:         resb    512                     ; a fingerprinted sector, read for its check
+key_tmp:        resb    4 * 512                 ; germos disk reset's key sectors, before
+        alignb  16
+svc3_disk:      resb    80
+dma_used_disk:  resd    1
+serial_lines_disk: resd 1
+sw_chunk:       resd    1               ; the sweep's next chunk
+sw_ended:       resd    1               ; the sweep ended, whole or stopped, and its line is out:
+                                        ; 1 on the turn it ended, 2 from the next (part_loop)
+hold_pending:   resd    1               ; germos tco hold: its 45 s run
+        alignb  8
+sw_old_tsc:     resq    1               ; the sweep's two sides, port start-ups included
+sw_part_tsc:    resq    1
+hold_at:        resq    1
 
 ; The obs page (GLASS.md, "The obs page"): one page, page-aligned, its
 ; address on line fourteen.

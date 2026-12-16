@@ -1785,11 +1785,12 @@ watchdog's deadline is a hang.
 
 **The disk gate** is one seed entry, `disk_gate(op, lba, buf)`. From **the
 handover**, at the main loop's first turn, every disk access goes through it:
-notes, the home, every flush and the flush before a restart. Before the
+notes, the home, every flush and the flush before a restart, except every
+`molt` word's notebook walk, read by the old driver alone. Before the
 handover, the boot path keeps the old driver, and the formatting of a blank
 disk is done there. **After the handover, a direct call to the old driver
-outside the gate is `ERR: disk call outside the gate`**, and the machine halts
-as the old driver's errors do.
+outside the gate and that walk is `ERR: disk call outside the gate`**, and the
+machine halts as the old driver's errors do.
 
 **A turn** is the part's call to `init`, then its `xfer`s, then the take-back.
 - **The take-back** is the gate's own bounded stop of the port and wait for it to go idle, 500 ms each. Neither halts the machine; each returns a result. Then the port is reopened the old driver's way.
@@ -1826,6 +1827,7 @@ loop turn. For each chunk:
 drivers. The old driver reads into the caller's buffer and the part into B.
 Then the take-back and the checks, and the two are compared.
 In shadow, the fingerprint check's reads at the health mark and before a restart are real reads: each is made by both drivers and compared (the orchestrator's ruling D, 11 December 2026); on a live boot they are the old driver's (the orchestrator's ruling G, the same day).
+Every `molt` word's notebook walk is the old driver's alone, in shadow and live, and its reads are not real reads (the owner's word, 16 December 2026, option b).
 
 **The seed never asks a shadowed part to write or flush.**
 
@@ -1853,7 +1855,7 @@ port start-ups included. A shadow boot of the disk slot has no `tsc:` line.
 ### Live
 
 Live, the part does the machine's disk work in its turns: reads into the
-caller's buffer, and writes from it.
+caller's buffer, and writes from it, except every `molt` word's notebook walk.
 
 **After every write by the part:**
 1. the take-back;
@@ -2121,7 +2123,7 @@ And these join the `ERR:` lines:
 | `ERR: notebook header not recognised, notes behind it` | W7 (c), refusal 2 | the remove line; halt |
 | `ERR: home header not recognised, entries behind it` | W7 (c), refusal 3 | the remove line; halt |
 | `ERR: disk port reset failed` | a port reset failed | halt |
-| `ERR: disk call outside the gate` | a direct call after the handover | halt |
+| `ERR: disk call outside the gate` | a direct call after the handover, but a `molt` word's notebook walk | halt |
 | `ERR: exception <v> in part disk +0x<offset>` | an exception in the disk part | the watchdog |
 
 The answers to the new orders are raw lines, as ring 8b's are: `order: disk
