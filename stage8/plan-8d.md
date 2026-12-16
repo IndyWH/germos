@@ -117,7 +117,9 @@ Asked after item 17g's review and the take-gap measurement (stage8/out/probe8d/t
 Every `molt` word's notebook walk (`molt_scan`) is read by the old driver alone; the disk part takes no turn in it, in
 shadow and live. In the twin at 1,193 notes that walk takes 0.243 s, against 1.487 s with the part. The sweep, the
 fingerprint check and every other gate path are unchanged. Item 21's `hp-day.py` resets its silence clock on any
-`order:` answer, not only `order: count`; with both, the longest gap stays about 2.4 s, L 10 s, M at most 17.4 s.
+`order:` answer, not only `order: count`; with both, the longest gap stays about 2.4 s, L 10 s, M at most 17.4 s,
+away from the owner's `! trial` words, with `hp-day.py`'s `take_gate` under about 0.95 s, and for parts that leave
+DIPM, IPM and the standby timer alone (item 17's README).
 The other whole-notebook walks (the restart's `fp_check`, outside L; the owner's `! trial` words) stay as they are
 and are named in item 17's README.
 
@@ -295,7 +297,7 @@ Item 17 writes it. The reviewer reads it, the owner gives the word on the review
 **The gate.**
 - One entry, `disk_gate(op, lba, buf)`, used by `blk_rw` and by both seed flushes.
 - Before the handover, the boot path's direct callers keep the old driver.
-- After the handover, any direct call is a named `ERR:` line.
+- After the handover, any direct call is a named `ERR:` line, but every `molt` word's notebook walk (deviation 26).
 - The handover is at the main loop's first turn.
 
 **Turns.**
