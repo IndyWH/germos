@@ -31,6 +31,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -43,6 +45,13 @@ GERMLINE_DOC = os.path.join(REPO, "stage5", "GERMLINE.md")
 BLOB_MAX = 1048576
 ASSEMBLY_ROUNDS = 3
 NASM_TIMEOUT_S = 60     # grow_part's assembler call (A9, ring 8c), as the app path's
+# Item 19f (the third review's point 6): every brief names every directive the host refuses
+# (FILE_DIRECTIVES, [map and %line, below), so a source never spends a call or a round on one
+# unwarned.
+REFUSED_RULE = (
+    "The host refuses, unassembled, a source that uses any of `incbin`, `%include`, `%use`, "
+    "`%pathsearch`, `%depend`, `%!`, `[map` or `%line`, even inside a macro or spelled inside a "
+    "quoted string")
 
 BRIEF = (
     "You are answering a single line typed at the prompt of GermOS, a tiny "
@@ -139,7 +148,8 @@ GROW_BRIEF = (
     "OS will load and call. Rules, all of them hard:\n"
     "- Output ONLY NASM source, nothing else: no prose, no markdown, no code fences. "
     "The first line is `bits 64`, the second `default rel`. It is assembled with "
-    "`nasm -f bin`. No `org`, no sections, no `global`, no `extern`, no `%include`.\n"
+    "`nasm -f bin`. No `org`, no sections, no `global`, no `extern`. " + REFUSED_RULE + ": "
+    "such a source is never assembled, and costs a round.\n"
     "- The first byte of the output is the entry point: the OS does `call` to it "
     "with RDI = the address of the service table described below, and expects a "
     "`ret`. Keep your data after the code. Every memory reference must be "
@@ -210,7 +220,8 @@ APP_BRIEF = (
     "Rules, all of them hard:\n"
     "- Output ONLY NASM source, nothing else: no prose, no markdown, no code fences. "
     "The first line is `bits 64`, the second `default rel`. It is assembled with "
-    "`nasm -f bin`. No `org`, no sections, no `global`, no `extern`, no `%include`.\n"
+    "`nasm -f bin`. No `org`, no sections, no `global`, no `extern`. " + REFUSED_RULE + ": "
+    "such a source is never assembled, and costs a round.\n"
     "- The first 16 bytes of the output are four u32 offsets from the start of the "
     "blob - init, step, key, exit - written as `dd init, step, key, exit` with those "
     "labels; the code follows. Every memory reference must be RIP-relative (default "
@@ -330,6 +341,10 @@ def _grow(request, failure, timeout, model, brief, want_source):
         prompt += ("\n\nA previous attempt at this was rejected by the rehearsal in the "
                    "twin: %s. Write it again, more carefully." % failure)
     last_error = "no source produced"
+    # Item 19g (the fourth review's point 5c): the box is tried once, nasm -v, before any call.
+    why = box_check()
+    if why:
+        return normalise("broker: could not run nasm (%s)" % why)
     for _ in range(ASSEMBLY_ROUNDS):
         cmd = ["claude", "-p", "--output-format", "text", "--tools", "",
                "--no-session-persistence", "--system-prompt", brief]
@@ -349,23 +364,37 @@ def _grow(request, failure, timeout, model, brief, want_source):
                 tail = normalise(proc.stderr or proc.stdout).strip().splitlines()[-1:] or [""]
                 return "broker: claude failed (%d) %s" % (proc.returncode, tail[0])
             src = extract_source(proc.stdout)
-            asm = os.path.join(cwd, "grown.asm")
-            blob = os.path.join(cwd, "grown.bin")
-            with open(asm, "w") as fh:
-                fh.write(src)
-            try:
-                nasm = subprocess.run(["nasm", "-f", "bin", asm, "-o", blob],
-                                      capture_output=True, text=True, timeout=60)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                return "broker: could not run nasm (%s)" % exc
-            if nasm.returncode == 0 and os.path.isfile(blob):
-                data = open(blob, "rb").read()
-                if 1 <= len(data) <= BLOB_MAX:
-                    return (data, src) if want_source else data
-                last_error = "the assembled binary is %d bytes, outside 1..%d" % (len(data), BLOB_MAX)
+            # Item 19e: the same first filter and the same box as grow_part's. Item 19f (the third
+            # review's point 6): a refusal is a round's error here, told to the model, and the next
+            # round runs; only a box that cannot start ends the grow.
+            said = file_directive(src)
+            refused = None
+            if said:
+                refused = ("the source uses %s, which reads a file or the environment on the host: refused "
+                           "before nasm" % " ".join(said.split()))
             else:
-                last_error = normalise(nasm.stderr).strip().splitlines()[:6]
-                last_error = "; ".join(l.split(": ", 1)[-1] for l in last_error) or "nasm failed"
+                try:
+                    kind, got = assemble(src, os.path.join(cwd, "nasm"), 60)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    return "broker: could not run nasm (%s)" % exc
+                if kind == "cannot":
+                    return normalise("broker: could not run nasm (%s)" % got)
+                if kind == "refused":
+                    refused = got
+                elif kind == "ok":
+                    data = got
+                    if 1 <= len(data) <= BLOB_MAX:
+                        return (data, src) if want_source else data
+                    last_error = "the assembled binary is %d bytes, outside 1..%d" % (len(data), BLOB_MAX)
+                else:
+                    last_error = normalise(got).strip().splitlines()[:6]
+                    last_error = "; ".join(l.split(": ", 1)[-1] for l in last_error) or "nasm failed"
+        if refused:
+            last_error = normalise(refused)
+            prompt = ("The user asked: %s\n\nYour previous source was refused by the host: %s\n"
+                      "Write the whole program again without it. Output only NASM source."
+                      % (request, last_error))
+            continue
         prompt = ("The user asked: %s\n\nYour previous source did not assemble. nasm said: %s\n"
                   "Write the whole program again, corrected. Output only NASM source."
                   % (request, last_error))
@@ -427,7 +456,8 @@ PART_BRIEF = (
     "shortest correct path. Rules, all of them hard:\n"
     "- Output ONLY NASM source, nothing else: no prose, no markdown, no code fences. "
     "The first line is `bits 64`, the second `default rel`. It is assembled with "
-    "`nasm -f bin`. No `org`, no sections, no `global`, no `extern`, no `%include`.\n"
+    "`nasm -f bin`. No `org`, no sections, no `global`, no `extern`. " + REFUSED_RULE + ": "
+    "such a source ends its candidate and is never assembled.\n"
     "- Output the part's BODY, flat. Its first 12 bytes are three u32 offsets from "
     "the start of the body: `dd init, byte_entry, health`, with those labels; the "
     "code and data follow. The host adds the 96-byte header and its hash; do not "
@@ -494,11 +524,295 @@ def usage_line(usage):
     return "tokens " + " ".join("%s %s" % (word, usage.get(field, "?")) for word, field in USAGE_FIELDS)
 
 
+# Item 19c (ring 8d review, point 6): nasm runs the model's source on the host, as this account,
+# so a directive that reads a file or the environment could carry what it reads into the stored
+# part, or into the error fed back to the model. The first filter, on the source as the model
+# wrote it, in both slots and in _grow: %include, %use, %pathsearch and %depend (any case and
+# spacing), %! (an environment variable), and incbin. Comments and quoted strings are not read:
+# a comment that names a directive refuses nothing.
+#
+# Item 19e (the review of e4485e4, point 1; the orchestrator's ruling): the filter alone is
+# beaten by a backslash continuation, by an incbin hidden behind __?PASS?__, and by a %[...]
+# that builds a %include, which nasm runs during -E itself. So every nasm call now runs inside
+# broker/nasmbox.py (Landlock: at item 19e read under /usr and in its own folder, write only in
+# that folder, no TCP, an empty environment, limits; narrowed at item 19f, below), and assemble() runs nasm twice: -E once, to a
+# file in that folder; that text checked (expansion_refusal); then nasm -a on that same text,
+# so what was checked is what is assembled, and no macro runs a second time.
+#
+# Item 19f (the third review, of 2964130; the orchestrator's ruling): the box executes only nasm
+# and its loader and reads only what nasm needs, with every Landlock right of ABI 1 to 10 handled
+# (nasmbox.py); code_of honours a backslash inside backquotes, and the -E text is searched a
+# second time with its strings kept; [map is matched only as a directive at a line's start;
+# nasm's messages go to a file in the box's folder (-Z), stdout and stderr to unnamed files, so
+# the file limit caps them all; a failed -E whose messages name any file but source.asm is
+# refused, not fed back; what is fed back is at most MESSAGES_FED bytes.
+#
+# Item 19g (the fourth review, of 63f247b; the orchestrator's ruling): nasm -a reads its file
+# through line_from_file, which joins a line that ends in a backslash to the next, so -E text with
+# such a line is refused (BACKSLASH_END: `inc\` then `bin "f"` would assemble an incbin the checks
+# never saw). -E writes `%line K+M source.asm`; -a sets K, then adds M before the next line, so an
+# ordinary line came out one too high: each such line is rewritten to `%line K-M+M source.asm`
+# (fix_lines), any other %line shape is refused, and the rewritten text is written back, checked
+# and assembled. The box itself has a seccomp filter (nasmbox.py), checked once with nasm -v
+# (box_check) before the first model call of a grow.
+FILE_DIRECTIVES = re.compile(r"%\s*(include|use|pathsearch|depend)\b|%\s*!|\b(incbin)\b", re.I)
+MAP_DIRECTIVE = re.compile(r"^\s*\[\s*map\b", re.I | re.M)
+LINE_DIRECTIVE = re.compile(r"^\s*%line\s+\S+\s+(.*?)\s*$", re.I | re.M)
+BACKSLASH_END = re.compile(r"\\\r?$", re.M)
+ANY_LINE = re.compile(r"^\s*%line\b", re.I)
+LINE_SHAPE = re.compile(r"%line (\d+)\+(\d+) source\.asm")
+NASMBOX = os.path.join(REPO, "broker", "nasmbox.py")
+NASMBOX_REQUIRE_ABI = None      # None: nasmbox.py's own (10). The probe sets an unsupported one to show the refusal.
+EXPANDED_MAX = 1048576          # nasm -E's output, at most 1 MB (the review's point 5)
+MESSAGES_FED = 4096             # nasm's messages fed back to the model, at most (item 19f, point 3)
+BOX_OUT_READ = 4096             # the box's own stdout and stderr, read at most
+SOURCE_NAME = "source.asm"      # the names inside the box's folder (nasmbox.py's BOX_FILES)
+EXPANDED_NAME = "source.i"
+BLOB_NAME = "source.bin"
+MESSAGES_NAME = "source.err"
+QUOTED_FILE = re.compile(r"\bfile\s+`([^'\n]*)'", re.I)
+
+
+def code_of(src):
+    """src with its comments and the insides of its quoted strings removed. Inside backquotes a
+    backslash takes the next character with it (NASM's escapes: \\` does not end the string)."""
+    out = []
+    for line in src.split("\n"):
+        kept, quote, escaped = [], None, False
+        for ch in line:
+            if quote:
+                if escaped:
+                    escaped = False
+                elif quote == "`" and ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+                    kept.append(ch)
+                continue
+            if ch in "'\"`":
+                quote = ch
+                kept.append(ch)
+            elif ch == ";":
+                break
+            else:
+                kept.append(ch)
+        out.append("".join(kept))
+    return "\n".join(out)
+
+
+def file_directive(src):
+    """The first directive FILE_DIRECTIVES finds in src's code, as written, or None."""
+    m = FILE_DIRECTIVES.search(code_of(src))
+    return m.group(0) if m else None
+
+
+def expansion_refusal(text):
+    """Why nasm -E's text must not be assembled, or None: a directive FILE_DIRECTIVES names, or
+    incbin, or a [map (which writes a file), in its code; or a %line naming any file but the
+    source's own, which means another file's text was read into it.
+
+    Item 19f: searched twice, once in its code (comments and the insides of strings left out),
+    then in the whole text with its strings kept, so a string the first reading ends in the wrong
+    place hides nothing. A string that only spells a directive is refused by the second."""
+    for text_read, kept in ((code_of(text), ""), (text, " (found with its strings kept)")):
+        m = FILE_DIRECTIVES.search(text_read)
+        if m:
+            return ("the source's expansion uses %s, which reads a file or the environment on the host: refused "
+                    "before nasm assembled it%s" % (" ".join(m.group(0).split()), kept))
+        if MAP_DIRECTIVE.search(text_read):
+            return ("the source's expansion uses [map, which writes a file on the host: refused before nasm "
+                    "assembled it%s" % kept)
+    for m in LINE_DIRECTIVE.finditer(text):
+        if m.group(1).strip('"\'') != SOURCE_NAME:
+            return ("the source's expansion has a %line naming another file (a file read in, or a %line the "
+                    "source wrote): refused before nasm assembled it")
+    if BACKSLASH_END.search(text):
+        return ("the source's expansion has a line ending in a backslash, which nasm -a would join to the next "
+                "line: refused before nasm assembled it")
+    return None
+
+
+def fix_lines(text):
+    """(text, None) with each `%line K+M source.asm` rewritten to `%line K-M+M source.asm`, so
+    nasm -a numbers lines as plain nasm does (item 19g, the fourth review's point 4); or (None,
+    why) for any other %line shape."""
+    out = []
+    for line in text.split("\n"):
+        if ANY_LINE.match(line):
+            m = LINE_SHAPE.fullmatch(line)
+            if not m or int(m.group(1)) < int(m.group(2)):
+                named = LINE_DIRECTIVE.match(line)
+                if named and named.group(1).strip('"\'') != SOURCE_NAME:
+                    return None, ("the source's expansion has a %line naming another file (a file read in, or a "
+                                  "%line the source wrote): refused before nasm assembled it")
+                return None, ("the source's expansion has a %%line of a shape nasm -E does not write (%r; want "
+                              "'%%line K+M source.asm'): refused before nasm assembled it" % line[:80])
+            k, step = int(m.group(1)), int(m.group(2))
+            line = "%%line %d+%d %s" % (k - step, step, SOURCE_NAME)
+        out.append(line)
+    return "\n".join(out), None
+
+
+class Boxed:
+    """What one boxed nasm run left: its exit code, the first BOX_OUT_READ bytes of its stdout
+    and stderr together (the box's own refusal, if any), and nasm's messages (-Z) whole, which
+    the box's file limit holds to 1 MiB and one byte."""
+
+    def __init__(self, returncode, out, messages):
+        self.returncode, self.out, self.messages = returncode, out, messages
+
+
+def boxed_nasm(folder, args, timeout):
+    """nasm with args and -Z source.err, inside broker/nasmbox.py, in folder, with an empty
+    environment; stdout and stderr go to one unnamed file, so the box's file limit caps them too.
+    The nasm is the one PATH finds, as before (the ring 8c gates put the private NASM 3.02 first)."""
+    exe = shutil.which("nasm")
+    if not exe:
+        raise OSError("no nasm on PATH")
+    cmd = [sys.executable, "-I", NASMBOX, "--dir", folder, "--exe", os.path.realpath(exe)]
+    if NASMBOX_REQUIRE_ABI is not None:
+        cmd += ["--require-abi", str(NASMBOX_REQUIRE_ABI)]
+    messages = os.path.join(folder, MESSAGES_NAME)
+    if os.path.lexists(messages):
+        os.unlink(messages)
+    with tempfile.TemporaryFile() as sink:
+        p = subprocess.run(cmd + ["--"] + list(args) + ["-Z", MESSAGES_NAME], cwd=folder, env={},
+                           stdin=subprocess.DEVNULL, stdout=sink, stderr=sink, timeout=timeout)
+        sink.seek(0)
+        out = sink.read(BOX_OUT_READ).decode("utf-8", "replace")
+    said = ""
+    if os.path.isfile(messages) and not os.path.islink(messages):
+        with open(messages, "rb") as fh:
+            said = fh.read(EXPANDED_MAX + 1).decode("utf-8", "replace")
+    return Boxed(p.returncode, out, said)
+
+
+def box_failed(p, what):
+    """('cannot', why) when the box refused to start nasm, ('refused', why) when a limit stopped
+    nasm, or None."""
+    if p.returncode == 3 and p.out.startswith("nasmbox: "):
+        return "cannot", p.out.strip().splitlines()[0]
+    if p.returncode == -signal.SIGXFSZ:
+        return "refused", "%s wrote past the box's 1 MB file limit: refused" % what
+    if p.returncode < 0:
+        return "refused", "%s was stopped by signal %d (the box's limits): refused" % (what, -p.returncode)
+    return None
+
+
+def box_check(timeout=NASM_TIMEOUT_S):
+    """None when nasm -v runs in the box, in a new empty folder; otherwise why not, in a few
+    words. Item 19g (the fourth review's point 5c): run once before the first model call of a
+    grow, so a box that cannot start spends no call."""
+    with tempfile.TemporaryDirectory(prefix="germos-box-") as top:
+        folder = os.path.join(top, "nasm")
+        os.mkdir(folder, 0o700)
+        try:
+            p = boxed_nasm(folder, ["-v"], timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return "nasm -v could not run (%s)" % exc
+        bad = box_failed(p, "nasm -v")
+        if bad:
+            return bad[1]
+        if p.returncode != 0 or "NASM version" not in p.out:
+            return "nasm -v in the box exited %d: %s" % (p.returncode, normalise(p.out).strip()[:200])
+    return None
+
+
+def messages_refusal(messages, own, what):
+    """Why nasm's messages must not go back to the model, or None: a line whose location is not
+    one of own (nasm puts the file a message is about before its first ': '), or that names any
+    other file as `file `X''. Such text may quote a file read in."""
+    for line in messages.splitlines():
+        if not line.strip():
+            continue
+        name = re.sub(r"(:\d+)+$", "", line.split(": ", 1)[0])
+        others = [q for q in QUOTED_FILE.findall(line) if q not in own]
+        if name not in own or others:
+            return ("%s's messages name a file other than %s (a file read in, or one the source named): refused, "
+                    "and not fed back" % (what, " or ".join(own)))
+    return None
+
+
+def fed(messages):
+    """nasm's messages as fed back: at most MESSAGES_FED bytes, cut at a line where it can be."""
+    data = messages.encode("utf-8", "replace")
+    if len(data) <= MESSAGES_FED:
+        return messages
+    cut = data[:MESSAGES_FED].decode("utf-8", "ignore")
+    cut = cut[:cut.rfind("\n") + 1] or cut
+    return cut + "(nasm's messages cut at %d bytes of %d)\n" % (len(cut.encode("utf-8")), len(data))
+
+
+def assemble(src, folder, timeout=NASM_TIMEOUT_S):
+    """src assembled with nasm -f bin in the box, in folder (made here, empty). One of:
+    ('ok', blob bytes); ('error', nasm's messages, at most MESSAGES_FED bytes) - the source does
+    not assemble, a round's error as before; ('refused', why) - the expansion, nasm's messages
+    or a limit refuses it, the candidate ends; ('cannot', why) - the box refused to start
+    (Landlock missing, its ABI too low), the candidate ends. A timeout raises
+    subprocess.TimeoutExpired, a missing nasm OSError."""
+    os.mkdir(folder, 0o700)
+    with open(os.path.join(folder, SOURCE_NAME), "w", encoding="utf-8") as fh:
+        fh.write(src)
+    e = boxed_nasm(folder, ["-E", SOURCE_NAME, "-o", EXPANDED_NAME], timeout)
+    bad = box_failed(e, "nasm -E")
+    if bad:
+        return bad
+    expanded = os.path.join(folder, EXPANDED_NAME)
+    size = os.path.getsize(expanded) if os.path.isfile(expanded) else 0
+    if size > EXPANDED_MAX:
+        return "refused", "nasm -E's output is %d bytes, above the 1 MB cap: refused" % size
+    if e.returncode != 0:
+        why = messages_refusal(e.messages, (SOURCE_NAME,), "nasm -E")
+        if why:
+            return "refused", why
+        return "error", fed(e.messages) if e.messages.strip() else "nasm -E failed (exit %d), no message" % e.returncode
+    # Item 19g: latin-1 both ways, so every byte -E wrote is written back unchanged but the %lines.
+    with open(expanded, encoding="latin-1") as fh:
+        text, why = fix_lines(fh.read())
+    if why:
+        return "refused", why
+    with open(expanded, "w", encoding="latin-1", newline="") as fh:
+        fh.write(text)
+    why = expansion_refusal(text)
+    if why:
+        return "refused", why
+    n = boxed_nasm(folder, ["-a", "-f", "bin", EXPANDED_NAME, "-o", BLOB_NAME], timeout)
+    bad = box_failed(n, "nasm")
+    if bad:
+        return bad
+    blob = os.path.join(folder, BLOB_NAME)
+    if n.returncode != 0 or not os.path.isfile(blob):
+        why = messages_refusal(n.messages, (SOURCE_NAME, EXPANDED_NAME), "nasm")
+        if why:
+            return "refused", why
+        return "error", fed(n.messages) if n.messages.strip() else "nasm failed (exit %d), no message" % n.returncode
+    with open(blob, "rb") as fh:
+        return "ok", fh.read()
+
+
 def grow_part(plan_text, key, failure=None, timeout=900.0, model=None, backend_cmd=None,
-              output_format="text", on_round=None):
+              output_format="text", on_round=None, brief=None, prompt_of=None, rounds=ASSEMBLY_ROUNDS):
     """One candidate: the plan in, a flat body out. Returns (body, source) or
     a refusal string. Never an exception. backend_cmd replaces the word
     `claude` (the gate's stub); everything after it is the same argv.
+
+    Ring 8d (plan item 19): brief and prompt_of, when given, replace the
+    i8042 brief and part_prompt (the disk slot's, from broker/molt.py), and
+    rounds caps the assembly rounds, each one call (W5: --max-calls gives a
+    disk candidate one). Left out, they are ring 8b's, unchanged.
+
+    Item 19c: a source that uses a directive FILE_DIRECTIVES names ends the
+    candidate with a refusal string before nasm runs, in both slots (the
+    call is still told to on_round, so it counts against a disk budget).
+    Item 19e: nasm runs only inside broker/nasmbox.py's Landlock box, -E
+    once and then -a on that text (assemble); an expansion with incbin, a
+    [map, a %line naming another file or any FILE_DIRECTIVES, an expansion
+    above 1 MB, a limit, or a box that cannot start ends the candidate the
+    same way. Item 19f: so do nasm's messages naming another file; an
+    assembler error is fed back at most MESSAGES_FED bytes. Item 19g: so
+    do an -E line ending in a backslash and a %line of another shape than
+    -E's own; -E's %lines are rewritten so nasm -a numbers lines as plain
+    nasm does.
 
     output_format "text" (the default, ring 8b's) reads the source from
     stdout. "json" (ring 8c) reads it from the json's `result` and the
@@ -509,16 +823,17 @@ def grow_part(plan_text, key, failure=None, timeout=900.0, model=None, backend_c
     refuse_api_keys()
     if output_format not in OUTPUT_FORMATS:
         return "unknown output format %r: want text or json" % (output_format,)
-    brief = PART_BRIEF + part_sections()
+    brief = brief if brief is not None else PART_BRIEF + part_sections()
+    prompt_of = prompt_of or part_prompt
     base = shlex.split(backend_cmd) if backend_cmd else ["claude"]
-    prompt = part_prompt(plan_text, key, failure)
+    prompt = prompt_of(plan_text, key, failure)
     last_error = "no source produced"
 
     def tell(r, usage, seconds, outcome):
         if on_round:
             on_round({"round": r, "usage": usage, "seconds": seconds, "outcome": outcome})
 
-    for r in range(1, ASSEMBLY_ROUNDS + 1):
+    for r in range(1, rounds + 1):
         cmd = base + ["-p", "--output-format", output_format, "--tools", "",
                       "--no-session-persistence", "--system-prompt", brief]
         if model:
@@ -549,27 +864,35 @@ def grow_part(plan_text, key, failure=None, timeout=900.0, model=None, backend_c
                 tell(r, usage, took, why)
                 return why
             src = extract_source(reply)
-            asm = os.path.join(cwd, "part.asm")
-            out = os.path.join(cwd, "part.bin")
-            with open(asm, "w", encoding="utf-8") as fh:
-                fh.write(src)
+            said = file_directive(src)
+            if said:
+                why = ("the source uses %s, which reads a file or the environment on the host: refused before nasm"
+                       % " ".join(said.split()))
+                tell(r, usage, took, why)
+                return why
             try:
                 # A9 (ring 8c): a missing or hung assembler is a refusal string, never an exception.
-                n = subprocess.run(["nasm", "-f", "bin", asm, "-o", out], capture_output=True, text=True,
-                                   timeout=NASM_TIMEOUT_S)
+                # Item 19e: nasm runs in the box, -E once, that text checked, then nasm -a on it.
+                kind, got = assemble(src, os.path.join(cwd, "nasm"))
             except subprocess.TimeoutExpired:
                 tell(r, usage, took, "nasm did not finish within %d s" % NASM_TIMEOUT_S)
                 return "could not run nasm: it did not finish within %d s" % NASM_TIMEOUT_S
             except OSError as exc:
                 tell(r, usage, took, "could not run nasm")
                 return "could not run nasm (%s)" % exc
-            if n.returncode == 0:
+            if kind == "ok":
                 tell(r, usage, took, "assembled")
-                return open(out, "rb").read(), src
-            last_error = n.stderr.strip()
+                return got, src
+            if kind == "refused":
+                tell(r, usage, took, got)
+                return got
+            if kind == "cannot":
+                tell(r, usage, took, "could not run nasm")
+                return "could not run nasm (%s)" % got
+            last_error = got.strip()
             tell(r, usage, took, "did not assemble")
-            prompt = part_prompt(plan_text, key, failure) + ("\nThe assembler rejected the last source:\n%s\n" % last_error)
-    return "the source did not assemble in %d rounds: %s" % (ASSEMBLY_ROUNDS, last_error)
+            prompt = prompt_of(plan_text, key, failure) + ("\nThe assembler rejected the last source:\n%s\n" % last_error)
+    return "the source did not assemble in %d rounds: %s" % (rounds, last_error)
 
 
 # ------------------------------------------------------------- Ring 8c ----
