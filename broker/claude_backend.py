@@ -48,10 +48,14 @@ NASM_TIMEOUT_S = 60     # grow_part's assembler call (A9, ring 8c), as the app p
 # Item 19f (the third review's point 6): every brief names every directive the host refuses
 # (FILE_DIRECTIVES, [map and %line, below), so a source never spends a call or a round on one
 # unwarned.
+# Item 19i (the sixth review's point 1): and every name with which a source asks the host whether a
+# file is there or where a path leads: %iffile, %ifnfile, %eliffile, %elifnfile, %isfile, %isnfile,
+# %realpath, %ipathsearch; and %require, which reads a file as %include does.
 REFUSED_RULE = (
-    "The host refuses, unassembled, a source that uses any of `incbin`, `%include`, `%use`, "
-    "`%pathsearch`, `%depend`, `%!`, `[map` or `%line`, even inside a macro or spelled inside a "
-    "quoted string")
+    "The host refuses, unassembled, a source that uses any of `incbin`, `%include`, `%require`, "
+    "`%use`, `%pathsearch`, `%ipathsearch`, `%depend`, `%iffile`, `%ifnfile`, `%eliffile`, "
+    "`%elifnfile`, `%isfile`, `%isnfile`, `%realpath`, `%!`, `[map` or `%line`, even inside a macro "
+    "or spelled inside a quoted string")
 
 BRIEF = (
     "You are answering a single line typed at the prompt of GermOS, a tiny "
@@ -562,12 +566,25 @@ def usage_line(usage):
 # bytes as -E wrote them (read latin-1 with newline="", so no newline translation hides a CR),
 # before fix_lines and before nasm -a. A source's CRLF line ends never reach -E's text (nasm reads
 # them as LF), so a CR is refused wherever it stands. Tabs and bytes from 0x80 up stay allowed.
-FILE_DIRECTIVES = re.compile(r"%\s*(include|use|pathsearch|depend)\b|%\s*!|\b(incbin)\b", re.I)
+#
+# Item 19i (the sixth review; the orchestrator's ruling): FILE_DIRECTIVES also names %require (it
+# opens a file as %include does), %ipathsearch, the %if forms that ask whether a file is there
+# (%iffile, %ifnfile, %eliffile, %elifnfile: NASM 3.02's pptok.c), the functions %isfile(),
+# %isnfile() and %realpath(), in any case and spacing, as a directive or inside an expression. -E
+# uses such a directive up, so one built out of this filter's sight leaves no trace for the second
+# check: the box holds those (nasmbox.py denies faccessat and readlink, so every such answer is
+# the same for a file that is there and one that is not). nasm -a reads a line starting with `#`
+# as a %line (preproc.c's line_directive; `#500 x` too, with no blank), and -E writes one only when
+# a macro puts `#` first on a line: such text is refused (HASH_LINE). LINE_SHAPE's numbers have at
+# most 10 digits (-E writes 32-bit line numbers), and any ValueError in assemble() is a refusal.
+FILE_DIRECTIVES = re.compile(r"%\s*(include|require|use|i?pathsearch|depend|realpath|(?:el)?ifn?file|isn?file)\b"
+                             r"|%\s*!|\b(incbin)\b", re.I)
 MAP_DIRECTIVE = re.compile(r"^\s*\[\s*map\b", re.I | re.M)
 LINE_DIRECTIVE = re.compile(r"^\s*%line\s+\S+\s+(.*?)\s*$", re.I | re.M)
 BACKSLASH_END = re.compile(r"\\\r?$", re.M)
+HASH_LINE = re.compile(r"^#", re.M)
 ANY_LINE = re.compile(r"^\s*%line\b", re.I)
-LINE_SHAPE = re.compile(r"%line (\d+)\+(\d+) source\.asm")
+LINE_SHAPE = re.compile(r"%line (\d{1,10})\+(\d{1,10}) source\.asm")
 CONTROL_BYTE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 NASMBOX = os.path.join(REPO, "broker", "nasmbox.py")
 NASMBOX_REQUIRE_ABI = None      # None: nasmbox.py's own (10). The probe sets an unsupported one to show the refusal.
@@ -634,6 +651,9 @@ def expansion_refusal(text):
         if m.group(1).strip('"\'') != SOURCE_NAME:
             return ("the source's expansion has a %line naming another file (a file read in, or a %line the "
                     "source wrote): refused before nasm assembled it")
+    if HASH_LINE.search(text):
+        return ("the source's expansion has a line starting with #, which nasm -a reads as a %line: refused before "
+                "nasm assembled it")
     if BACKSLASH_END.search(text):
         return ("the source's expansion has a line ending in a backslash, which nasm -a would join to the next "
                 "line: refused before nasm assembled it")
@@ -768,7 +788,17 @@ def assemble(src, folder, timeout=NASM_TIMEOUT_S):
     not assemble, a round's error as before; ('refused', why) - the expansion, nasm's messages
     or a limit refuses it, the candidate ends; ('cannot', why) - the box refused to start
     (Landlock missing, its ABI too low), the candidate ends. A timeout raises
-    subprocess.TimeoutExpired, a missing nasm OSError."""
+    subprocess.TimeoutExpired, a missing nasm OSError. Item 19i (the sixth review's point 6): a
+    ValueError is ('refused', why), never a traceback."""
+    try:
+        return _assemble(src, folder, timeout)
+    except ValueError as exc:
+        return ("refused", "the host's checks could not read the source's expansion (%s): refused before nasm "
+                           "assembled it" % type(exc).__name__)
+
+
+def _assemble(src, folder, timeout):
+    """assemble()'s body."""
     os.mkdir(folder, 0o700)
     with open(os.path.join(folder, SOURCE_NAME), "w", encoding="utf-8") as fh:
         fh.write(src)
@@ -838,7 +868,10 @@ def grow_part(plan_text, key, failure=None, timeout=900.0, model=None, backend_c
     assembler error is fed back at most MESSAGES_FED bytes. Item 19g: so
     do an -E line ending in a backslash and a %line of another shape than
     -E's own; -E's %lines are rewritten so nasm -a numbers lines as plain
-    nasm does.
+    nasm does. Item 19i: FILE_DIRECTIVES also names every way a source
+    asks whether a file is there or where a path leads (%iffile, %isfile(),
+    %realpath() and the rest) and %require; an -E line starting with #
+    and any ValueError end the candidate the same way.
 
     output_format "text" (the default, ring 8b's) reads the source from
     stdout. "json" (ring 8c) reads it from the json's `result` and the
