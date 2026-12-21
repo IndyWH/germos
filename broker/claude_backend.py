@@ -555,12 +555,20 @@ def usage_line(usage):
 # (fix_lines), any other %line shape is refused, and the rewritten text is written back, checked
 # and assembled. The box itself has a seccomp filter (nasmbox.py), checked once with nasm -v
 # (box_check) before the first model call of a grow.
+#
+# Item 19h (the fifth review's point 3; the orchestrator's ruling): nasm -a's line_from_file ends
+# a line at a NUL, a CR and a ^Z (0x1a) as well as at LF; these checks end one at LF alone. So
+# -E's text is refused if it holds any control byte but TAB and LF (CONTROL_BYTE), checked on the
+# bytes as -E wrote them (read latin-1 with newline="", so no newline translation hides a CR),
+# before fix_lines and before nasm -a. A source's CRLF line ends never reach -E's text (nasm reads
+# them as LF), so a CR is refused wherever it stands. Tabs and bytes from 0x80 up stay allowed.
 FILE_DIRECTIVES = re.compile(r"%\s*(include|use|pathsearch|depend)\b|%\s*!|\b(incbin)\b", re.I)
 MAP_DIRECTIVE = re.compile(r"^\s*\[\s*map\b", re.I | re.M)
 LINE_DIRECTIVE = re.compile(r"^\s*%line\s+\S+\s+(.*?)\s*$", re.I | re.M)
 BACKSLASH_END = re.compile(r"\\\r?$", re.M)
 ANY_LINE = re.compile(r"^\s*%line\b", re.I)
 LINE_SHAPE = re.compile(r"%line (\d+)\+(\d+) source\.asm")
+CONTROL_BYTE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 NASMBOX = os.path.join(REPO, "broker", "nasmbox.py")
 NASMBOX_REQUIRE_ABI = None      # None: nasmbox.py's own (10). The probe sets an unsupported one to show the refusal.
 EXPANDED_MAX = 1048576          # nasm -E's output, at most 1 MB (the review's point 5)
@@ -629,6 +637,17 @@ def expansion_refusal(text):
     if BACKSLASH_END.search(text):
         return ("the source's expansion has a line ending in a backslash, which nasm -a would join to the next "
                 "line: refused before nasm assembled it")
+    return None
+
+
+def control_refusal(text):
+    """Why nasm -E's text, as -E wrote it (latin-1, no newline translation), must not be
+    assembled, or None: a control byte but TAB and LF (CONTROL_BYTE). nasm -a ends a line at a
+    NUL, a CR or a ^Z where these checks see none (item 19h, the fifth review's point 3)."""
+    m = CONTROL_BYTE.search(text)
+    if m:
+        return ("the source's expansion has a control byte (0x%02x), which nasm -a and the host's checks may read "
+                "differently: refused before nasm assembled it" % ord(m.group(0)))
     return None
 
 
@@ -766,9 +785,16 @@ def assemble(src, folder, timeout=NASM_TIMEOUT_S):
         if why:
             return "refused", why
         return "error", fed(e.messages) if e.messages.strip() else "nasm -E failed (exit %d), no message" % e.returncode
-    # Item 19g: latin-1 both ways, so every byte -E wrote is written back unchanged but the %lines.
-    with open(expanded, encoding="latin-1") as fh:
-        text, why = fix_lines(fh.read())
+    # Item 19h (the fifth review's point 4): latin-1 and newline="" both ways, so the text is the
+    # bytes -E wrote, one character each, with no newline translation; every byte is written back
+    # unchanged but the rewritten %line lines. Item 19g read it with universal newlines, which
+    # would have turned a CR or a CRLF into LF.
+    with open(expanded, encoding="latin-1", newline="") as fh:
+        raw = fh.read()
+    why = control_refusal(raw)
+    if why:
+        return "refused", why
+    text, why = fix_lines(raw)
     if why:
         return "refused", why
     with open(expanded, "w", encoding="latin-1", newline="") as fh:

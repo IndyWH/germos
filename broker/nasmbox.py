@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""nasm in a box: Landlock, a seccomp filter and limits (ring 8d items 19e, 19f and 19g, the
+"""nasm in a box: Landlock, a seccomp filter and limits (ring 8d items 19e, 19f, 19g and 19h, the
 orchestrator's rulings).
 
     python3 -I broker/nasmbox.py --dir DIR --exe NASM [--require-abi N] -- ARGS...
@@ -9,9 +9,10 @@ part slots), the two of _grow (the Stage 5 and 6 app path), and box_check's nasm
 grow's first call. The model wrote the source nasm reads, so nasm is treated as code we do not
 trust.
 
-Item 19g's rule (the orchestrator's ruling on the fourth review): every claim below is stated
-only as a case of stage8/out/probe8d/item19g/scripts/probe19g.py shows it (its output is
-probe19g.out beside it); what no case shows is marked "by reading" or "not shown".
+Item 19g's rule (the orchestrator's ruling on the fourth review), kept at item 19h: every claim
+below is stated only as a case of stage8/out/probe8d/item19h/scripts/probe19h.py shows it (its
+output is probe19h.out beside it); what no case shows is marked "by reading" or "not shown".
+Cases 1 to 154 there are item 19g's probe19g.py cases by the same numbers; 155 on are item 19h's.
 
 What this helper does, in order, before it execs NASM with ARGS:
 - Refuses, with exit 3, one stderr line starting "nasmbox: refusing to run:", and nothing run, if
@@ -27,24 +28,35 @@ What this helper does, in order, before it execs NASM with ARGS:
   (a refused run leaves DIR as it was: cases 110 to 112).
 - Sets limits. The file limit, 1 MiB and one byte, stops nasm with SIGXFSZ, whose default action
   this helper puts back (cases 79, 75, 67). RLIMIT_NPROC 0 refuses a fork (cases 120, 121, EAGAIN).
+  RLIMIT_NOFILE 32 (item 19h): O_TMPFILE opens in DIR, which DIR's WRITE_FILE alone allows, stop
+  at descriptor 31 with EMFILE, 29 of them with nothing else open (cases 156, 157; 26 in cases 137,
+  138); under item 19g's box, with no such limit, 300 opened, the probe's cap (case 155). The
+  least limit at which the helper and nasm run is 6 for -E and -a, 5 for -v, both nasms (case 158).
   The address-space (1 GiB), CPU (60 s) and core limits are set but not driven to their edge.
 - Sets no-new-privileges, then installs one seccomp filter (x86-64 only), then applies one
   Landlock ruleset, then enters DIR (case 120: the working directory is DIR).
 - The seccomp filter returns EPERM for socket, socketpair, io_uring_setup, io_uring_enter,
   io_uring_register, chmod, fchmod, fchmodat, fchmodat2, chown, fchown, lchown, fchownat, utime,
   utimes, futimesat, utimensat, setxattr, lsetxattr, fsetxattr, setxattrat, removexattr,
-  lremovexattr, fremovexattr, removexattrat, add_key, request_key and keyctl; for every call
-  numbered at or above the x32 bit; and for every call of any architecture but x86-64.
+  lremovexattr, fremovexattr, removexattrat, add_key, request_key, keyctl and (item 19h)
+  file_setattr: 29 calls; for every call numbered at or above the x32 bit; and for every call of
+  any architecture but x86-64. Every other call is allowed: see "Not stopped" below.
   - Shown by the kernel (cases 137, 138, with both nasms' needs): a TCP, MPTCP, ICMP and unix
     socket(), socketpair(), the three io_uring calls, Python's chmod, utime, chown, setxattr and
-    removexattr of the marker outside DIR and chmod of a file in DIR, add_key and keyctl: each
-    EPERM; the marker's mode and times unchanged. Under item 19f's box the same MPTCP connect to
-    a TCP listener outside DIR, the ICMP socket, io_uring_setup, chmod and utime all succeeded
-    (case 136): the routes were real.
+    removexattr of the marker outside DIR and chmod of a file in DIR, add_key, keyctl, and
+    file_setattr of the marker (NODUMP): each EPERM; the marker's mode, times and flags
+    unchanged. Under item 19f's box the same MPTCP connect to a TCP listener outside DIR, the
+    ICMP socket, io_uring_setup, chmod and utime all succeeded (case 136), and under item 19g's
+    box file_setattr set the marker's NODUMP flag (case 155): the routes were real.
   - Shown only by running the filter program on struct seccomp_data in Python (case 141): EPERM
-    for each of the 28 numbers (checked against unistd_64.h), five x32 numbers and four i386
+    for each of the 29 numbers (checked against unistd_64.h), five x32 numbers and four i386
     calls; nasm's own calls allowed. The kernel cannot show the x32 or i386 answer in the
     builder's unit, whose own filter kills the process first (cases 139, 140: SIGSYS).
+  - Every call in Linux 7.3's unistd_64.h (to its last number, 471) with chmod, chown, utime,
+    setxattr, removexattr or setattr in its name is in the list but mount_setattr (a mount's
+    attributes), mq_getsetattr (a message queue's flags) and sched_setattr (a process's
+    scheduling) (case 159). Calls that change a file's flags or times by other names are in
+    "Not stopped".
 - The Landlock ruleset handles every right of ABI 1 to 10: file rights 0 to 16, network rights
   0 to 3, both scopes; whatever no rule allows is denied. Its rules: NASM and its loader, read
   and execute, each by its exact path; each library NASM links, read alone, by its exact path in
@@ -60,7 +72,32 @@ What this helper does, in order, before it execs NASM with ARGS:
     file"); a new file, a removal and a new folder in DIR are refused, EACCES.
 - Execs NASM with an empty environment (cases 73, 74: %ifenv and %! see none), argv[0] "nasm".
 
-Not stopped, as shown:
+Not stopped. The seccomp filter refuses its 29 calls alone and allows every other; Landlock and
+the limits do not hold all of the rest. Item 19g's "anything else allowed (Landlock and the limits
+hold the rest)" was untrue (the fifth review's point 4). Each item is shown by the case named, or
+marked "by reading":
+- Another process of the same account: prlimit64 (a sleeper's RLIMIT_NOFILE set to 64),
+  sched_setaffinity (to one CPU), setpriority (nice 7) and ioprio_set (the idle class), each
+  allowed, and the first three read back changed from outside (cases 137, 138). Landlock's
+  signal scope covers signals alone. sched_setscheduler, sched_setparam and sched_setattr on
+  such a process, by reading.
+- SysV IPC: shmget, msgget and semget make objects, and IPC_RMID removes them and one of the
+  account's segments made outside the box (cases 137, 138).
+- Reading a file's metadata by path outside DIR: stat, getxattr, listxattr, file_getattr and
+  readlink of a link (cases 137, 138); lgetxattr, fgetxattr, llistxattr, flistxattr, getxattrat,
+  listxattrat, statx, newfstatat, access and faccessat2, by reading. Landlock does not check them.
+- A file's flags by descriptor: FS_IOC_SETFLAGS (an ioctl) set NODUMP on a file in DIR through a
+  read-only descriptor (cases 137, 138); FS_IOC_FSSETXATTR likewise, and fcntl's F_SET_RW_HINT,
+  by reading. Landlock's IOCTL_DEV right covers device files alone. Any file nasm can open is
+  open to them if the account owns it: DIR's files, and the private NASM 3.02's own file, which
+  belongs to germos and which nasm may read (by reading; not tried, the probe does not change the
+  toolchain). Immutable and append-only need a capability the account does not have (by reading).
+- A file's times by writing: write, ftruncate and fallocate change the mtime and ctime of a file
+  in DIR (by reading; Landlock keeps writing and truncating to DIR).
+- mount_setattr, open_tree_attr, quotactl and quotactl_fd need a capability, and Landlock refuses
+  mount changes (by reading). umask changes the process's own mask (by reading).
+- Unnamed files: O_TMPFILE in DIR, up to the descriptor limit (29 with nothing else open, cases
+  156, 157), each up to 1 MiB and one byte, for as long as nasm runs (by reading).
 - nasm's loader, which must be allowed to execute, runs any ELF file it can read, inside the
   same process and so the same box: an ELF copied into DIR, and /usr/lib/libc.so.6 that the box
   lets nasm read but not execute (cases 153, 154). Landlock's execute right is checked at
@@ -157,11 +194,13 @@ DENIED_CALLS = (            # x86-64 numbers, from /usr/include/asm/unistd_64.h
     ("setxattr", 188), ("lsetxattr", 189), ("fsetxattr", 190), ("setxattrat", 463),
     ("removexattr", 197), ("lremovexattr", 198), ("fremovexattr", 199), ("removexattrat", 466),
     ("add_key", 248), ("request_key", 249), ("keyctl", 250),
+    ("file_setattr", 469),  # item 19h (the fifth review's point 1): inode flags by path
 )
 
 LIMIT_AS = 1 << 30
 LIMIT_CPU_S = 60
 LIMIT_FSIZE = (1 << 20) + 1
+LIMIT_NOFILE = 32           # item 19h (the fifth review's point 2): nasm needs 6 (item19h/tries19h.out)
 
 
 def ruleset_attr(fs, net, scoped):
@@ -192,7 +231,8 @@ def syscall(libc, *args):
 def seccomp_program():
     """The filter, as struct sock_filter's (code, jt, jf, k): any architecture but x86-64 -> EPERM;
     an x32 number (or any number at or above X32_SYSCALL_BIT) -> EPERM; each of DENIED_CALLS ->
-    EPERM; anything else allowed (Landlock and the limits hold the rest)."""
+    EPERM; every other call allowed. Landlock and the limits do not hold all of the rest: the
+    module's docstring lists what is not stopped (item 19h, the fifth review's point 4)."""
     n = len(DENIED_CALLS)
     deny_at = 5 + n + 1
     prog = [(BPF_LD_W_ABS, 0, 0, SECCOMP_DATA_ARCH),
@@ -425,6 +465,7 @@ def confine(work_given, exe_given, need=ABI_NEEDED):
         resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT_FSIZE, LIMIT_FSIZE))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (LIMIT_NOFILE, LIMIT_NOFILE))
     except (ValueError, OSError) as exc:
         raise Refused("cannot set the limits (%s)" % exc)
     signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
