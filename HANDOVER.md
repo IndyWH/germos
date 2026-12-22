@@ -7789,9 +7789,115 @@ instead of the Edit tool. It changed only that script under `stage8/out/`, and e
 No real call was made, and nothing was written to the repo's records. The environment was never read. The HP, the
 serial port, broker/probe.py and 9995 were never used. Item 21 is not started.
 
+**Items 21 and 21b (22 December 2026): `stage8/hp-day.py --slot disk`, both sittings, and the review of item 21
+answered. DONE.**
+
+**Item 21** (builder commit fc88b51, **not merged**: the review's point 1) wrote the disk slot's day. Its README and
+evidence are in `stage8/out/probe8d/item21/`, and its file is kept at `stage8/out/probe8d/item21-wip/stage8/hp-day.py`
+(`34b9617a…bd91`). What it built:
+- a `DiskDay` subclass beside ring 8c's `Day`, which stays byte for byte;
+- `--slot disk --sitting 1|2`, refused as root;
+- one stop handler whose first act is the plan's line, whatever the cause;
+- the silence clock reset by any `order:` answer, from the part's `S8: part disk` line to `order: restart`;
+- polls during every wait where the part can act, and the services watched;
+- sitting 1 on an empty germline of its own, with the identity checks before any line about the record, `germos disk
+  reset` once with 30 s for its answer, and L and M derived from the reset for the owner;
+- the take gate before every send of the take.
+
+The review (22 December, CONCERNS, 13 points) found a hang after `order: restart` with no stop (point 1), and
+points 2 to 10 for before the HP day. Point 11 is the seed's and goes to the owner.
+
+**Item 21b** started from main at `86edaf2`, laid item 21's file over `stage8/hp-day.py` (the sum checked), and made
+the ruling's changes. `stage8/hp-day.py` is now `f49c2004…0cd0` (1,679 lines). The README, with the whole table of
+lines as HP-8d.md will copy it, the logs, the diffs against main and against fc88b51's file, and `SHA256SUMS` are in
+`stage8/out/probe8d/item21b/`.
+1. **The restart limit R = 13.6 s.** Read in the seed: on a boot that loaded the disk part, the restart's `molt: disk
+   count` line is printed after the part's last write, in shadow and live (`order_do_reset`, stage8.asm:11268-11284;
+   `molt_note` writes, then prints). It is always printed unless a finding demoted the part, and that has already
+   stopped the day. Timed in the twin at the HP's 1,193 fingerprinted sectors, from `order: restart` to that line:
+   shadow 4.528 and 4.523 s, live 3.247 and 3.251 s, always before `S7: alive`. R = 3 × 4.528 s, rounded up. No line
+   within R is a stop; an `S7: alive` first is a stop at `S7: alive`.
+2. **The bell:** on a port, after every stop past the first byte, a BEL every second from just after the stop line
+   until Enter. None with `--twin`, whose frozen cases need exit 1 at once. The screen cannot be kept awake from
+   Python's standard library: HP-8d.md must start the day under an idle inhibitor and have the owner check the bell
+   (the README gives the commands; to be tried on mlrig first).
+3. **At `S7: alive`** the second line is "The HP has already started again. Power it off now."
+4. **The planned end:** the table is drawn while the polls go on, then "Stop typing.", "Power the HP off.", "Take the
+   GermOS stick out.", and the ring's closing word only after the closing check. The last line still says probation
+   3/3.
+5. **Ask again after 3 s**, giving up after 30 s where L does not apply; `germos disk reset` and `germos tco hold`
+   are still sent once. A molt word is asked again with `germos count`, never by sending the word again: the seed
+   runs a word inside its order poll, so a second send would run it twice. The builder's reading, for the reviewer.
+6. **Signals:** the chart, broker and relay ignore SIGINT, SIGQUIT and SIGTSTP, and hp-day.py ends them itself.
+   Ctrl-\ is taken as Ctrl-C and Ctrl-Z is ignored. IXON is off while the day runs and restored after. Every limit
+   uses `time.monotonic()`.
+7. **A refusal before the first byte:** four lines ("Nothing was started on the HP." / "If it is off, leave it off."
+   / "If it is on, take the GermOS stick out and power it off." / "Then tell the orchestrator."), then the reason. No
+   frozen case wants the plan's line there.
+8. **Words:** every wait says what it waits for, how long it takes and what the owner does, one instruction a line.
+9. **The sweep range:** below it is reported and the day goes on; above it stops. The 60 s shadow dwell is gone. The
+   150 s live dwell stays and says what is left every 30 s.
+10. **Rehearsed over pseudo-terminals with a new rehearsal-only `--rehearsal PORT`:** both sittings whole, the
+    typed Ctrl-C, Ctrl-\, an early alive, and a refusal. The services ran as on the day on 127.0.0.1:20000 to 20002,
+    the chart being probe.py's own `main()` with its port changed. The real-day lines left unrun (probe.py's argv as
+    typed, 10.0.2.4:9999, the 9995 and eno2 checks, the build refusal) are listed in the README.
+11. **Item 21's README corrected:** the dwells add about 4.5 minutes, not 9; and "3 tries of 10 s" is replaced.
+
+**Gates** (by `scripts/run21b.py`, ports free and the build `2ffb08d8…75e3` before and after each, on the final file):
+- the probe, item 21's 36 cases plus 11 new: `probe21: 47 cases, 0 failed`;
+- the rehearsal over pseudo-terminals: `rehearse21b: 6 cases, 0 failed`;
+- 8d test 3 on the draft `item21t` (hp-day.py the repo's): `the twin: as the plan says (2098 s)`, `8d test 3: PASS
+  (2099 s)`, `8d gate: PASS (tests 3) on a draft`;
+- 8d test 1 on the draft: `134 checks, 0 failed`, `8d gate: PASS (tests 1) on a draft`;
+- 8d test 2 on the draft: `the pipeline: as the plan says`, `8d gate: PASS (tests 2) on a draft`, 575 s;
+- `checkwitness.py --take`: `agree: the take sent once, after the word; all 73 orders answered, 7 boots, exit 0`,
+  exit 0;
+- ring 8c tests 1, 2 and 3: `8c gate: PASS (tests 1)`, `(tests 2)`, `(tests 3)`;
+- ring 8b test 1: `8b gate: PASS (tests 1)`;
+- ring 8a test 1: PASS;
+- the build `2ffb08d8…75e3` before and after every step.
+
+**Refusals in this run:** none, from this repo's hooks or from Kiln.
+
+**Two slips, mine, both on my own scratch files under `stage8/out/`:** one edit to the probe script `probe21b.py`
+went through a shell heredoc (`python3 - <<'EOF'`), and one look at a probe log went through `sed` in a pipeline. My
+instructions say the Edit tool and the Read and Grep tools. Neither touched a repo file, and every later edit and read
+used the tools.
+
+**Disk use:** `stage8/out/probe8d/item21b/`. The probe's `probe-work/` and the timing's `timing-work/` were deleted
+by name.
+
+No real call was made, and nothing was written to the repo's records. The environment was never read. The HP, the
+serial port, broker/probe.py's socket and 9995 were never used. Item 22 is not started.
+
 ## Next action
 
-**Ring 8d item 20, second run (item 20b), is DONE (22 December 2026).** The review of item 20 is answered: the
+**Ring 8d item 21, second run (item 21b), is DONE (22 December 2026).** The review of item 21 is answered in
+`stage8/hp-day.py` (`f49c2004…0cd0`). The orchestrator's eleven points are each in the README in
+`stage8/out/probe8d/item21b/`:
+- a restart limit R = 13.6 s, timed in the twin;
+- the bell;
+- the power-off line at `S7: alive`;
+- the planned end;
+- asking again after 3 s;
+- the signals;
+- the refusal;
+- the words;
+- the sweep range;
+- the pseudo-terminal rehearsal;
+- the README's corrections.
+
+The probe gives 47 cases, 0 failed; the rehearsal gives 6, 0 failed; and every gate named passed. It is a watched
+tool, so the launcher stops. For the orchestrator:
+- a molt word is asked again with `germos count`, not sent again (point 5): the builder's reading;
+- `--rehearsal PORT` is new and rehearsal-only;
+- the bell does not ring with `--twin`;
+- HP-8d.md (item 25) must keep mlrig's screen awake and check the bell;
+- the review's point 11 (the seed) still waits for the owner.
+
+Item 22 waits.
+
+Earlier — **Ring 8d item 20, second run (item 20b), is DONE (22 December 2026).** The review of item 20 is answered: the
 ruling's parts A and B, in `broker/witness.py`, `broker/claude_backend.py` and `broker/nasmbox.py`; molt.py is
 unchanged. Everything is in `stage8/out/probe8d/item20b/`. The probe gives 138 cases, 0 failed; item 19i's probe gives
 304, 0 failed; test 4's witness cases are `as the plan says`; and every gate named passed. Item 28's exact command was

@@ -24,18 +24,73 @@ program's own; broker/witness.py is never imported or run. A WITNESS.md
 that is missing, or whose block does not load or run, stops the program in
 one plain line. --witness-record names the record (by default the block's
 WITNESS_RECORD, in this repo); another record is refused without --twin.
+
+Ring 8d's disk slot (stage8/plan-8d.md, item 21, and its amendments): two
+sittings at the HP, each its own run.
+
+    python3 stage8/hp-day.py <serial port> --slot disk --sitting 1
+    python3 stage8/hp-day.py <serial port> --slot disk --sitting 2
+
+With neither --slot nor --sitting the day is ring 8b's and 8c's i8042 day,
+unchanged. --sitting without --slot disk, and --slot disk without --sitting,
+are refused. The disk slot refuses to run as root.
+
+Sitting 1, one boot: germos molt disk, which the collect broker refuses (it
+serves an empty germline of this program's own); the identity is taken from
+the broker's record and checked (the plan's form, cpu 000306a9, not the LPC
+bridge's 8086:1e47:04) with the boot's disk line, "S7: disk port 0 488397168
+notes 2048 home 34816"; the health mark; germos disk reset, sent once, its
+time recorded and L and M derived from it for the owner to copy; germos tco
+hold; the owner pulls the stick and types pulled; germos restart; the owner
+powers the HP off at the firmware's screen.
+
+Sitting 2: the fetch boot, three shadow boots (each with its sweep line), the
+take on the owner's word through the take gate, three live boots, and the
+disk's table at probation 3/3. The identity is disk.md's Identity line, and
+the day refuses while it is the placeholder (with --twin, --identity stands
+in for it).
+
+The silence limit L, 10 s: on a boot where the disk part is loaded, from its
+"S8: part disk" line to the next "order: restart", polls go every 2 s and any
+"order:" answer resets the clock; L seconds with no answer is a stop. An
+order with no answer is asked again after 3 s. The restart limit R, 13.6 s
+(item 21b): on such a boot, after "order: restart", the restart's "molt:
+disk count" line, which follows the disk part's last write, must come within
+R and before any "S7: alive". Every stop after the first byte from the HP
+begins with one line, "Remove the GermOS stick now. Do not restart GermOS.
+Power the HP off, boot the live USB and run hp-copy.sh --closing first.",
+printed before anything else is said, waited for or cleaned up, whatever the
+cause: a line from the HP, silence, a closed serial line, a service that
+died, the take gate, Ctrl-C, or an error in this program. At "S7: alive" the
+next line is "The HP has already started again. Power it off now." On a
+port a bell then rings every second until Enter. Nothing is sent after it.
+Before the first byte from the HP and before any order, a failure is a
+refusal to start, in its own words. The chart, the broker and the relay
+ignore Ctrl-C, Ctrl-\\ and Ctrl-Z and are ended by this program at its end;
+Ctrl-\\ is taken as Ctrl-C, Ctrl-Z is ignored, and Ctrl-S cannot freeze the
+terminal while the day runs.
+
+    python3 stage8/hp-day.py <pseudo-terminal> --slot disk --sitting 1|2 --rehearsal PORT
+
+is a rehearsal only, never the HP's day: the services as on the day, on
+127.0.0.1 at PORT to PORT+2, the address checked on lo.
 """
 
 import argparse
 import hashlib
+import importlib.util
+import json
+import math
 import os
 import queue
 import re
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -495,6 +550,1047 @@ class Day:
                 p.kill()
 
 
+# ---------------------------------------------------------------------------
+# Ring 8d: the disk slot (stage8/plan-8d.md, item 21, and item 21b's ruling).
+# Everything below runs only with --slot disk; the i8042 day above is ring
+# 8c's, line for line.
+
+DISK = "disk"
+HP_CPU = "000306a9"                     # i8042's identity on this HP: the same processor
+LPC_TRIPLE = "8086:1e47:04"             # the LPC bridge's; seed 3 hard-codes LPC_BDF (stage8.asm:11596)
+IDENT_RE = re.compile(r"cpu ([0-9a-f]{8}) pci ([0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{2})")   # molt.py's, with groups
+HP_DISK_LINE = "S7: disk port 0 488397168 notes 2048 home 34816"   # B7: the HP's disk, on the GermOS side
+DISK_POLL_S = 2.0       # a poll every 2 s on the disk slot (the owner's word M1)
+SILENCE_S = 10.0        # L: three times the longest legitimate gap between answers, at least 10 s (item 3, M1)
+ASK_AGAIN_S = 3.0       # an order with no answer is asked again after 3 s (item 21b, ruling 5)
+ANSWER_TOTAL_S = 30.0   # and the day stops after 30 s with none, ring 8c's three tries of 10 s; L comes first where it applies
+RESTART_LIMIT_S = 13.6  # R: from "order: restart" to the restart's "molt: disk count" line (item 21b, ruling 1)
+RESET_ANSWER_S = 30.0   # germos disk reset's answer: its own bounded waits are under about 8 s
+HOLD_ANSWER_S = 75.0    # germos tco hold answers after its 45 s
+RECORD_WAIT_S = 10.0    # the broker's record line after the refused fetch
+HEALTH_MARK_S = 60.0    # the health mark, 60,000 ms after the keyboard ready line (PARTS.md): words only
+LIVE_DWELL_S = 150.0    # a live boot runs at least this long from the keyboard ready line (the notes)
+LEFT_EVERY_S = 30.0     # a live boot says how long is left this often
+BOOT_REMIND_S = 60.0    # a wait for a boot says what it waits for this often
+NOTES_PER_BOOT = 7      # at least 20 notes across the three live boots (spec-8d test 5): 7 on each
+SWEEP_RANGE_S = (15.8, 30.9)   # item 3: the HP's sweep, the keyboard ready line to the sweep line
+GAP_HP_S = 2.4          # the longest gap between answers on the HP (plan-8d.md:110-112)
+WT_S = 28.4             # item 3: ring 8a's chart, the last pet to "S7: alive" at most
+PET_S = 1.0             # the last pet at most 1 s before an answer
+M_FLOOR_S = 15.0        # item 3's stop: the owner's margin under 15 s
+BELL_S = 1.0            # after a stop, a bell this often until Enter
+STOP_WORDS = "Remove the GermOS stick now"
+STOP_LINE = ("Remove the GermOS stick now. Do not restart GermOS. Power the HP off, boot the live USB and run "
+             "hp-copy.sh --closing first.")
+ALIVE_LINE = "The HP has already started again. Power it off now."
+AFTER_LINE = ("Only after the closing check passes, and with the orchestrator: the disk part can be set aside by "
+              "holding Esc at power-on, or with ! molt undo.")
+AFTER_LINE_1 = "Then tell the orchestrator. HP-8d.md says what an early stop in sitting 1 means for the next boot."
+REFUSE_LINES = ("Nothing was started on the HP.", "If it is off, leave it off.",
+                "If it is on, take the GermOS stick out and power it off.", "Then tell the orchestrator.")
+BENCH_DISK = os.path.join(HERE, "bench-disk.py")
+DISK_PLAN = os.path.join(REPO, "plans", "parts", "disk.md")
+QUIET = (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP)
+# A rehearsal's chart: broker/probe.py's own main(), on the rehearsal's port (probe.py has no option for its port).
+CHART_ON = ("import sys; sys.path.insert(0, sys.argv[1]); import probe; probe.PORT = int(sys.argv[2]); "
+            "sys.exit(probe.main(sys.argv[3:]))")
+PTY_MAJORS = range(136, 144)            # Linux's pseudo-terminal slaves (devices.txt, majors 136 to 143)
+
+
+def mono():
+    return time.monotonic()
+
+
+def _quiet_child():
+    """In each service, before it runs: Ctrl-C, Ctrl-\\ and Ctrl-Z typed at the owner's terminal do not reach it.
+    This program ends the services itself, at its own end."""
+    for sig in QUIET:
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def is_pty(path):
+    """True for a pseudo-terminal's slave: --rehearsal runs on nothing else."""
+    import stat as stat_
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return stat_.S_ISCHR(st.st_mode) and os.major(st.st_rdev) in PTY_MAJORS
+
+
+class DiskStop(Stop):
+    """A stop of the disk slot's day; after holds lines said after the reason; alive marks a stop at S7: alive."""
+
+    def __init__(self, why, after=(), alive=False):
+        super().__init__(why)
+        self.after = list(after)
+        self.alive = alive
+
+
+class Ended(BaseException):
+    """A signal that ends the program (SIGTERM, SIGHUP): a stop like Ctrl-C."""
+
+
+def margins(reset_ms):
+    """L and M for sitting 2 from germos disk reset's time (the builder's reading of plan-8d.md:62-64):
+    the longest gap between two answers is the larger of the HP's 2.4 s and one poll's 2 s plus a turn
+    that holds a port reset; L is three times that, at least 10 s, rounded up to 0.1 s; M = 28.4 - 1 - L."""
+    gap = max(GAP_HP_S, DISK_POLL_S + reset_ms / 1000.0)
+    L = max(SILENCE_S, math.ceil(round(3 * gap * 10, 6)) / 10)
+    return gap, L, round(WT_S - PET_S - L, 1)
+
+
+def disk_identity_from_plan(path=DISK_PLAN):
+    """(identity, None), or (None, why): disk.md's Identity line by bench-disk.py's own rule."""
+    try:
+        spec = importlib.util.spec_from_file_location("bench_disk_hpday", BENCH_DISK)
+        bd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bd)
+        ident, placeholder = bd.identity_of(open(path, encoding="utf-8").read())
+    except Exception as exc:
+        return None, "plans/parts/disk.md's Identity does not read (%s)." % _why(exc)
+    if placeholder:
+        return None, ("plans/parts/disk.md's Identity is still the placeholder. Sitting 1 and the identity's "
+                      "freeze opening come first.")
+    return ident, None
+
+
+class DiskDay(Day):
+    """The disk slot's day: both sittings, the silence limit, the restart limit, and the stop line."""
+
+    def __init__(self, args):
+        self.halted = False             # set at a stop: nothing is sent after it
+        self.heard = False              # a byte from the guest has come
+        self.sent = False               # an order has gone to the guest
+        super().__init__(args)
+        self.sitting = args.sitting
+        self.rehearsal = args.rehearsal
+        self.armed = False              # the silence limit is watched: a disk part is loaded on this boot
+        self.last_answer = None         # when the clock last started: the part's line or any order: answer
+        self.restarting = True          # the power-on boot is expected; afterwards only an ordered restart
+        self.restart_at = self.restart_by = None   # the restart limit: order: restart, and its deadline
+        self.restart_times = []         # order: restart to the restart's molt: disk count line, each boot
+        self.names = []
+        self.stdin_q = queue.Queue()
+        self.stdin_closed = False
+        self.out_lock = threading.Lock()
+        self.bell_off = threading.Event()
+        self.key = "Ctrl-C"
+        if args.rehearsal is not None:
+            self.chart_port, self.broker_port, self.relay_port = args.rehearsal, args.rehearsal + 1, args.rehearsal + 2
+            self.relay_addr, self.iface = "127.0.0.1", "lo"
+        elif args.twin:
+            self.chart_port, self.broker_port, self.relay_port = None, 9999, 9997
+            self.relay_addr, self.iface = "127.0.0.1", None
+        else:
+            self.chart_port, self.broker_port, self.relay_port = PROBE_PORT, 9999, 9999
+            self.relay_addr, self.iface = SECOND_ADDRESS, args.iface
+        local = args.twin or args.rehearsal is not None
+        self.side = os.path.dirname(os.path.abspath(args.log)) if local else OUT
+        self.tag = "hp-8d-s%d" % args.sitting
+        self.record = os.path.join(self.side, "%s-broker.jsonl" % self.tag)
+        self.record_at = 0
+        self.germline = (os.path.join(self.side, "%s-germline" % self.tag) if args.sitting == 1 else args.germline)
+        self.sha = None
+        self.reset_ms = None
+        self.first_sweep_s = None
+
+    # -- what is said and what is sent
+    def say(self, text):
+        """The owner's line first, then the log; neither may raise: a stop must still be said."""
+        try:
+            with self.out_lock:
+                print("day: " + text, flush=True)
+        except (OSError, ValueError):
+            pass
+        try:
+            with open(self.log_path, "a", encoding="utf-8") as fh:
+                fh.write("%s day: %s\n" % (stamp(), text))
+        except (OSError, ValueError):
+            pass
+
+    def stop(self, why, after=(), alive=False):
+        raise DiskStop(why, after, alive)
+
+    def new_boot(self):
+        super().new_boot()
+        self.disk_part = None
+        self.disk_line = None
+        self.sweep = None
+        self.ready_t = self.sweep_t = None
+
+    def send(self, text):
+        if self.halted:
+            raise DiskStop("an order after the stop was refused: %s" % text)
+        self.sent = True
+        super().send(text)
+
+    # -- the chart
+    def reader(self):
+        buf = b""
+        while True:
+            try:
+                data = self.sk.recv(4096)
+            except OSError:
+                data = b""
+            if not data:
+                self.q.put(None)
+                return
+            self.heard = True
+            buf += data
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                line = raw.replace(b"\r", b"").decode("utf-8", "replace")
+                t = mono()
+                if self.a.twin:
+                    try:
+                        with open(self.log_path, "a", encoding="utf-8") as fh:
+                            fh.write("%s %s\n" % (stamp(), line))
+                    except OSError:
+                        pass
+                self.q.put((t, line))
+
+    def handle(self, t, line):
+        if "ERR:" in line:
+            self.stop("the HP said: " + line[line.index("ERR:"):])
+        if STOP_WORDS in line:
+            self.stop("the HP said: " + line.strip())
+        marks = list(MARK.finditer(line))
+        if marks:
+            line = line[marks[-1].start():]
+        if line == "S7: alive":
+            if self.restart_by is not None:
+                self.stop("the HP started again %.1f s after the restart order, before its 'molt: disk count' line, "
+                          "the line that follows the disk part's last write" % (t - self.restart_at), alive=True)
+            if not self.restarting:
+                self.stop("the HP restarted by itself, with no restart order from this program: a watchdog reset, "
+                          "a crash or a power cut", alive=True)
+            self.restarting = False
+            self.armed = False
+            self.new_boot()
+        elif line.startswith("S7: disk port "):
+            self.disk_line = line
+        elif line == "S7: keyboard ready":
+            self.ready = True
+            self.ready_t = t
+        elif line == "S8: recovery owner":
+            self.owner_esc = True
+        elif line.startswith("S8: recovery"):
+            self.stop("the HP said: " + line)
+        elif line.startswith("S8: healthy"):
+            self.healthy = True
+        elif line.startswith("S8: sweep %s " % DISK):
+            self.sweep = line
+            self.sweep_t = t
+        elif line.startswith("molt: ") and (" disagree " in line + " " or " demoted " in line):
+            self.stop("the HP found a fault in a part: " + line)
+        elif line.startswith("molt: %s count " % DISK):
+            if self.restart_by is not None:         # the restart's count note: the disk part has written its last
+                self.restart_times.append(round(t - self.restart_at, 3))
+                self.restart_by = None
+        elif line == "order: reset failed":
+            self.last_answer = t
+            self.say("The restart did not take. Please press the HP's power button, once, to power it off, and once more to power it on.")
+        elif line.startswith("order: count "):
+            k, p, d = (int(x) for x in line.split()[2:5])
+            self.count = (k, p, d)
+            self.answer = "count"
+            self.last_answer = t
+            if d:
+                self.stop("the count says %d disagreements" % d)
+        elif line.startswith("order: "):
+            self.answer = line[len("order: "):]
+            self.last_answer = t        # any answer restarts the silence clock (the owner's option b)
+            if self.answer == "restart":
+                self.restarting = True
+                self.armed = False      # L does not apply from order: restart to S7: alive; the restart limit does
+                if self.disk_part is not None and self.restart_by is None:
+                    self.restart_at, self.restart_by = t, t + RESTART_LIMIT_S
+        else:
+            m = re.fullmatch(r"S8: part (%s|%s) (shadow|live) ([0-9a-f]{16})" % (SLOT, DISK), line)
+            if m:
+                if m.group(1) == SLOT:
+                    self.part = (m.group(2), m.group(3))
+                else:
+                    self.disk_part = (m.group(2), m.group(3))
+                    self.armed = True   # the disk part can take turns from here
+                    self.last_answer = t
+                return
+            m = re.fullmatch(r"molt: %s shadow ([0-9a-f]{16}) (\d+) (\d+) (\d+)" % DISK, line)
+            if m:
+                self.installed = m.group(1)
+                self.th = tuple(int(x) for x in m.groups()[1:])
+                return
+            m = re.fullmatch(r"molt: %s live ([0-9a-f]{16})" % DISK, line)
+            if m:
+                self.taken = m.group(1)
+
+    def watch(self):
+        """Between lines: the silence limit, the restart limit, and every service still running.
+        The limits are judged only once every line already read is handled."""
+        if self.q.empty():
+            now = mono()
+            if self.armed and self.last_answer is not None and now - self.last_answer > SILENCE_S:
+                self.stop("the HP gave no answer for %.0f s, the silence limit, while its disk part could take a turn: "
+                          "it may be hung, and a watchdog restart may follow" % SILENCE_S)
+            if self.restart_by is not None and now > self.restart_by:
+                self.stop("the HP did not finish its restart: no 'molt: disk count' line within %.1f s of 'order: "
+                          "restart', the restart limit, while its disk part could still write: it may be hung, and a "
+                          "watchdog restart may follow" % RESTART_LIMIT_S)
+        for name, p in zip(self.names, self.services):
+            if p.poll() is not None:
+                self.stop("the %s stopped (exit %s)" % (name, p.returncode))
+
+    def pump(self, seconds):
+        end = mono() + seconds
+        while True:
+            self.watch()
+            left = end - mono()
+            try:
+                item = self.q.get(timeout=min(left, 0.1)) if left > 0 else self.q.get_nowait()
+            except queue.Empty:
+                if mono() >= end:
+                    return
+                continue
+            if item is None:
+                self.stop("the serial line closed")
+            self.handle(*item)
+
+    def until(self, cond, what):
+        start = last = mono()
+        while not cond():
+            self.pump(0.2)
+            if mono() - last > BOOT_REMIND_S:
+                self.say("Still waiting for %s: %.0f s so far. It usually takes under a minute." % (what, mono() - start))
+                self.say("If the HP's screen has shown nothing new for 3 minutes, tell the orchestrator.")
+                last = mono()
+
+    def ask(self, text, before=None, total=ANSWER_TOTAL_S, once=False, word=False, effect=None):
+        """One order and its first answer. With no answer for 3 s it is asked again: the order sent again; for
+        a molt word (word), germos count, which the HP answers only once any word it is running has ended,
+        and the word again only if the count comes back alone and effect() does not show the word took. once:
+        sent once, never asked again. before() runs just before every send of the order, the first and each
+        again. An answer of an earlier poll ("count") is not the answer of another order."""
+        self.answer = None
+        if before is not None:
+            before()
+        self.send(text)
+        start = last = mono()
+        probing = False
+        while True:
+            self.pump(0.1)
+            a = self.answer
+            if a is not None:
+                if a == "count" and text != "germos count" and not probing:
+                    self.answer = None              # a late answer of an earlier poll
+                elif a == "count" and probing:
+                    if effect is not None and effect():
+                        return "done"
+                    self.answer = None
+                    probing = False
+                    if before is not None:
+                        before()
+                    self.send(text)
+                    last = mono()
+                else:
+                    return a
+            now = mono()
+            if now - start >= total:
+                break
+            if not once and not probing and now - last >= ASK_AGAIN_S:
+                if word:
+                    self.send("germos count")
+                    probing = True
+                else:
+                    if before is not None:
+                        before()
+                    self.send(text)
+                last = now
+        self.stop("the HP did not answer %s within %.0f s%s" % (text, total, "" if once else
+                                                                 ", asked again every %.0f s" % ASK_AGAIN_S))
+
+    def poll(self, index=None):
+        """germos count, then 2 s: a poll every 2 s."""
+        self.ask("germos count")
+        if index is not None:
+            self.tally[index] = self.count
+        self.pump(DISK_POLL_S)
+
+    def poll_for(self, seconds, index=None):
+        end = mono() + seconds
+        while mono() < end:
+            self.poll(index)
+
+    def poll_until(self, cond, index=None):
+        while not cond():
+            self.poll(index)
+
+    def word(self, text, before=None, index=None, effect=None):
+        """A molt order: retried while the guest is busy or the line was garbled, polling meanwhile;
+        before() runs just before every send, re-sends included; effect() shows the word already took."""
+        while True:
+            a = self.ask(text, before, word=True, effect=effect)
+            if a == "done":
+                return
+            if a == "busy":
+                self.say("The HP is busy, or a key was pressed on it in the last 5 s.")
+                self.say("Please stop typing on the HP. This program tries again in %.0f s." % (DISK_POLL_S + 1))
+            elif a != "?":
+                self.stop("%s was answered: order: %s" % (text, a))
+            self.poll_for(DISK_POLL_S + 1, index)
+            if effect is not None and effect():
+                return
+
+    def restart(self):
+        while True:
+            a = self.ask("germos restart")
+            if a == "restart":
+                self.say("Restarting the HP.")
+                self.ready = False
+                return
+            self.say("The restart was answered: order: %s. Trying again in %.0f s." % (a, DISK_POLL_S))
+            self.poll(None)
+
+    def next_boot(self, name, power_on=False):
+        if power_on:
+            self.say("Then press the HP's power button once.")
+            self.say("Waiting for %s: GermOS usually reaches its keyboard ready line within a minute." % name)
+        else:
+            self.say("Waiting for %s: GermOS usually reaches its keyboard ready line within a minute." % name)
+            self.say("Nothing is needed from you.")
+        self.until(lambda: self.ready, name)
+        if self.owner_esc:
+            self.stop("Esc was held at power-on, which the disk slot's day does not expect")
+
+    def wait_health(self, index, doing):
+        if not self.healthy:
+            left = HEALTH_MARK_S - (mono() - (self.ready_t or mono()))
+            self.say("Waiting for the health mark, %.0f s after the keyboard ready line: about %.0f s more."
+                     % (HEALTH_MARK_S, max(left, 0)))
+            self.say(doing)
+            self.poll_until(lambda: self.healthy, index)
+
+    def live_dwell(self, n, index, last):
+        """Polls until 150 s from this boot's keyboard ready line, saying every 30 s how long is left."""
+        end = (self.ready_t or mono()) + LIVE_DWELL_S
+        say_at = mono()
+        while mono() < end:
+            if mono() >= say_at:
+                self.say("Boot %d: about %.0f s left on this boot%s. Keep typing notes."
+                         % (n, end - mono(), "; then the day ends" if last else "; then the HP restarts"))
+                say_at += LEFT_EVERY_S
+            self.poll(index)
+
+    # -- the owner's words, read beside the polls
+    def stdin_reader(self):
+        while True:
+            try:
+                line = sys.stdin.readline()
+            except (OSError, ValueError):
+                line = ""
+            if not line:
+                self.stdin_q.put(None)
+                return
+            self.stdin_q.put(line.strip())
+
+    def drain_words(self):
+        """Words typed before the question are not its answer."""
+        while True:
+            try:
+                w = self.stdin_q.get_nowait()
+            except queue.Empty:
+                return
+            if w is None:
+                self.stdin_closed = True
+
+    def wait_word(self, wanted, index=None, polling=True):
+        """The owner's word, typed here; polls go on meanwhile when polling."""
+        while True:
+            if self.stdin_closed:
+                self.stop("the terminal closed before the word %s" % wanted)
+            try:
+                w = self.stdin_q.get_nowait()
+            except queue.Empty:
+                if polling:
+                    self.poll(index)
+                else:
+                    self.pump(0.2)
+                continue
+            if w is None:
+                self.stdin_closed = True
+                continue
+            if w == wanted:
+                return
+            with self.out_lock:
+                print("Type the word %s, or press Ctrl-C to stop." % wanted, flush=True)
+
+    # -- sitting 1
+    def broker_identity(self):
+        """The identity, answer and kind of this sitting's disk request in the broker's record."""
+        end = mono() + RECORD_WAIT_S
+        while True:
+            try:
+                with open(self.record, "rb") as fh:
+                    fh.seek(self.record_at)
+                    recs = [json.loads(x) for x in fh.read().decode("utf-8").splitlines() if x.strip()]
+            except FileNotFoundError:
+                recs = []
+            except (OSError, ValueError) as exc:
+                self.stop("the broker's record %s does not read: %s" % (self.record, _why(exc)))
+            disk = [r for r in recs if isinstance(r, dict) and r.get("slot") == DISK]
+            if disk:
+                r = disk[-1]
+                return r.get("identity"), r.get("answer"), r.get("answer_kind")
+            if mono() > end:
+                self.stop("the broker's record holds no disk request from this sitting")
+            self.pump(0.5)
+
+    def check_identity(self, ident):
+        m = IDENT_RE.fullmatch(ident or "")
+        if not m:
+            self.stop("the identity in the broker's record, %r, is not of the form cpu <8 hex> pci "
+                      "<vendor>:<device>:<rev>" % (ident,))
+        if m.group(1) != HP_CPU:
+            self.stop("the identity's cpu is %s, not %s, i8042's on this HP" % (m.group(1), HP_CPU))
+        if m.group(2) == LPC_TRIPLE:
+            self.stop("the identity's pci triple is the LPC bridge's, %s, not the disk controller's" % LPC_TRIPLE)
+        if (self.a.twin or self.rehearsal is not None) and self.a.identity and ident != self.a.identity:
+            self.stop("the identity in the broker's record, %s, is not the stand-in's, %s" % (ident, self.a.identity))
+
+    def sitting1(self):
+        self.say("Check that the GermOS stick is in the HP.")
+        self.next_boot("the one boot of sitting 1", power_on=True)
+        if self.disk_part:
+            self.stop("the boot loaded a disk part, %s %s. Sitting 1 expects none" % self.disk_part)
+        if self.disk_line != HP_DISK_LINE:
+            self.stop("the boot's disk line is %r, not %r" % (self.disk_line, HP_DISK_LINE))
+        self.say("The HP's disk is the expected one: %s." % HP_DISK_LINE)
+        self.pump(2.0)
+        self.say("Asking the HP for its disk part. The broker must refuse: nothing is grown yet.")
+        self.say("Do not type on the HP. The answer usually comes within a few seconds.")
+        self.word("germos molt disk")
+        self.pump(2.0)
+        if self.installed or self.disk_part:
+            self.stop("a disk part installed, %s. Sitting 1 expects the broker to refuse" % (self.installed or self.disk_part[1]))
+        ident, answer, kind = self.broker_identity()
+        named = "The broker's record is %s." % self.record
+        if kind != "refusal":
+            self.stop("the broker did not refuse the disk request: it answered %r" % (kind,), after=[named])
+        try:
+            self.check_identity(ident)
+        except DiskStop as exc:
+            exc.after.append(named)
+            raise
+        self.say(named)
+        self.say("The broker refused, as it should: %s." % answer)
+        self.say("The HP asked as %s. That is this machine's identity." % ident)
+        self.say("It goes into plans/parts/disk.md before the grow.")
+        self.wait_health(None, "Nothing is needed from you.")
+        self.say("Sending germos disk reset, once: a flush, then a reset of the disk's port.")
+        self.say("Do not type on the HP. The answer usually comes within a second.")
+        a = self.ask("germos disk reset", total=RESET_ANSWER_S, once=True)
+        m = re.fullmatch(r"disk reset ok (\d+)", a or "")
+        if not m:
+            self.stop("germos disk reset was answered order: %s, not disk reset ok" % a)
+        self.reset_ms = int(m.group(1))
+        self.say("The disk reset took %d ms." % self.reset_ms)
+        self.pump(2.0)
+        self.say("Asking the HP to hold its watchdog for 45 s. Nothing is sent meanwhile.")
+        self.say("Do not touch the HP. Nothing is needed from you.")
+        a = self.ask("germos tco hold", total=HOLD_ANSWER_S, once=True)
+        if a != "tco hold ok":
+            self.stop("germos tco hold was answered order: %s, not tco hold ok" % a)
+        self.say("The watchdog held for 45 s: its halt is proven on this machine.")
+        self.drain_words()
+        self.say("Pull the GermOS stick out of the HP now.")
+        self.say("Then type the word pulled here and press Enter.")
+        self.wait_word("pulled", polling=False)
+        self.restart()
+        gap, L, M = margins(self.reset_ms)
+        self.say("For sitting 2, from the disk reset's %d ms: L = %.1f s and M = %.1f s." % (self.reset_ms, L, M))
+        self.say("(The longest gap between answers is about %.1f s; M = 28.4 - 1 - L.) They are in the log; "
+                 "there is nothing to copy." % gap)
+        if L > SILENCE_S:
+            self.say("That L is above this program's %.0f s. Tell the orchestrator before sitting 2." % SILENCE_S)
+        if M < M_FLOOR_S:
+            self.say("That M is under %.0f s, item 3's stop. Tell the orchestrator before sitting 2." % M_FLOOR_S)
+        self.say("The HP now restarts with no GermOS stick.")
+        self.say("When the firmware's screen shows, power the HP off with its button.")
+        self.say("Sitting 1 is done.")
+        self.say("Next: the identity %s goes into plans/parts/disk.md before the grow." % ident)
+
+    # -- sitting 2
+    def sitting2(self):
+        expect = self.sha
+        self.say("The silence limit is %.0f s." % SILENCE_S)
+        self.say("While the disk part can act, this program asks the HP every %.0f s." % DISK_POLL_S)
+        self.say("%.0f s with no answer stops the day." % SILENCE_S)
+        self.say("Put the GermOS stick back in the HP.")
+        self.next_boot("boot 1, the fetch", power_on=True)
+        if self.disk_part:
+            self.stop("boot 1 loaded a disk part, %s %s. The plan expects none" % self.disk_part)
+        self.pump(2.0)
+        self.say("Boot 1: asking the HP to fetch its disk part.")
+        self.say("Do not type on the HP. The answer usually comes within a few seconds.")
+        self.word("germos molt disk", effect=lambda: self.installed == expect)
+        self.pump(2.0)
+        if self.installed != expect:
+            self.stop("the fetch did not install the disk part: installed %r, wanted %s" % (self.installed, expect))
+        self.say("Boot 1: installed in shadow, %s, threshold %d boots, %d sweeps, %d reads." % ((expect,) + self.th))
+        self.restart()
+
+        for i in range(1, SHADOW_BOOTS + 1):
+            n = i + 1
+            self.next_boot("boot %d, shadow %d" % (n, i))
+            if self.disk_part != ("shadow", expect):
+                self.stop("boot %d loaded %r, not this disk part in shadow" % (n, self.disk_part))
+            self.say("Boot %d: the disk part runs in shadow beside the old driver." % n)
+            self.say("Please launch the calculator once on this boot.")
+            if self.sweep is None:
+                self.say("Waiting for the sweep line: usually 15 to 31 s after the keyboard ready line.")
+            self.poll_until(lambda: self.sweep is not None, i)
+            took = self.sweep_t - self.ready_t if self.sweep_t and self.ready_t else None
+            self.say("Boot %d: %s%s." % (n, self.sweep, "" if took is None else ", %.1f s after the keyboard ready line" % took))
+            if i == 1:
+                self.first_sweep_s = took
+                if not self.a.twin and took is not None and took > SWEEP_RANGE_S[1]:
+                    self.stop("the first shadow boot's sweep took %.1f s, above item 3's range of %.1f to %.1f s"
+                              % ((took,) + SWEEP_RANGE_S))
+                if not self.a.twin and took is not None and took < SWEEP_RANGE_S[0]:
+                    self.say("That is quicker than item 3's range of %.1f to %.1f s. It is reported, and the day "
+                             "goes on." % SWEEP_RANGE_S)
+            self.wait_health(i, "Please launch the calculator, if not yet done on this boot.")
+            self.say("Boot %d: the health mark is in." % n)
+            self.poll(i)
+            if i < SHADOW_BOOTS:
+                self.restart()
+        told = None
+        while True:
+            self.poll(SHADOW_BOOTS)
+            s = sum(c[0] for c in self.tally.values())
+            r = sum(c[1] for c in self.tally.values())
+            if s >= self.th[1] and r >= self.th[2]:
+                self.say("Boot 4: the counts are met: %d sweeps and %d reads." % (s, r))
+                self.drain_words()
+                self.say("Please stop typing on the HP.")
+                self.say("Then type the word take here and press Enter.")
+                self.wait_word("take", SHADOW_BOOTS)
+                # The take gate runs just before every send of the take, re-sends included.
+                self.word("germos molt take %s" % DISK, before=self.take_gate, index=SHADOW_BOOTS,
+                          effect=lambda: self.taken == expect)
+                self.pump(2.0)
+                if self.taken == expect:
+                    break
+                self.say("The HP refused the take. The counts are checked again.")
+            elif told is None or mono() - told > 30:
+                self.say("Boot 4: waiting for the counts: %d of %d sweeps and %d of %d reads so far."
+                         % (s, self.th[1], r, self.th[2]))
+                if r < self.th[2]:
+                    self.say("Please launch the calculator once more: it adds reads.")
+                if s < self.th[1]:
+                    self.say("The sweeps are short, and this boot adds none. Tell the orchestrator.")
+                told = mono()
+        self.say("The disk part is taken. It runs live from the next boot.")
+        self.restart()
+
+        for i in range(1, LIVE_BOOTS + 1):
+            n = i + 4
+            self.next_boot("boot %d, live %d" % (n, i))
+            if self.disk_part != ("live", expect):
+                self.stop("boot %d loaded %r, not this disk part live" % (n, self.disk_part))
+            self.say("Boot %d: the disk part is live; every write is read back at once." % n)
+            self.say("Please type %d notes on this boot." % NOTES_PER_BOOT)
+            self.say("Please launch the calculator once on this boot.")
+            self.wait_health(1000 + i, "Keep typing notes.")
+            self.say("Boot %d: the health mark is in." % n)
+            self.live_dwell(n, 1000 + i, i == LIVE_BOOTS)
+            self.poll(1000 + i)
+            if i < LIVE_BOOTS:
+                self.restart()
+
+    def finish_disk(self):
+        """The planned end: the table from the log while the polls go on, then the owner's three acts."""
+        self.say("Boot 7 is done. The disk's table is read from the log now; the HP is still asked every %.0f s."
+                 % DISK_POLL_S)
+        got = {}
+
+        def table():
+            try:
+                got["r"] = subprocess.run([sys.executable, os.path.join(HERE, "parts8d.py"), "--serial", self.log_path],
+                                          capture_output=True, text=True, cwd=REPO)
+            except Exception as exc:
+                got["err"] = exc
+        th = threading.Thread(target=table, daemon=True)
+        th.start()
+        while th.is_alive():
+            self.poll(1000 + LIVE_BOOTS)
+        if "err" in got:
+            self.stop("the chart's table could not be drawn: %s" % _why(got["err"]))
+        r = got["r"]
+        table = [ln for ln in r.stdout.splitlines()
+                 if ln.startswith(("i8042 ", "disk ", "boots ", "sweeps ", "disagreements ", "DISAGREES"))]
+        for ln in table:
+            self.say(ln)
+        di = [k for k, ln in enumerate(table) if ln.startswith("disk ")]
+        ok = di and any("probation %d/%d" % (LIVE_BOOTS, LIVE_BOOTS) in ln for ln in table[di[-1]:])
+        if r.returncode or not ok:
+            self.stop("the chart's table does not say probation %d/%d for the disk" % (LIVE_BOOTS, LIVE_BOOTS))
+        self.halted = True
+        self.say("Stop typing.")
+        self.say("Power the HP off.")
+        self.say("Take the GermOS stick out.")
+        self.say("The services stop now.")
+        self.say("Next, by HP-8d.md: the closing check on the live USB.")
+        self.say("The ring's closing word comes after that check.")
+        self.say("Sitting 2 is done: all seven boots, and the disk's table says probation %d/%d." % (LIVE_BOOTS, LIVE_BOOTS))
+
+    def take_gate(self):
+        """WITNESS.md's take gate for the disk, just before each send of the take: the record read again.
+        A refusal is a stop; its words are said after the stop line."""
+        try:
+            recs, err = self.witness_records()
+            if err is not None:
+                self.stop("the witness record does not read (%s); no take is sent" % err)
+            if not witness("take_allowed", recs, DISK, self.sha):
+                self.stop("the witness has not agreed with %s %s; no take is sent" % (DISK, self.sha),
+                          after=[witness("take_refusal", recs, DISK, self.sha)])
+        except BlockError as why:
+            self.stop("WITNESS.md's block does not run (%s); no take is sent" % why)
+
+    # -- the checks and the services
+    def preflight(self):
+        refuse_api_keys()
+        problems = []
+        if not self.a.twin:
+            if not os.path.exists(self.a.port):
+                problems.append("The serial adapter %s is not there." % self.a.port)
+            elif not os.access(self.a.port, os.R_OK | os.W_OK):
+                problems.append("This login may not open the serial adapter %s. Its group is missing from this "
+                                "login." % self.a.port)
+            ip = subprocess.run(["ip", "-4", "addr", "show", self.iface], capture_output=True, text=True)
+            if (self.relay_addr + "/") not in ip.stdout:
+                problems.append("%s does not hold the address %s." % (self.iface, self.relay_addr))
+            try:
+                have = hashlib.sha256(open(os.path.join(OUT, "BOOTX64.EFI"), "rb").read()).hexdigest()
+                seeds = [ln.split() for ln in open(os.path.join(HERE, "seed-record.md"), encoding="utf-8")
+                         if ln.startswith("seed ")]
+                if have != seeds[-1][2]:
+                    wrong = "The build is %s, not the record's last seed, %s." % (have[:16], seeds[-1][2][:16])
+                    if self.rehearsal is None:
+                        problems.append(wrong)
+                    else:
+                        print("Rehearsal only: %s A real day refuses here." % wrong, flush=True)
+            except (OSError, IndexError) as exc:
+                problems.append("The build stage8/out/BOOTX64.EFI or stage8/seed-record.md does not read: %s." % _why(exc))
+        if self.rehearsal is not None:
+            ports = [self.chart_port, self.broker_port, self.relay_port]
+        else:
+            ports = [9999, 9998, 9997] + ([] if self.a.twin else [PROBE_PORT])
+        for port in ports:
+            with socket.socket() as s:
+                s.settimeout(0.5)
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    problems.append("Something is already listening on port %d." % port)
+        try:
+            with open(self.log_path, "a", encoding="utf-8"):
+                pass
+        except OSError as exc:
+            problems.append("The log %s cannot be written: %s." % (self.log_path, _why(exc)))
+        if self.sitting == 1:
+            # No germline and no witness preflight: the broker serves an empty germline of this run's own.
+            try:
+                os.makedirs(self.germline, exist_ok=True)
+                if os.listdir(self.germline):
+                    problems.append("Sitting 1's own germline %s is not empty." % self.germline)
+            except OSError as exc:
+                problems.append("Sitting 1's own germline %s cannot be made: %s." % (self.germline, _why(exc)))
+        else:
+            if (self.a.twin or self.rehearsal is not None) and self.a.identity:
+                ident, why = self.a.identity, None
+            else:
+                ident, why = disk_identity_from_plan()
+            if why:
+                problems.append(why)
+            else:
+                part, prov = part_lookup(self.germline, parts.molt_key(DISK, ident))
+                if part is None:
+                    problems.append("The germline holds no disk part for this machine%s." % (
+                        ": its finding was " + str(prov.get("verdict")) if prov else ""))
+                else:
+                    self.sha = parts.sha16(hashlib.sha256(part).hexdigest())
+                    recs, err = self.witness_records()
+                    if err is not None:
+                        problems.append("The witness record does not read (%s). The take is refused." % err)
+                    elif not witness("take_allowed", recs, DISK, self.sha):
+                        problems.append(witness("take_refusal", recs, DISK, self.sha))
+                        undo = witness("undo_line", recs, DISK, self.sha)
+                        if undo:
+                            problems.append(undo)
+        if problems:
+            self.refusal_lines(problems, plain=True)
+            return False
+        return True
+
+    def start(self, name, argv):
+        err = open(os.path.join(self.side, "%s-%s.stderr.txt" % (self.tag, name)), "ab")
+        self.services.append(subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                              cwd=REPO, preexec_fn=_quiet_child))
+        self.names.append({"probe": "chart (broker/probe.py)", "broker": "collect broker", "relay": "relay"}[name])
+
+    def start_services(self):
+        py = sys.executable
+        b = os.path.join(REPO, "broker")
+        if self.a.twin:
+            bind = ["--bind", "127.0.0.1", "--port", "9997"]
+        else:
+            if self.rehearsal is None:
+                bind = []
+                self.start("probe", [py, os.path.join(b, "probe.py"), self.a.port, self.log_path])
+            else:
+                bind = ["--bind", self.relay_addr, "--port", str(self.relay_port), "--broker-port", str(self.broker_port)]
+                self.start("probe", [py, "-c", CHART_ON, b, str(self.chart_port), self.a.port, self.log_path])
+            if not self.wait_port(self.chart_port):
+                self.stop("the chart did not start")
+        try:
+            self.record_at = os.path.getsize(self.record)
+        except OSError:
+            self.record_at = 0
+        self.start("broker", [py, os.path.join(b, "molt.py"), "--collect", "--germline", self.germline,
+                              "--image", os.path.join(OUT, "esp.img"), "--workdir", os.path.join(self.side, "%s-twin" % self.tag),
+                              "--record", self.record] + ([] if self.broker_port == 9999 else ["--port", str(self.broker_port)]))
+        if not self.wait_port(self.broker_port):
+            self.stop("the collect broker did not start")
+        self.start("relay", [py, os.path.join(b, "relay.py")] + bind + ["--log", os.path.join(self.side, "%s-relay.jsonl" % self.tag)])
+        if not self.wait_port(self.relay_port, self.relay_addr):
+            self.stop("the relay did not start")
+        if self.a.twin:
+            self.sk = socket.socket(socket.AF_UNIX)
+            for _ in range(100):
+                try:
+                    self.sk.connect(self.a.twin)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                self.stop("the twin's serial socket is not there")
+        else:
+            self.sk = socket.create_connection(("127.0.0.1", self.chart_port))
+        threading.Thread(target=self.reader, daemon=True).start()
+        threading.Thread(target=self.stdin_reader, daemon=True).start()
+
+    # -- the end of a day that did not reach its planned end
+    def reason(self, exc):
+        if isinstance(exc, Stop):
+            return str(exc)
+        if isinstance(exc, KeyboardInterrupt):
+            return "%s was pressed" % self.key
+        if isinstance(exc, Ended):
+            return "the program was told to end (%s)" % exc
+        if isinstance(exc, SystemExit):
+            return "the program was told to end (exit %s)" % exc.code
+        return "an error in this program: %s" % _why(exc)
+
+    def trace(self, exc):
+        if not isinstance(exc, (Stop, KeyboardInterrupt, Ended, SystemExit)):
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as fh:
+                    fh.write("".join("%s trace: %s\n" % (stamp(), ln.rstrip("\n"))
+                                     for ln in traceback.format_exception(type(exc), exc, exc.__traceback__)))
+            except OSError:
+                pass
+
+    def refusal_lines(self, reasons, plain=False):
+        """Before the first byte from the guest and before any order: a refusal to start, not a stop."""
+        self.halted = True
+        for line in list(REFUSE_LINES) + list(reasons):
+            if plain:
+                try:
+                    print(line, flush=True)
+                except (OSError, ValueError):
+                    pass
+            else:
+                self.say(line)
+
+    def refused(self, exc):
+        self.refusal_lines(["Why: %s." % self.reason(exc)])
+        self.trace(exc)
+
+    def bell(self):
+        while not self.bell_off.is_set():
+            try:
+                with self.out_lock:
+                    sys.stdout.write("\a")
+                    sys.stdout.flush()
+            except (OSError, ValueError):
+                return
+            self.bell_off.wait(BELL_S)
+
+    def stopped(self, exc):
+        """The stop: its one line before anything else, at S7: alive the power-off line next, the bell from
+        then on (a real port), then why and what comes after. A signal meanwhile is held until the lines
+        are out; the signals held are returned."""
+        held, old = [], {}
+        for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
+            try:
+                old[sig] = signal.signal(sig, lambda s, _f: held.append(s))
+            except (ValueError, OSError):
+                pass
+        try:
+            self.halted = True
+            self.say(STOP_LINE)
+            if getattr(exc, "alive", False):
+                self.say(ALIVE_LINE)
+            if not self.a.twin and not isinstance(exc, Ended):
+                self.drain_words()
+                if not self.stdin_closed:
+                    threading.Thread(target=self.bell, daemon=True).start()
+            self.say("Why the day stopped: %s." % self.reason(exc))
+            for line in getattr(exc, "after", ()):
+                if line:
+                    self.say(line)
+            self.say(AFTER_LINE_1 if self.sitting == 1 else AFTER_LINE)
+            self.trace(exc)
+        finally:
+            for sig, h in old.items():
+                try:
+                    signal.signal(sig, h)
+                except (ValueError, OSError):
+                    pass
+        return held
+
+    def after_stop(self):
+        """A real port, after a stop: the bell until Enter, then the chart keeps recording until Ctrl-C."""
+        try:
+            self.say("Nothing more will be sent to the HP.")
+            self.say("Press Enter here to stop the bell.")
+            while not self.bell_off.is_set():
+                try:
+                    self.stdin_q.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                self.bell_off.set()
+            self.say("The bell is off. The chart is still recording everything the HP says.")
+            self.say("Tell the orchestrator to read the log, %s." % os.path.relpath(self.log_path, REPO))
+            self.say("Press Ctrl-C here when the orchestrator says, to end this program and its services.")
+            while True:
+                time.sleep(1)
+        except BaseException:
+            pass
+
+
+def _ended(signum, _frame):
+    raise Ended(signal.Signals(signum).name)
+
+
+def _ixon_off():
+    """Output flow control off on the owner's terminal while the day runs (Ctrl-S must not freeze it)."""
+    try:
+        import termios
+        fd = sys.stdin.fileno()
+        if not os.isatty(fd):
+            return None
+        old = termios.tcgetattr(fd)
+        new = list(old)
+        new[0] &= ~termios.IXON
+        termios.tcsetattr(fd, termios.TCSANOW, new)
+        return fd, old
+    except Exception:
+        return None
+
+
+def _tty_back(saved):
+    if saved:
+        try:
+            import termios
+            termios.tcsetattr(saved[0], termios.TCSANOW, saved[1])
+        except Exception:
+            pass
+
+
+def main_disk(args, default_record):
+    """The disk slot's day (ring 8d items 21 and 21b): refusals first, then one sitting."""
+    if os.geteuid() == 0:
+        print("hp-day.py: the disk slot's day does not run as root; nothing was started.", flush=True)
+        return 2
+    local = args.twin or args.rehearsal is not None
+    if args.identity and not local:
+        print("hp-day.py: --identity is for the twin or a rehearsal only in the disk slot (plans/parts/disk.md holds "
+              "the HP's); nothing was started.", flush=True)
+        return 2
+    if not local and os.path.realpath(args.witness_record) != os.path.realpath(default_record):
+        print("hp-day.py: --witness-record %s is not the witness record %s. Another record is for the twin or a "
+              "rehearsal only; nothing was started." % (args.witness_record, os.path.relpath(default_record, REPO)), flush=True)
+        return 1
+    if args.port and args.twin:
+        print("hp-day.py: a serial port and --twin together; nothing was started.", flush=True)
+        return 2
+    if args.rehearsal is not None:
+        base = args.rehearsal
+        if args.twin or not args.port:
+            print("hp-day.py: --rehearsal needs a pseudo-terminal as its port, and no --twin; nothing was started.", flush=True)
+            return 2
+        if not 1024 <= base <= 65533 or set(range(base, base + 3)) & set(range(9995, 10000)):
+            print("hp-day.py: --rehearsal's ports %d to %d must lie within 1024 to 65535 and avoid 9995 to 9999; "
+                  "nothing was started." % (base, base + 2), flush=True)
+            return 2
+        if not is_pty(args.port):
+            print("hp-day.py: --rehearsal runs only on a pseudo-terminal, and %s is not one; nothing was started."
+                  % args.port, flush=True)
+            return 2
+    if not args.port and not args.twin:
+        print("usage: python3 stage8/hp-day.py <serial port> --slot disk --sitting 1|2", flush=True)
+        return 1
+    if args.log is None:
+        args.log = os.path.join(OUT, "hp-8d-sitting%d.log" % args.sitting)
+    day = DiskDay(args)
+
+    def quit_key(_signum, _frame):
+        day.key = "Ctrl-\\"
+        raise KeyboardInterrupt
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _ended)
+    signal.signal(signal.SIGQUIT, quit_key)
+    signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+    saved = _ixon_off()
+    try:
+        try:
+            ready = day.preflight()
+        except BlockError as why:
+            day.refusal_lines(["WITNESS.md's block does not run (%s)." % why], plain=True)
+            return 1
+        if not ready:
+            return 1
+        try:
+            day.start_services()
+            day.say("The day has started: sitting %d of the disk slot." % args.sitting)
+            day.say("This program sends every order to the HP. Log: %s" % os.path.relpath(args.log, REPO))
+            if args.sitting == 1:
+                day.sitting1()
+            else:
+                day.sitting2()
+                day.finish_disk()
+            return 0
+        except BaseException as exc:            # every end but the planned one
+            if not day.heard and not day.sent:
+                day.refused(exc)                # nothing has come from the HP, and nothing has gone to it
+                return 1
+            held = day.stopped(exc)             # the stop line first
+            if args.twin or isinstance(exc, Ended) or held:
+                return 1
+            day.after_stop()
+            return 1
+        finally:
+            day.halted = True
+            day.bell_off.set()
+            day.stop_services()
+    except BaseException as exc:                # Ctrl-C or a signal in preflight or in the stop's own lines
+        if not day.halted:
+            day.refused(exc)
+        return 1
+    finally:
+        _tty_back(saved)
+
+
 def main(argv):
     global W
     try:
@@ -506,13 +1602,40 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("port", nargs="?", default=None, help="the serial adapter, as broker/chart.py names it")
     ap.add_argument("--twin", default=None, metavar="SOCK", help="the guest's serial on this QEMU socket instead of a port")
-    ap.add_argument("--identity", default=HP_IDENTITY, help="the machine the part must be keyed to")
+    ap.add_argument("--slot", choices=(SLOT, DISK), default=None,
+                    help="the slot of the day: i8042 (the default, ring 8b's day) or disk (ring 8d; needs --sitting)")
+    ap.add_argument("--sitting", type=int, choices=(1, 2), default=None,
+                    help="with --slot disk only: 1, the identity, the reset and the hold; 2, shadow to live")
+    ap.add_argument("--identity", default=None,
+                    help="the machine the part must be keyed to (i8042: default %s; disk: with --twin or --rehearsal "
+                         "only, in place of plans/parts/disk.md's Identity line)" % HP_IDENTITY)
     ap.add_argument("--germline", default=os.path.join(REPO, "germline"))
     ap.add_argument("--iface", default="eno2")
-    ap.add_argument("--log", default=os.path.join(OUT, "hp-8b.log"))
+    ap.add_argument("--log", default=None,
+                    help="default stage8/out/hp-8b.log, or stage8/out/hp-8d-sitting<N>.log for the disk slot")
     ap.add_argument("--witness-record", default=default_record,
-                    help="the witness record the take gate reads (WITNESS.md); another than the default only with --twin")
+                    help="the witness record the take gate reads (WITNESS.md); another than the default only with "
+                         "--twin, or in the disk slot --rehearsal")
+    ap.add_argument("--rehearsal", type=int, default=None, metavar="PORT",
+                    help="with --slot disk only, never on the HP's day: the port is a pseudo-terminal standing in for "
+                         "the serial port, and the chart, the collect broker and the relay listen on 127.0.0.1 at "
+                         "PORT, PORT+1 and PORT+2")
     args = ap.parse_args(argv)
+    if args.sitting is not None and args.slot != DISK:
+        print("hp-day.py: --sitting is for --slot disk only; nothing was started.", flush=True)
+        return 2
+    if args.rehearsal is not None and args.slot != DISK:
+        print("hp-day.py: --rehearsal is for --slot disk only; nothing was started.", flush=True)
+        return 2
+    if args.slot == DISK and args.sitting is None:
+        print("hp-day.py: --slot disk needs --sitting 1 or --sitting 2; nothing was started.", flush=True)
+        return 2
+    if args.slot == DISK:
+        return main_disk(args, default_record)
+    if args.identity is None:
+        args.identity = HP_IDENTITY
+    if args.log is None:
+        args.log = os.path.join(OUT, "hp-8b.log")
     if not args.twin and os.path.realpath(args.witness_record) != os.path.realpath(default_record):
         print("hp-day.py: --witness-record %s is not the witness record %s. Another record is for the twin only "
               "(--twin); nothing was started." % (args.witness_record, os.path.relpath(default_record, REPO)), flush=True)
