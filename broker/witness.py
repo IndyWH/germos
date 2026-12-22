@@ -92,6 +92,22 @@ contract above checkmolt8d.py's test 4 helpers):
   spent before the door, both unassembled say (README, item 20).
 - The budget: 90 minutes a run for the disk (plan item 28), 60 for i8042; --budget-s overrides
   both.
+
+Item 20b (the review of item 20, 8b23897, and the orchestrator's ruling), the disk slot only:
+- A1: the repo's own stage8/witness-record.md (its real path, links followed, or the same file)
+  is refused, before anything is made, unless the run could reach the real backend and names
+  none of --tree-tar, --seed-record, --backend-cmd or --held-out-seed. A real run with a
+  scratch --witness-record is allowed.
+- A2: a rehearsal, the brewed part's or a regrown candidate's, gives a verdict only with
+  rehearse8d.py's own last line: PASS, or FAIL naming the first boot not ok (`start` if no boot
+  ran). Neither line, a FAIL with every boot ok, or (the brewed step) an exit that does not
+  match the line is no verdict (rehearsal_end_disk). molt.py's lines already carry what the
+  regrow's reading needs; molt.py is unchanged.
+- A3: every reason a disk run's verdict line carries is one line, cut at REASON_MAX (one_line).
+- A4: a candidate the host refused for what its source holds is spent; one the host ended is
+  not judged (SPENT_DISK_RE, a whitelist).
+- A5: --model is compared with the provenance's model before anything is made
+  (model_check_disk); a nasm that failed with no message spends nothing.
 """
 
 import argparse
@@ -222,19 +238,65 @@ DISK_PLAN = os.path.join(REPO, "plans", "parts", "disk.md")
 GERMLINE = os.path.join(REPO, "germline")
 IDENT_RE = re.compile(r"cpu [0-9a-f]{8} pci [0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{2}")
 DISK_BENCH_RE = re.compile(r"bench: (twin|hp) disk, ")      # molt.py: the disk bench measured the candidate
-# The `no candidate:` reasons that judge a disk candidate. disk.md's "Candidates": "a candidate that
-# does not assemble on its call is spent" (W5), and "any failure of a gate ... spends one": the
-# body's offsets are the door's rule (PARTS.md, "A part": the three offsets lie in the body),
-# applied by molt.py's wrap_body before the header is made. Every other reason (the backend's,
-# the host's, the call budget, a refusal by the host's checks of the source or its expansion, a
-# limit of nasm's box, "could not run nasm", one nobody foresaw) is not settled by the frozen
-# documents as spending a candidate, so it judges nothing: no verdict, never a wrong one.
-JUDGED_DISK_NO_CANDIDATE_RE = re.compile(r"the source did not assemble in [0-9]+ rounds: "
-                                         r"|the body is too short to hold its three offsets$"
-                                         r"|the body's three offsets do not lie inside it: ")
+# The `no candidate:` reasons that SPEND a disk candidate, matched whole against the first line of
+# molt.py's `candidate <n>: no candidate: <why>` (a whitelist: a reason not named here judges
+# nothing, so a new reason is no verdict, never a wrong one). Each is claude_backend.py's or
+# molt.py's own words, exactly.
+# - disk.md's "Candidates" (W5): "a candidate that does not assemble on its call is spent"; and
+#   "any failure of a gate ... spends one": the body's offsets are the door's rule (PARTS.md, "A
+#   part": the three offsets lie in the body), applied by molt.py's wrap_body.
+# - Item 20b, the orchestrator's ruling A4 on the review's finding 4: a candidate the host refused
+#   for what its source holds is spent, as one that did not assemble (disk.md:286-287, and the
+#   brief: "such a source spends its call and is never assembled"): a directive the host refuses,
+#   in the source (the first filter) or in its expansion ([map included); a control byte; a `#`,
+#   `%line` or backslash line; an expansion above 1 MB; the box's 1 MB file limit; nasm's
+#   messages naming another file.
+# - Not judged (no verdict): a candidate ended by the host: the box could not start or nasm is
+#   missing ("could not run nasm (...)"), nasm's 60 s timeout, any other signal ("stopped by
+#   signal"), the host's checks failing to read the expansion (a ValueError), the backend, the
+#   call budget, a canned run's end; and (ruling A5, the review's finding 6) a nasm that failed
+#   with no message, though molt.py words it "did not assemble".
+SPENT_DISK_RE = re.compile("(?:%s)" % "|".join([
+    r"the source did not assemble in [0-9]+ rounds: (?!nasm(?: -E)? failed \(exit -?[0-9]+\), no message$).+",
+    r"the body is too short to hold its three offsets",
+    r"the body's three offsets do not lie inside it: .+",
+    r"the source uses .+, which reads a file or the environment on the host: refused before nasm",
+    r"the source's expansion uses .+, which reads a file or the environment on the host: refused before nasm "
+    r"assembled it(?: \(found with its strings kept\))?",
+    r"the source's expansion uses \[map, which writes a file on the host: refused before nasm assembled it"
+    r"(?: \(found with its strings kept\))?",
+    r"the source's expansion has a %line naming another file \(a file read in, or a %line the source wrote\): "
+    r"refused before nasm assembled it",
+    r"the source's expansion has a line starting with #, which nasm -a reads as a %line: refused before nasm "
+    r"assembled it",
+    r"the source's expansion has a line ending in a backslash, which nasm -a would join to the next line: refused "
+    r"before nasm assembled it",
+    r"the source's expansion has a %line of a shape nasm -E does not write \(.*; want '%line K\+M source\.asm'\): "
+    r"refused before nasm assembled it",
+    r"the source's expansion has a control byte \(0x[0-9a-f]{2}\), which nasm -a and the host's checks may read "
+    r"differently: refused before nasm assembled it",
+    r"nasm -E's output is [0-9]+ bytes, above the 1 MB cap: refused",
+    r"nasm(?: -E)? wrote past the box's 1 MB file limit: refused",
+    r"nasm(?: -E)?'s messages name a file other than source\.asm(?: or source\.i)? \(a file read in, or one the "
+    r"source named\): refused, and not fed back",
+]))
 GROW_NO_VERDICT = "no verdict: no candidate was judged; the last: "    # molt.py's exit 2, and its last line
 GROW_NOTHING = "grow: nothing is recorded at the key"
 SAID_MAX = 300                  # a regrow line quoted in a no verdict, at most
+# Item 20b (ruling A3, the review's finding 3): every reason a disk run puts in its verdict line is
+# one line, its line breaks and runs of blanks made single spaces, cut at REASON_MAX characters.
+REASON_MAX = 1500
+# Item 20b (ruling A2, the review's finding 2): a disk rehearsal's last `rehearsal: ` line
+# (stage8/rehearse8d.py prints "rehearsal: PASS <s> s" or "rehearsal: FAIL <why>" last) and, in
+# the regrow, molt.py's words around it.
+REHEARSAL_PASS = "rehearsal: PASS "
+REHEARSAL_FAIL = "rehearsal: FAIL "
+GROW_REHEARSAL_START = "rehearsal: starting"           # molt.py's rehearse(), before the script's lines
+GROW_REHEARSAL_END = "the rehearsal in the twin: "     # molt.py: `candidate <n>: the rehearsal in the twin: <last>`
+# Item 20b (ruling A5): the model a real grow's provenance holds, molt.py's model_name(--model).
+PROV_MODEL_RE = re.compile(r"claude -p \S+ --model (\S+)")
+NO_MODEL = ("canned", "stub")   # what a canned grow's and a stub grow's provenance hold for "model"
+RECORD = os.path.join(STAGE8, "witness-record.md")      # the repo's own record (WITNESS.md's rule 4)
 
 
 def witness_section_8d(text):
@@ -280,6 +342,23 @@ def load_by_path(name, path):
 def said_line(s):
     s = s.strip().replace(REPO + os.sep, "")
     return s[:SAID_MAX] + ("..." if len(s) > SAID_MAX else "")
+
+
+def one_line(s):
+    """A disk run's reason as its verdict line carries it (ruling A3): whatever it held, its line
+    breaks and runs of blanks become single spaces, and it is cut at REASON_MAX characters."""
+    s = " ".join(str(s).split()) or "no reason given"
+    return s[:REASON_MAX] + ("..." if len(s) > REASON_MAX else "")
+
+
+def same_file(a, b):
+    """a and b are one file: the same real path, links followed, or (both there) the same inode."""
+    if os.path.realpath(a) == os.path.realpath(b):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 # The tree's own door and disk bench, loaded by path in a process of its own (a step). The
@@ -546,6 +625,23 @@ class Run:
             raise NoVerdict("--chart is i8042's: a disk part is witnessed before it is live anywhere, so no chart names it")
         twin = self.molt.G8["TWIN_DISK_IDENTITY"]
         real = self.molt.could_reach_claude(argparse.Namespace(canned=[], backend_cmd=a.backend_cmd))
+        # Item 20b, ruling A1 (the review's finding 1): the repo's own record, by its real path with
+        # links followed (or the same file), is written only by a real run that names none of the
+        # seams that change what is witnessed. WITNESS.md's rule 4: the gate writes only a scratch
+        # record of its own. A real run with a scratch --witness-record stays allowed (item 28's
+        # rehearsal). Before anything is made.
+        if same_file(a.witness_record, RECORD):
+            seams = [flag for flag, given in (("--tree-tar", a.tree_tar is not None),
+                                              ("--seed-record", getattr(a, "seed_record_given", True)),
+                                              ("--backend-cmd", a.backend_cmd is not None),
+                                              ("--held-out-seed", a.held_out_seed is not None)) if given]
+            if not real or seams:
+                raise NoVerdict("the witness record %s is the repo's stage8/witness-record.md, which only a run that "
+                                "could reach the real backend and names none of --tree-tar, --seed-record, "
+                                "--backend-cmd or --held-out-seed writes (WITNESS.md's record rule 4); this run %s: "
+                                "give it a scratch --witness-record"
+                                % (a.witness_record, "; ".join((["is a stub run"] if not real else [])
+                                                               + ["names %s" % f for f in seams])))
         if real and self.plan["placeholder"]:
             raise NoVerdict("plans/parts/disk.md's Identity is still the placeholder (%r): a run that could reach the "
                             "real backend needs the HP's identity, filled in after sitting 1; --identity does not "
@@ -577,6 +673,39 @@ class Run:
             raise NoVerdict("--brewed and --provenance go together for the disk slot")
         if a.brewed is None:
             a.brewed, a.provenance = self.history_entry()
+
+    def model_check_disk(self):
+        """Item 20b, ruling A5 (the review's finding 6): the regrow uses "the same model" as the
+        brewed part (WITNESS.md's ring 8d comparison), so --model is compared with the provenance's,
+        before anything is made. A real grow's provenance holds molt.py's model_name(--model),
+        "claude -p <CLI version> --model <model>"; the model is the word after --model (the CLI's
+        version may differ between the grow and the witness, and is not compared). A canned grow's
+        provenance holds "canned" and a stub grow's "stub": no model. A run that could reach the
+        real backend refuses those, and a provenance with no model at all, or one naming another
+        model. A stub run regrows with its stub whatever --model says, so for it a "canned" or
+        "stub" provenance is logged and allowed (test 4's agree run, which the frozen checker
+        fixes, witnesses a canned disk-fast with --model claude-opus-5-5); a named model is
+        compared for it too."""
+        model = self.prov.get("model")
+        if not isinstance(model, str) or not model.strip():
+            raise NoVerdict("the provenance holds no model (%r): the regrow must use the brewed part's model, so the "
+                            "witness cannot say which" % (model,))
+        if model in NO_MODEL:
+            if self.real:
+                raise NoVerdict("the provenance's model is %r, which names no model (a canned grow's provenance holds "
+                                "'canned', a stub grow's 'stub'): a run that could reach the real backend regrows with "
+                                "--model %s, which the brewed part was not grown with" % (model, self.a.model))
+            self.log("disk: the provenance's model is %r (a canned grow's holds 'canned', a stub grow's 'stub'): "
+                     "a stub run's regrow is its stub's, so --model %s is not compared" % (model, self.a.model))
+            return
+        m = PROV_MODEL_RE.fullmatch(model)
+        if not m:
+            raise NoVerdict("the provenance's model %r names no --model: the witness cannot say which model to "
+                            "regrow with" % model)
+        if m.group(1) != self.a.model:
+            raise NoVerdict("--model %s is not the provenance's model %s (%r): the regrow uses the brewed part's "
+                            "model" % (self.a.model, m.group(1), model))
+        self.log("disk: --model %s is the provenance's (%s)" % (self.a.model, model))
 
     def history_entry(self):
         """(part, provenance) in history/ for the key disk.md's identity builds: the one
@@ -670,6 +799,7 @@ class Run:
             if (not isinstance(disks, dict) or set(disks) != {"twin", "hp"}
                     or not all(isinstance(disks[d], dict) and isinstance(disks[d].get("part"), dict) for d in disks)):
                 raise NoVerdict("the provenance does not record both disks' measures")
+            self.model_check_disk()
         else:
             buf = io.StringIO()
             try:
@@ -962,9 +1092,39 @@ class Run:
         rc, lines = self.step("rehearsal-brewed", [sys.executable, os.path.join(self.tree, "stage8", "rehearse8d.py"),
                                                    part, "--workdir", os.path.join(self.brewed_dir, "rehearsal"),
                                                    "--stick", self.stick], self.tree, STEP_S["rehearsal"])
-        if rc != 0:
-            raise self.part_verdict("diverge", W["what_for"]("rehearsal", boot=self.failed_boot(lines)))
+        said = [s for s in lines if s.startswith("rehearsal: ")]
+        boots = [m.groups() for m in (BOOT_RE.match(s) for s in said[:-1]) if m]
+        kind, boot = self.rehearsal_end_disk(said[-1] if said else "", boots, rc)
+        if kind == "none":
+            raise NoVerdict("the brewed part's rehearsal gave no verdict: %s" % boot)
+        if kind == "fail":
+            raise self.part_verdict("diverge", W["what_for"]("rehearsal", boot=boot))
         self.log("brewed rehearsal: every boot ok")
+
+    @staticmethod
+    def rehearsal_end_disk(last, boots, rc=None):
+        """What a disk rehearsal says, read from its last `rehearsal: ` line and the boots before
+        it (WITNESS.md's ring 8d `<boot>`; item 20b, ruling A2): ("pass", None), ("fail", <boot>),
+        or ("none", why). stage8/rehearse8d.py prints "rehearsal: PASS <s> s" and exits 0, or
+        "rehearsal: FAIL <why>" and exits 1, last. A FAIL names the first boot not ok, or `start`
+        if no boot ran; a FAIL with every boot ok, a PASS with a boot not ok, an exit that does not
+        match the line (rc, when the witness ran the step itself), or neither line (a crash, a
+        kill) is no verdict. boots: [(name, status)] by BOOT_RE, in order."""
+        bad = [name for name, status in boots if status != "ok"]
+        quoted = said_line(last) if last else "no rehearsal: line"
+        if last.startswith(REHEARSAL_PASS) or last.startswith(REHEARSAL_FAIL):
+            passed = last.startswith(REHEARSAL_PASS)
+            if rc is not None and rc != (0 if passed else 1):
+                return "none", "its last line does not match its exit %s: %s" % (rc, quoted)
+            if passed:
+                return ("none", "it said PASS with boot %s not ok" % bad[0]) if bad else ("pass", None)
+            if bad:
+                return "fail", bad[0]
+            if boots:
+                return "none", "it said FAIL with every boot ok: %s" % quoted
+            return "fail", "start"
+        return "none", "it printed neither PASS nor FAIL%s; its last line: %s" % (
+            "" if rc is None else " (exit %s)" % rc, quoted)
 
     # -- 6, the disk slot: the clean check again, then tree/'s molt.py --grow disk
     def regrow_disk(self):
@@ -1039,11 +1199,15 @@ class Run:
         2. It asked for every candidate the plan allows, 1 to `candidates`, each once.
         3. Each was judged: the door refused it (`candidate <n>: the door refused it: `), or the
            disk bench measured it (`bench: twin disk, ` or `bench: hp disk, ` while it is the
-           current candidate; a differential, the measures or the rehearsal then spend it); or it
-           was spent before the door, ending `no candidate: ` for a reason
-           JUDGED_DISK_NO_CANDIDATE_RE names. disk.md's "Candidates" (W5): "a candidate that does
-           not assemble on its call is spent"; the body's offsets are the door's rule. Anything
-           else (the backend's, the host's, the box's, the call budget's) judged nothing.
+           current candidate; a differential, the measures or the rehearsal then spend it; item
+           20b: a candidate whose rehearsal ended without its own FAIL line naming a boot not ok,
+           or `start` with no boot run, judged nothing); or it was spent before the door, ending
+           `no candidate: ` for a reason SPENT_DISK_RE names whole: disk.md's "Candidates" (W5), "a
+           candidate that does not assemble on its call is spent"; the body's offsets, the door's
+           rule; and (item 20b, ruling A4) a source the host refused for what it holds. Anything
+           else (a candidate the host ended: the box, nasm missing, its timeout, a signal, a
+           ValueError; a nasm that failed with no message; the backend's; the call budget's)
+           judged nothing.
         4. Exit 2 means molt.py's door and bench judged none: one that did is not molt.py's exit 2,
            and gives no verdict. So an exit 2 is `unwitnessed` only when every candidate was spent
            before the door (both did not assemble, say); molt.py's no verdict covers that case
@@ -1062,10 +1226,19 @@ class Run:
         asked = []
         judged, spent = set(), set()
         why = {}
+        boots = {}                                     # candidate -> its rehearsal's boots, as molt.py echoed them
+        crashed = {}                                   # candidate -> why its rehearsal gave no verdict (ruling A2)
         current = None
         for s in lines[:ends[-1]]:
             if DISK_BENCH_RE.match(s) and current is not None:
                 judged.add(current)                    # the disk bench measured the current candidate
+                continue
+            if s.startswith(GROW_REHEARSAL_START) and current is not None:
+                boots[current] = []
+                continue
+            mb = BOOT_RE.match(s)
+            if mb and current in boots:
+                boots[current].append(mb.groups())
                 continue
             m = GROW_CAND_RE.match(s)
             if not m:
@@ -1077,18 +1250,30 @@ class Run:
             elif said.startswith("the door refused it: "):
                 judged.add(n)
             elif said.startswith("no candidate: "):
-                if JUDGED_DISK_NO_CANDIDATE_RE.match(said[len("no candidate: "):]):
+                if SPENT_DISK_RE.fullmatch(said[len("no candidate: "):]):
                     spent.add(n)
                 else:
                     why[n] = said_line(said)
             elif said.startswith("the bench: "):
                 why[n] = said_line(said)
+            elif said.startswith(GROW_REHEARSAL_END):
+                # Item 20b, ruling A2: the rehearsal spends the candidate only with its own FAIL line,
+                # naming a boot not ok, or `start` with no boot run. molt.py prints every `rehearsal:`
+                # line of stage8/rehearse8d.py, and its last one here, so the lines show it; its exit
+                # is 1 exactly when that last line is a FAIL (rehearse8d.py's main), so molt.py needs
+                # no line more.
+                kind, x = Run.rehearsal_end_disk(said[len(GROW_REHEARSAL_END):], boots.get(n, []))
+                if kind == "pass":                     # molt.py quotes a PASS here only when the exit was not 0
+                    x = "it said PASS, yet molt.py read its exit as a failure: %s" % said_line(said)
+                if kind != "fail":
+                    crashed[n] = "its rehearsal in the twin gave no verdict: %s" % x
         head = "the regrow could not finish: " if rc == 1 else "the regrow gave no verdict (exit 2): %s; " % molt_said
         if rc == 2 and judged:
             return "%syet its door or bench judged candidate %s" % (head, ", ".join(str(n) for n in sorted(judged)))
         if asked != list(range(1, candidates + 1)):
             return "%sit asked for candidates %s, not 1 to %d" % (head, asked or "none", candidates)
-        unjudged = [n for n in asked if n not in judged | spent]
+        why.update(crashed)
+        unjudged = [n for n in asked if n not in judged | spent or n in crashed]
         if not unjudged:
             return None
         return "%s%d of %d candidates not judged: %s" % (
@@ -1145,7 +1330,8 @@ class Run:
             except Exception as exc:          # anything unforeseen is no verdict, never a wrong one
                 raise NoVerdict("the witness failed: %s: %s" % (type(exc).__name__, exc))
         except NoVerdict as nv:
-            return self.finish("no verdict", None, str(nv), None)
+            # Item 20b, ruling A3: a disk run's reason is one line, cut at REASON_MAX; i8042's as before.
+            return self.finish("no verdict", None, one_line(nv) if self.slot == "disk" else str(nv), None)
         except Verdict as v:
             return self.finish(v.outcome, v.slot, v.detail, v.record)
 
@@ -1186,8 +1372,8 @@ def main(argv):
     ap.add_argument("--brewed", default=None, help="default i8042's from history/; the disk's by its key")
     ap.add_argument("--provenance", default=None, help="default i8042's from history/; the disk's by its key")
     ap.add_argument("--chart", default=None, help="i8042's only (default ring 8b's HP chart)")
-    ap.add_argument("--seed-record", default=os.path.join(STAGE8, "seed-record.md"))
-    ap.add_argument("--witness-record", default=os.path.join(STAGE8, "witness-record.md"))
+    ap.add_argument("--seed-record", default=None, help="default stage8/seed-record.md")
+    ap.add_argument("--witness-record", default=None, help="default stage8/witness-record.md")
     ap.add_argument("--held-out-seed", type=int, default=None)
     ap.add_argument("--workdir", default=None)
     ap.add_argument("--log", default=os.path.join(OUT, "witness.log"))
@@ -1201,6 +1387,11 @@ def main(argv):
                     help="the disk slot's, as molt.py --grow disk takes it: a stub run's is the twin's; a real run's, "
                          "disk.md's own, once filled")
     a = ap.parse_args(argv)
+    # Item 20b: both records default as before, for every slot; whether --seed-record was given is
+    # kept for the disk slot's record rule (ruling A1).
+    a.seed_record_given = a.seed_record is not None
+    a.seed_record = os.path.join(STAGE8, "seed-record.md") if a.seed_record is None else a.seed_record
+    a.witness_record = RECORD if a.witness_record is None else a.witness_record
     if a.slot != "disk":                                # i8042's defaults, as ring 8c had them
         a.brewed = DEFAULTS["brewed"] if a.brewed is None else a.brewed
         a.provenance = DEFAULTS["provenance"] if a.provenance is None else a.provenance

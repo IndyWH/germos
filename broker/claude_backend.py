@@ -573,12 +573,27 @@ def usage_line(usage):
 # %isnfile() and %realpath(), in any case and spacing, as a directive or inside an expression. -E
 # uses such a directive up, so one built out of this filter's sight leaves no trace for the second
 # check: the box holds those (nasmbox.py denies faccessat and readlink, so every such answer is
-# the same for a file that is there and one that is not). nasm -a reads a line starting with `#`
+# the same for a file that is there and one that is not). The one exception (the seventh review's
+# points 1 and 4; item 20b): a %include or %require whose path walks through a folder outside the
+# box's folder and back into it (/proc/self/cwd) tells whether that folder exists, and one source
+# can test as many exactly guessed folder names as fit in the box's 60 s of CPU. It gives
+# existence alone: no file names, contents, sizes or listings. The model reads it in nasm's
+# messages in its next call (at most MESSAGES_FED bytes), and so does whoever reads the grow's or
+# the witness's log or a provenance's failure text once pushed; nasmbox.py's "Walking a path"
+# says what item 20b's walk20b.py showed. Not closed. nasm -a reads a line starting with `#`
 # as a %line (preproc.c's line_directive; `#500 x` too, with no blank), and -E writes one only when
 # a macro puts `#` first on a line: such text is refused (HASH_LINE). LINE_SHAPE's numbers have at
 # most 10 digits (-E writes 32-bit line numbers), and any ValueError in assemble() is a refusal.
-FILE_DIRECTIVES = re.compile(r"%\s*(include|require|use|i?pathsearch|depend|realpath|(?:el)?ifn?file|isn?file)\b"
-                             r"|%\s*!|\b(incbin)\b", re.I)
+#
+# Item 20b (the seventh review's point 3; the orchestrator's ruling B1): NASM 3.02's tokenizer
+# reads `%{name}` as `%name` (preproc.c:1555-1560 skips the brace, 1927 puts the % back), so
+# `%{include}` includes a file, and `%{!VAR}` reads the environment. Tried with both nasms on
+# every name here (stage8/out/probe8d/item20b/braces20b.out): `%{name}` in any case is read as
+# the directive, and so is `%{!VAR` unclosed; a blank inside the braces (`%{ include}`,
+# `%{include }`, a tab) or between % and { is not. The filter takes an optional `{` after the %,
+# with blanks on either side of it, so it refuses every spelling nasm reads and a few it does not.
+FILE_DIRECTIVES = re.compile(r"%\s*(?:\{\s*)?(include|require|use|i?pathsearch|depend|realpath|(?:el)?ifn?file|isn?file)\b"
+                             r"|%\s*(?:\{\s*)?!|\b(incbin)\b", re.I)
 MAP_DIRECTIVE = re.compile(r"^\s*\[\s*map\b", re.I | re.M)
 LINE_DIRECTIVE = re.compile(r"^\s*%line\s+\S+\s+(.*?)\s*$", re.I | re.M)
 BACKSLASH_END = re.compile(r"\\\r?$", re.M)

@@ -9,13 +9,15 @@ part slots), the two of _grow (the Stage 5 and 6 app path), and box_check's nasm
 grow's first call. The model wrote the source nasm reads, so nasm is treated as code we do not
 trust.
 
-Item 19g's rule (the orchestrator's ruling on the fourth review), kept at items 19h and 19i: every
-claim below is stated only as a case of stage8/out/probe8d/item19i/scripts/probe19i.py shows it
-(its output is probe19i.out beside it); what no case shows is marked "by reading" or "not shown".
-Cases 1 to 154 there are item 19g's probe19g.py cases by the same numbers; 155 to 193 are item
-19h's; 194 to 210 are item 19g's tree cases, which item 19h moved there; 211 on are item 19i's.
-Cases 137 and 138 (the acts in this box) and 141 (the filter program) were changed in place by
-item 19i, each keeping the expectations it still holds.
+Item 19g's rule (the orchestrator's ruling on the fourth review), kept at items 19h, 19i and 20b:
+every claim below is stated only as a case of stage8/out/probe8d/item19i/scripts/probe19i.py shows
+it (its output is probe19i.out beside it; item 20b ran a copy, every case by the same number, in
+stage8/out/probe8d/item20b/), or as item 20b's walk20b.py shows it (walk20b.out there); what no
+case shows is marked "by reading" or "not shown". Cases 1 to 154 there are item 19g's probe19g.py
+cases by the same numbers; 155 to 193 are item 19h's; 194 to 210 are item 19g's tree cases, which
+item 19h moved there; 211 on are item 19i's. Cases 137 and 138 (the acts in this box), 141 (the
+filter program) and 156 and 157 (O_TMPFILE, whose child reads its limit by the old getrlimit)
+were changed in place by item 19i, each keeping the expectations it still holds.
 
 What this helper does, in order, before it execs NASM with ARGS:
 - Refuses, with exit 3, one stderr line starting "nasmbox: refusing to run:", and nothing run, if
@@ -77,7 +79,9 @@ What this helper does, in order, before it execs NASM with ARGS:
     after the box closes makes neither. By reading glibc 2.44, the loader's access is its check
     for /etc/ld.so.preload, and libc's start asks its own RLIMIT_STACK with prlimit64; refused,
     the loader reads no preload list and libc takes its default stack size, and no thread can be
-    made (RLIMIT_NPROC 0). With all 18 refused both nasms run: the 34 sources byte for byte
+    made (RLIMIT_NPROC 0). nasm asks its stack limit too (nasmlib/rlimit.c's getrlimit, which
+    glibc makes with prlimit64): refused, it learns no limit and keeps its default eval depth
+    instead of one cut to the stack (asm/nasm.c:211-218; by reading). With all 18 refused both nasms run: the 34 sources byte for byte
     (cases 122, 123), and every gate's grow.
   - Shown only by running the filter program on struct seccomp_data in Python (case 141): EPERM
     for each of the 47 numbers, five x32 numbers and four i386 calls; nasm's own calls allowed.
@@ -134,6 +138,25 @@ marked "by reading":
   when the folder exists and fails when it does not, so whether any folder the account may
   search exists comes back, through assemble() too (ok against refused) when the %include is
   built out of the first filter's sight (cases 255, 256: not closed; reported at item 19i).
+  It is more than one bit a call (the seventh review's point 1; item 20b, walk20b.out). A
+  %require that finds no file says nothing, so one source can walk as many exactly guessed
+  folder names as fit in the box's 60 s of CPU: 2,000 missing names took about 0.05 s through
+  assemble() here, -E and -a together, wall clock, both nasms; how many fit before the limit is
+  not shown. A %require of <folder>/<.. to />/proc/self/cwd/source.asm reads the source back
+  in when the folder is there, and a %ifndef at the top counts the reads: one source walking two
+  names, one there and one not, with the %require built out of the first filter's sight, ends
+  `%error walk: 1 0`, and assemble() returns that line as nasm's message, both nasms.
+  What it gives: whether a folder of that exact name exists and the account may pass through
+  it. What it does not: no file names, no contents, no sizes, no listings, no name not guessed
+  (it opens only DIR's own source.asm). Who can read it: the model, through nasm's messages in
+  the next call (grow_part feeds them back, at most MESSAGES_FED, 4,096 bytes; for the disk the
+  next candidate's prompt carries the last failure); and whoever reads the grow's log, the
+  witness's log, or a provenance's failure text, once pushed. As bytes in the blob it does not
+  pass: a read that came back leaves -E's %line naming the walked path, which the host refuses,
+  so a stored part says at most that none of its names was there. Closing it needs a mount
+  namespace (DIR, nasm, its loader and its libraries alone); accepted for mocks by the
+  orchestrator at item 19i; at items 27 and 28 the failure text and any saved source are read
+  before anything is pushed.
 - inotify_add_watch on a file outside DIR (cases 137, 138): Landlock does not check it, and a
   watch tells when the file is opened, read or written for as long as nasm runs (by reading).
 - flock on a file nasm can open, through a read-only descriptor (cases 137, 138): advisory, on
