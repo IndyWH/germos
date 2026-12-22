@@ -7826,8 +7826,9 @@ lines as HP-8d.md will copy it, the logs, the diffs against main and against fc8
    GermOS stick out.", and the ring's closing word only after the closing check. The last line still says probation
    3/3.
 5. **Ask again after 3 s**, giving up after 30 s where L does not apply; `germos disk reset` and `germos tco hold`
-   are still sent once. A molt word is asked again with `germos count`, never by sending the word again: the seed
-   runs a word inside its order poll, so a second send would run it twice. The builder's reading, for the reviewer.
+   are still sent once. A molt word is first asked after with `germos count`, because the seed runs a word inside
+   its order poll and a second send could run it twice; the word itself is sent again only when the count comes back
+   alone and the word's effect is not seen. No case has run that last branch yet (the review, point 8).
 6. **Signals:** the chart, broker and relay ignore SIGINT, SIGQUIT and SIGTSTP, and hp-day.py ends them itself.
    Ctrl-\ is taken as Ctrl-C and Ctrl-Z is ignored. IXON is off while the day runs and restored after. Every limit
    uses `time.monotonic()`.
@@ -7889,7 +7890,7 @@ serial port, broker/probe.py's socket and 9995 were never used. Item 22 is not s
 
 The probe gives 47 cases, 0 failed; the rehearsal gives 6, 0 failed; and every gate named passed. It is a watched
 tool, so the launcher stops. For the orchestrator:
-- a molt word is asked again with `germos count`, not sent again (point 5): the builder's reading;
+- a molt word is asked after with `germos count`, and sent again only when the count comes back alone (point 5);
 - `--rehearsal PORT` is new and rehearsal-only;
 - the bell does not ring with `--twin`;
 - HP-8d.md (item 25) must keep mlrig's screen awake and check the bell;
