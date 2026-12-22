@@ -60,12 +60,45 @@ How every step runs (ruling 4, A2, A7, A8):
 Nothing here writes any file outside the run's folder, --log and --witness-record. The repo's
 stage8/parts.py and stage8/bench.py are imported read-only, with bytecode off, so nothing is
 written beside them; WITNESS.md's block is executed into a dict of its own, never imported.
+
+Ring 8d, the disk slot (stage8/plan-8d.md item 20; WITNESS.md's "Ring 8d: the disk"; the
+contract above checkmolt8d.py's test 4 helpers):
+
+    PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH python3 broker/witness.py disk --model claude-opus-5-5 --max-calls 2
+
+- WITNESS.md's ring 8d block runs in a dict of its own (DD), beside the frozen block's (W). It
+  gives the held-out load, its hashes and the positions; every verdict line and record line is
+  still the frozen block's (verdict_line, part_line, what_for, measures_what).
+- The refusals come first, before anything is made, as molt.py --grow disk's: a run is "real"
+  by molt.py's own could_reach_claude; a real run refuses disk.md's placeholder whatever it is
+  given, and names no other identity than disk.md's; a stub run takes the twin's identity
+  alone (TWIN_DISK_IDENTITY). --max-calls defaults to disk.md's calls and is refused above its
+  candidates (2) or below 1. No --chart: a disk part is witnessed before it is live anywhere.
+  With no --brewed and --provenance, the brewed part is history/'s one *-molt-<hex>-part.bin
+  for the key disk.md's identity builds (<hex> as the germline names its folder), beside its
+  -provenance.json.
+- The brewed part (brewed_checks_disk): the door (PARTS.md's ring 8d check_part), events (the
+  disk bench, stage8/bench-disk.py, on disk.md's load), held-out (the same bench on the block's
+  held-out load, both sizes), the measures from events' boots against the provenance's, twin
+  first; then stage8/rehearse8d.py on the clean stick, without i8042 live (deviation 17).
+- The regrow (regrow_disk): tree/'s molt.py --grow disk, json, with --max-calls, --identity
+  exactly as given, the live i8042 part read from outside tree/ for its rehearsal, and its
+  germline tree/germline. Exit 0 beats; exit 3 a refusal, no verdict; exit 1 (molt.py's `the
+  generic stays`) and exit 2 (molt.py's own "no verdict": its door and bench judged none) are
+  `unwitnessed disk no candidate beats in 2` only when molt.py printed its own ending lines and
+  every one of the plan's candidates was judged or spent by the frozen documents' rules
+  (grow_unfinished_disk's whitelist: disk.md's W5, a candidate that does not assemble on its
+  call is spent), else no verdict. So an exit 2 is no verdict unless both candidates were
+  spent before the door, both unassembled say (README, item 20).
+- The budget: 90 minutes a run for the disk (plan item 28), 60 for i8042; --budget-s overrides
+  both.
 """
 
 import argparse
 import contextlib
 import datetime
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -97,8 +130,10 @@ DEFAULTS = {
     "chart": os.path.join(HISTORY, "2026-11-09-ring8b-hp-serial.log"),
 }
 BUDGET_S = 3600                 # 60 minutes a run, wall clock
+BUDGET_DISK_S = 5400            # the disk slot's: 90 minutes (stage8/plan-8d.md item 28)
 CALL_S = 900                    # per claude -p call, passed to molt.py --grow --timeout
-STEP_S = {"seed": 600, "stick": 120, "door": 60, "bench": 300, "rehearsal": 1200}
+STEP_S = {"seed": 600, "stick": 120, "door": 60, "bench": 300, "rehearsal": 1200,
+          "bench-disk": 900}    # the disk bench: ten blocks of 4,000 operations on each disk
 BOOT_RE = re.compile(r"rehearsal: boot (r-[a-z0-9]+)(?:, [0-9.]+ s,|:) (.*)$")
 # molt.py --grow's per-candidate lines (`candidate <n>: ...`; not the `candidate <n> round <r>:` ones).
 GROW_CAND_RE = re.compile(r"candidate ([0-9]+): (.*)$")
@@ -177,6 +212,144 @@ def load_block():
 
 
 W = load_block()
+
+
+# ------------------------------------------------- ring 8d: the disk slot --
+# Read only by a disk run, so a ring 8d section that does not load never touches i8042's.
+
+LIVE_PART = os.path.join(HISTORY, "2026-11-09-ring8b-molt-35d7499b36033b1b-part.bin")  # i8042's live part
+DISK_PLAN = os.path.join(REPO, "plans", "parts", "disk.md")
+GERMLINE = os.path.join(REPO, "germline")
+IDENT_RE = re.compile(r"cpu [0-9a-f]{8} pci [0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{2}")
+DISK_BENCH_RE = re.compile(r"bench: (twin|hp) disk, ")      # molt.py: the disk bench measured the candidate
+# The `no candidate:` reasons that judge a disk candidate. disk.md's "Candidates": "a candidate that
+# does not assemble on its call is spent" (W5), and "any failure of a gate ... spends one": the
+# body's offsets are the door's rule (PARTS.md, "A part": the three offsets lie in the body),
+# applied by molt.py's wrap_body before the header is made. Every other reason (the backend's,
+# the host's, the call budget, a refusal by the host's checks of the source or its expansion, a
+# limit of nasm's box, "could not run nasm", one nobody foresaw) is not settled by the frozen
+# documents as spending a candidate, so it judges nothing: no verdict, never a wrong one.
+JUDGED_DISK_NO_CANDIDATE_RE = re.compile(r"the source did not assemble in [0-9]+ rounds: "
+                                         r"|the body is too short to hold its three offsets$"
+                                         r"|the body's three offsets do not lie inside it: ")
+GROW_NO_VERDICT = "no verdict: no candidate was judged; the last: "    # molt.py's exit 2, and its last line
+GROW_NOTHING = "grow: nothing is recorded at the key"
+SAID_MAX = 300                  # a regrow line quoted in a no verdict, at most
+
+
+def witness_section_8d(text):
+    """WITNESS.md's "## Ring 8d:" section, as checkmolt8d.py's witness_section reads it."""
+    m = re.search(r"^## Ring 8d:.*?(?=^## |\Z)", text, re.S | re.M)
+    if not m:
+        raise ValueError("WITNESS.md has no '## Ring 8d:' section")
+    return m.group(0)
+
+
+def witness_block_8d(section):
+    """The one python fence under "### Parsing it cold, in Python (ring 8d)" (checkmolt8d.py's rule)."""
+    m = re.search(r"^### Parsing it cold, in Python \(ring 8d\)\n.*?(?=^#{1,3} |\Z)", section, re.S | re.M)
+    if not m:
+        raise ValueError("WITNESS.md's ring 8d section has no 'Parsing it cold, in Python (ring 8d)'")
+    py = [b for i, b in parts._fences(m.group(0)) if i == "python"]
+    if len(py) != 1:
+        raise ValueError("WITNESS.md's ring 8d section wants one python fence, has %d" % len(py))
+    return py[0]
+
+
+def load_block_8d():
+    """WITNESS.md's ring 8d block, executed into a dict of its own, beside the frozen block's
+    (WITNESS.md, "The block runs in a dict of its own")."""
+    path = os.path.join(STAGE8, "WITNESS.md")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    ns = {}
+    exec(compile(witness_block_8d(witness_section_8d(text)), path + " (ring 8d)", "exec"), ns)
+    for name in ("held_out", "held_out_sha256", "DISKS", "position", "run_position"):
+        if name not in ns:
+            raise ValueError("WITNESS.md's ring 8d block defines no %s" % name)
+    return ns
+
+
+def load_by_path(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def said_line(s):
+    s = s.strip().replace(REPO + os.sep, "")
+    return s[:SAID_MAX] + ("..." if len(s) > SAID_MAX else "")
+
+
+# The tree's own door and disk bench, loaded by path in a process of its own (a step). The
+# position is the block's run_position over the bench's first difference on each disk booted.
+DRIVER_DISK = r'''
+import importlib.util, json, os, re, sys
+sys.dont_write_bytecode = True
+tree, mode, part_path, workdir, seed, slot = sys.argv[1:7]
+sys.path.insert(0, os.path.join(tree, "stage8"))
+import parts, parts8d
+
+
+def block():
+    """The tree's WITNESS.md ring 8d block, in a dict of its own."""
+    text = open(os.path.join(tree, "stage8", "WITNESS.md"), encoding="utf-8").read()
+    sec = re.search(r"^## Ring 8d:.*?(?=^## |\Z)", text, re.S | re.M).group(0)
+    blk = re.search(r"^### Parsing it cold, in Python \(ring 8d\)\n.*?(?=^#{1,3} |\Z)", sec, re.S | re.M).group(0)
+    py = [b for i, b in parts._fences(blk) if i == "python"]
+    if len(py) != 1:
+        raise ValueError("WITNESS.md's ring 8d section wants one python fence, has %d" % len(py))
+    dd = {}
+    exec(compile(py[0], "WITNESS.md (ring 8d)", "exec"), dd)
+    return dd
+
+
+part = open(part_path, "rb").read()
+_, g, _ = parts8d.load8d(os.path.join(tree, "stage8", "PARTS.md"))
+if mode == "door":
+    try:
+        out = {"ok": True, "name": g["check_part"](part, slot)["name"]}
+        print("door: %s passes, name %s" % (os.path.basename(part_path), out["name"]))
+    except ValueError as exc:
+        out = {"ok": False, "why": str(exc)}
+        print("door: refused: %s" % exc)
+else:
+    spec = importlib.util.spec_from_file_location("bench_disk", os.path.join(tree, "stage8", "bench-disk.py"))
+    bd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bd)
+    plan = bd.read_plan(os.path.join(tree, "plans", "parts", "disk.md"))
+    dd = block()
+    label = "the plan's test load"
+    if mode == "held":
+        label = "held-out seed %s" % seed
+        plan = bd.with_loads(plan, {name: dd["held_out"](int(seed), n) for name, n, _ in bd.DISKS}, label)
+    lengths = [len(plan["loads"][name]["cmds"]) for name, _, _ in bd.DISKS]
+    try:
+        m = bd.run_bench(part, plan, workdir=workdir)
+    except bd.NoVerdict as exc:
+        out = {"ok": False, "why": str(exc)}
+        print("bench: %s: %s" % (label, exc))
+    else:
+        for x in m["disks"]:
+            print("bench: %s, %s disk, %d commands, null %d, generic %d bytes, %.1f s"
+                  % (label, x["disk"], x["commands"], x["null"], x["generic_size"], x["wall"]))
+        firsts = [x["differential"]["index"] if x["differential"] else None for x in m["disks"]]
+        pos = dd["run_position"](lengths, firsts)
+        d = bd.differential(m)
+        out = {"ok": True, "lengths": lengths, "firsts": firsts, "position": pos, "disks": []}
+        if d:
+            print("bench: %s: the differential: %s (position %d)" % (label, bd.describe(d), pos))
+        else:
+            print("bench: %s: every code, every read and both final images the old driver's" % label)
+            if mode != "held":                  # no measure is taken from a held-out boot
+                j = bd.judge(m, plan)
+                out["disks"] = j["boots"]
+                for b in j["boots"]:
+                    print("bench: %s, %s disk: generic %s, part %s" % (label, b["disk"], json.dumps(b["generic"]),
+                                                                      json.dumps(b["part"])))
+print("RESULT " + json.dumps(out))
+'''
 
 
 # ------------------------------------------------------- processes -------
@@ -337,12 +510,98 @@ class Run:
             raise NoVerdict("step %s failed: exit %s" % (name, rc))
         return json.loads(res[0][len("RESULT "):])
 
+    def driver_disk(self, name, mode, part_path, workdir, timeout):
+        """driver(), for the disk slot: the tree's ring 8d door and its disk bench."""
+        rc, lines = self.step(name, [sys.executable, "-B", "-c", DRIVER_DISK, self.tree, mode, part_path, workdir,
+                                     str(self.seed_held), self.slot], self.tree, timeout)
+        res = [s for s in lines if s.startswith("RESULT ")]
+        if rc != 0 or len(res) != 1:
+            raise NoVerdict("step %s failed: exit %s" % (name, rc))
+        return json.loads(res[0][len("RESULT "):])
+
+    # -- 1, the disk slot: molt.py --grow disk's rules, before anything else is read or made
+    def refusals_disk(self):
+        """disk.md's Identity rule, --max-calls (W5), no --chart, the brewed part's default; and
+        the ring 8d blocks. Every refusal here comes before any file is made and any step runs."""
+        a = self.a
+        try:
+            self.dd = load_block_8d()
+        except Exception as exc:  # noqa: BLE001 - a block that will not run gives no verdict
+            raise NoVerdict("WITNESS.md's ring 8d block does not load, so the disk slot cannot be witnessed: %s" % exc)
+        try:
+            self.molt = load_by_path("germos_molt", os.path.join(REPO, "broker", "molt.py"))
+            self.bd = self.molt.bench_disk()
+        except Exception as exc:  # noqa: BLE001 - a molt.py that does not load cannot regrow either
+            raise NoVerdict("broker/molt.py does not load: %s: %s" % (type(exc).__name__, exc))
+        if self.molt.G8 is None:
+            raise NoVerdict("PARTS.md's ring 8d section does not read (%s), so the disk slot is unknown" % self.molt.G8_WHY)
+        if [n for _, n in self.dd["DISKS"]] != [n for _, n, _ in self.bd.DISKS]:
+            raise NoVerdict("WITNESS.md's ring 8d DISKS are not the disk bench's: %r against %r"
+                            % (self.dd["DISKS"], self.bd.DISKS))
+        try:
+            self.plan = self.bd.read_plan(DISK_PLAN)
+        except (OSError, ValueError, KeyError) as exc:
+            raise NoVerdict("the plan does not read: %s" % exc)
+        if a.chart is not None:
+            raise NoVerdict("--chart is i8042's: a disk part is witnessed before it is live anywhere, so no chart names it")
+        twin = self.molt.G8["TWIN_DISK_IDENTITY"]
+        real = self.molt.could_reach_claude(argparse.Namespace(canned=[], backend_cmd=a.backend_cmd))
+        if real and self.plan["placeholder"]:
+            raise NoVerdict("plans/parts/disk.md's Identity is still the placeholder (%r): a run that could reach the "
+                            "real backend needs the HP's identity, filled in after sitting 1; --identity does not "
+                            "stand in for it" % self.bd.PLACEHOLDER)
+        if not real:
+            if a.identity != twin and not (a.identity is None and not self.plan["placeholder"]
+                                           and self.plan["identity"] == twin):
+                raise NoVerdict("a stub disk run takes the twin's identity alone, --identity %r, whether or not "
+                                "plans/parts/disk.md's Identity is still the placeholder (given: %r)"
+                                % (twin, a.identity))
+        elif a.identity is not None:
+            if not IDENT_RE.fullmatch(a.identity):
+                raise NoVerdict("--identity %r is not an identity: want 'cpu <8 hex> pci <vvvv:dddd:rr>'" % a.identity)
+            if a.identity != self.plan["identity"]:
+                raise NoVerdict("--identity %r is not plans/parts/disk.md's identity %r: a run that could reach the "
+                                "real backend witnesses the plan's identity alone" % (a.identity, self.plan["identity"]))
+        self.real = real
+        self.identity = a.identity or self.plan["identity"]
+        self.max_calls = a.max_calls if a.max_calls is not None else self.plan["calls"]
+        if self.max_calls < 1:
+            raise NoVerdict("--max-calls %d: the regrow needs at least one call" % self.max_calls)
+        if self.max_calls > self.plan["candidates"]:
+            raise NoVerdict("--max-calls %d is above disk.md's %d candidates, one call a candidate: W5's \"at most 6\" "
+                            "needs the owner's word and code" % (self.max_calls, self.plan["candidates"]))
+        if not os.path.isfile(LIVE_PART):
+            raise NoVerdict("the live i8042 part %s is not a file: the regrow's rehearsal runs with it live"
+                            % os.path.relpath(LIVE_PART, REPO))
+        if (a.brewed is None) != (a.provenance is None):
+            raise NoVerdict("--brewed and --provenance go together for the disk slot")
+        if a.brewed is None:
+            a.brewed, a.provenance = self.history_entry()
+
+    def history_entry(self):
+        """(part, provenance) in history/ for the key disk.md's identity builds: the one
+        <date>-ring8d-molt-<hex>-part.bin and its -provenance.json, <hex> as the germline names it."""
+        key = parts.molt_key("disk", self.identity)
+        hexkey = hashlib.sha256(key.encode()).hexdigest()[:16]
+        tail = "-molt-%s-part.bin" % hexkey
+        found = sorted(f for f in os.listdir(HISTORY) if f.endswith(tail)) if os.path.isdir(HISTORY) else []
+        if len(found) != 1:
+            raise NoVerdict("history/ holds %d parts named *%s for the key %r, not one: name the brewed part and its "
+                            "provenance with --brewed and --provenance" % (len(found), tail, key))
+        part = os.path.join(HISTORY, found[0])
+        return part, part[:-len("-part.bin")] + "-provenance.json"
+
     # -- 1: the refusals, before anything is made
     def refusals(self):
         a = self.a
         keys = sorted(k for k in os.environ if "API_KEY" in k.upper() or k == "ANTHROPIC_AUTH_TOKEN")
         if keys:
             raise NoVerdict("an API key is set: %s" % ", ".join(keys))
+        if self.slot == "disk":
+            self.refusals_disk()
+        elif a.max_calls is not None or a.identity is not None:
+            raise NoVerdict("--max-calls and --identity are the disk slot's (W5; disk.md's Identity rule): the %s "
+                            "witness keeps ring 8c's path" % self.slot)
         held = held_ports()
         if held:
             raise NoVerdict("port %s is held" % " and ".join(str(p) for p in held))
@@ -398,26 +657,40 @@ class Run:
         if self.brewed_sha != self.prov.get("sha256"):
             raise NoVerdict("the brewed part's SHA-256 is %s, not its provenance's %s"
                             % (self.brewed_sha[:16], str(self.prov.get("sha256"))[:16]))
-        buf = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(buf):
-                parts.run_serial(a.chart)
-        except OSError as exc:
-            raise NoVerdict("the chart does not read: %s" % exc)
-        live = re.findall(r"^  S8: part %s live ([0-9a-f]{16})$" % re.escape(self.slot), buf.getvalue(), re.M)
-        if not live or live[-1] != self.sha16:
-            raise NoVerdict("the provenance's build %s is not the live build the chart names (%s)"
-                            % (self.sha16, live[-1] if live else "none"))
-        try:
-            self.plan = bench.read_plan(os.path.join(REPO, "plans", "parts", "%s.md" % self.slot))
-        except (OSError, ValueError) as exc:
-            raise NoVerdict("the plan does not read: %s" % exc)
-        want = {"key": parts.molt_key(self.slot, self.plan["identity"]),
-                "plan_sha256": hashlib.sha256(self.plan["text"].encode()).hexdigest(),
-                "corpus_sha256": self.plan["sha256"]}
-        for k, label in (("key", "key"), ("plan_sha256", "plan hash"), ("corpus_sha256", "corpus hash")):
-            if self.prov.get(k) != want[k]:
-                raise NoVerdict("the provenance's %s is not the plan's at HEAD" % label)
+        if self.slot == "disk":
+            # No chart (above). The provenance is the disk grow's: its key by the run's identity, the
+            # plan's hash, both loads' hashes, and both disks' measures.
+            want = {"key": parts.molt_key("disk", self.identity),
+                    "plan_sha256": hashlib.sha256(self.plan["text"].encode()).hexdigest(),
+                    "load_sha256": {k: self.plan["loads"][k]["sha256"] for k in ("twin", "hp")}}
+            for k, label in (("key", "key"), ("plan_sha256", "plan hash"), ("load_sha256", "load hashes")):
+                if self.prov.get(k) != want[k]:
+                    raise NoVerdict("the provenance's %s is not the plan's at HEAD" % label)
+            disks = self.prov.get("disks")
+            if (not isinstance(disks, dict) or set(disks) != {"twin", "hp"}
+                    or not all(isinstance(disks[d], dict) and isinstance(disks[d].get("part"), dict) for d in disks)):
+                raise NoVerdict("the provenance does not record both disks' measures")
+        else:
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    parts.run_serial(a.chart)
+            except OSError as exc:
+                raise NoVerdict("the chart does not read: %s" % exc)
+            live = re.findall(r"^  S8: part %s live ([0-9a-f]{16})$" % re.escape(self.slot), buf.getvalue(), re.M)
+            if not live or live[-1] != self.sha16:
+                raise NoVerdict("the provenance's build %s is not the live build the chart names (%s)"
+                                % (self.sha16, live[-1] if live else "none"))
+            try:
+                self.plan = bench.read_plan(os.path.join(REPO, "plans", "parts", "%s.md" % self.slot))
+            except (OSError, ValueError) as exc:
+                raise NoVerdict("the plan does not read: %s" % exc)
+            want = {"key": parts.molt_key(self.slot, self.plan["identity"]),
+                    "plan_sha256": hashlib.sha256(self.plan["text"].encode()).hexdigest(),
+                    "corpus_sha256": self.plan["sha256"]}
+            for k, label in (("key", "key"), ("plan_sha256", "plan hash"), ("corpus_sha256", "corpus hash")):
+                if self.prov.get(k) != want[k]:
+                    raise NoVerdict("the provenance's %s is not the plan's at HEAD" % label)
         # The witness record must read, and be append-only against its history.
         try:
             rtext = open(a.witness_record, encoding="utf-8").read()
@@ -651,6 +924,193 @@ class Run:
                                     W["what_for"]("lines held-out", byte=ho["differential"]["index"]))
         self.log("regrown lines: every event identical to the generic's on both corpora")
 
+    # -- 5, the disk slot: the door, the plan's load, the held-out load, the measures on each
+    #    disk, then the rehearsal without i8042 live (WITNESS.md's ring 8d table; deviation 17)
+    def brewed_checks_disk(self):
+        os.makedirs(self.brewed_dir)                       # brewed/ exists before the door runs
+        part = os.path.join(self.brewed_dir, "part.bin")
+        with open(part, "wb") as fh:
+            fh.write(self.brewed)
+        self.log("brewed: build %s, %d bytes, copied into brewed/" % (self.sha16, len(self.brewed)))
+        door = self.driver_disk("door", "door", part, self.brewed_dir, STEP_S["door"])
+        if not door["ok"]:
+            raise self.part_verdict("diverge", W["what_for"]("door"))
+        ev = self.driver_disk("events", "frozen", part, os.path.join(self.brewed_dir, "bench-events"),
+                              STEP_S["bench-disk"])
+        if not ev["ok"]:
+            raise NoVerdict("the disk bench failed on the brewed part: %s" % ev["why"])
+        if ev["position"] is not None:
+            raise self.part_verdict("diverge", W["what_for"]("events", byte=ev["position"]))
+        boots = {b["disk"]: b["part"] for b in ev["disks"]}
+        if [b["disk"] for b in ev["disks"]] != ["twin", "hp"]:
+            raise NoVerdict("the disk bench measured %r, not the twin's and the HP's boots" % sorted(boots))
+        for b in ev["disks"]:
+            self.log("brewed load %s: median %d worst %d size %d" % ((b["disk"],) + tuple(b["part"][k]
+                                                                                       for k in W["MEASURES"])))
+        ho = self.driver_disk("held-out", "held", part, os.path.join(self.brewed_dir, "bench-held-out"),
+                              STEP_S["bench-disk"])
+        if not ho["ok"]:
+            raise NoVerdict("the disk bench failed on the brewed part's held-out load: %s" % ho["why"])
+        if ho["position"] is not None:
+            raise self.part_verdict("diverge", W["what_for"]("held-out", byte=ho["position"]))
+        self.log("brewed held-out load: every code, every read and both final images the old driver's")
+        for b in ev["disks"]:                              # the twin's boot first, then the HP's
+            what = W["measures_what"](self.prov["disks"][b["disk"]]["part"], b["part"])
+            if what:
+                raise self.part_verdict("diverge", what)
+        self.log("brewed measures: the provenance's, exactly, on both disks")
+        rc, lines = self.step("rehearsal-brewed", [sys.executable, os.path.join(self.tree, "stage8", "rehearse8d.py"),
+                                                   part, "--workdir", os.path.join(self.brewed_dir, "rehearsal"),
+                                                   "--stick", self.stick], self.tree, STEP_S["rehearsal"])
+        if rc != 0:
+            raise self.part_verdict("diverge", W["what_for"]("rehearsal", boot=self.failed_boot(lines)))
+        self.log("brewed rehearsal: every boot ok")
+
+    # -- 6, the disk slot: the clean check again, then tree/'s molt.py --grow disk
+    def regrow_disk(self):
+        """tree/'s molt.py --grow disk in json form, with --max-calls, --identity exactly as
+        given, the live i8042 part from outside tree/ (read-only, for its rehearsal), and its
+        germline tree/germline. Returns the regrown part's path in regrown/."""
+        self.clean_check(2)
+        germline = os.path.join(self.tree, "germline")
+        if os.path.realpath(germline) == os.path.realpath(GERMLINE):
+            raise NoVerdict("the regrow's germline would be the repo's germline/")
+        argv = [sys.executable, os.path.join(self.tree, "broker", "molt.py"), "--grow", "disk",
+                "--model", self.a.model, "--output-format", "json", "--germline", germline,
+                "--workdir-grow", os.path.join(self.tree, "stage8", "out", "grow"),
+                "--stick", self.stick, "--timeout", str(CALL_S),
+                "--max-calls", str(self.max_calls), "--live-part", LIVE_PART]
+        if self.a.backend_cmd:
+            argv += ["--backend-cmd", self.a.backend_cmd]
+        if self.a.identity is not None:
+            argv += ["--identity", self.a.identity]
+        # The grow's timeout is the time left: past it, the budget kills the grow's session.
+        rc, lines = self.step("grow", argv, self.tree, self.deadline - time.time() + 1)
+        return self.regrow_disk_outcome(rc, lines, germline)
+
+    def regrow_disk_outcome(self, rc, lines, germline):
+        """What molt.py --grow disk's exit and lines mean for the witness: the regrown part's
+        path, or a Verdict (unwitnessed), or NoVerdict."""
+        said = [s.strip() for s in lines if s.strip()]
+        last = said_line(said[-1]) if said else "no output"
+        if rc == 3:
+            ref = [s for s in said if s.startswith("grow: refusing to run: ")]
+            raise NoVerdict("the regrow refused to run (exit 3): %s" % (said_line(ref[-1]) if ref else last))
+        if rc in (1, 2):
+            # Exit 1: molt.py's `the generic stays`. Exit 2: molt.py's own no verdict, no candidate
+            # reached its door or bench, nothing recorded at the key. Either is `unwitnessed` only
+            # when every one of the plan's candidates was judged or spent by the frozen documents'
+            # rules (grow_unfinished_disk); otherwise no verdict, and nothing in the record.
+            unfinished = self.grow_unfinished_disk(lines, self.plan["candidates"], rc)
+            if unfinished:
+                raise NoVerdict(unfinished)
+            raise self.part_verdict("unwitnessed", W["what_for"]("beats", n=self.plan["candidates"]))
+        if rc != 0:
+            raise NoVerdict("the regrow gave no verdict (exit %s): %s" % (rc, last))
+        if not any(s == "verdict: beats" for s in said):
+            raise NoVerdict("the regrow exited 0 without its verdict: beats line: %s" % last)
+        found = []
+        for root, _, files in os.walk(germline):
+            if "part.bin" in files:
+                found.append(os.path.join(root, "part.bin"))
+        if len(found) != 1:
+            raise NoVerdict("the regrow said beats and stored %d parts" % len(found))
+        with open(found[0], "rb") as fh:
+            regrown = fh.read()
+        os.makedirs(self.regrown_dir)
+        part = os.path.join(self.regrown_dir, "part.bin")
+        with open(part, "wb") as fh:
+            fh.write(regrown)
+        self.log("regrown build %s, %d bytes, stored at %s, copied into regrown/"
+                 % (parts.sha16(hashlib.sha256(regrown).hexdigest()), len(regrown),
+                    os.path.relpath(found[0], self.run)))
+        return part
+
+    @staticmethod
+    def grow_unfinished_disk(lines, candidates, rc=1):
+        """After molt.py --grow disk exits 1 or 2: None when every one of the plan's candidates
+        was judged or spent, so the regrow spent its candidates without a part that beats
+        (WITNESS.md's ring 8d row 6); else the no-verdict reason, in plain words.
+
+        1. Exit 1: molt.py's own `verdict: the generic stays`, with nothing after it but its
+           finding line, as for i8042. Exit 2: molt.py's own `no verdict: no candidate was
+           judged; the last: ...` line, and its last line `grow: nothing is recorded at the key`.
+           Anything else (a traceback, a cut run) gave no verdict: the reason is its last line.
+        2. It asked for every candidate the plan allows, 1 to `candidates`, each once.
+        3. Each was judged: the door refused it (`candidate <n>: the door refused it: `), or the
+           disk bench measured it (`bench: twin disk, ` or `bench: hp disk, ` while it is the
+           current candidate; a differential, the measures or the rehearsal then spend it); or it
+           was spent before the door, ending `no candidate: ` for a reason
+           JUDGED_DISK_NO_CANDIDATE_RE names. disk.md's "Candidates" (W5): "a candidate that does
+           not assemble on its call is spent"; the body's offsets are the door's rule. Anything
+           else (the backend's, the host's, the box's, the call budget's) judged nothing.
+        4. Exit 2 means molt.py's door and bench judged none: one that did is not molt.py's exit 2,
+           and gives no verdict. So an exit 2 is `unwitnessed` only when every candidate was spent
+           before the door (both did not assemble, say); molt.py's no verdict covers that case
+           too, and the frozen documents settle it (README, item 20)."""
+        said_all = [s.strip() for s in lines if s.strip()]
+        last = said_line(said_all[-1]) if said_all else "no output"
+        if rc == 1:
+            ends = [i for i, s in enumerate(lines) if s == GROW_STAYS]
+            if not ends or not all(s.startswith(GROW_FINDING) for s in lines[ends[-1] + 1:]):
+                return "the regrow gave no verdict (exit 1): %s" % last
+        else:
+            ends = [i for i, s in enumerate(lines) if s.startswith(GROW_NO_VERDICT)]
+            if not ends or said_all[-1] != GROW_NOTHING:
+                return "the regrow gave no verdict (exit %s): %s" % (rc, last)
+            molt_said = said_line(lines[ends[-1]])
+        asked = []
+        judged, spent = set(), set()
+        why = {}
+        current = None
+        for s in lines[:ends[-1]]:
+            if DISK_BENCH_RE.match(s) and current is not None:
+                judged.add(current)                    # the disk bench measured the current candidate
+                continue
+            m = GROW_CAND_RE.match(s)
+            if not m:
+                continue
+            n, said = int(m.group(1)), m.group(2)
+            if said == "asking":
+                asked.append(n)
+                current = n
+            elif said.startswith("the door refused it: "):
+                judged.add(n)
+            elif said.startswith("no candidate: "):
+                if JUDGED_DISK_NO_CANDIDATE_RE.match(said[len("no candidate: "):]):
+                    spent.add(n)
+                else:
+                    why[n] = said_line(said)
+            elif said.startswith("the bench: "):
+                why[n] = said_line(said)
+        head = "the regrow could not finish: " if rc == 1 else "the regrow gave no verdict (exit 2): %s; " % molt_said
+        if rc == 2 and judged:
+            return "%syet its door or bench judged candidate %s" % (head, ", ".join(str(n) for n in sorted(judged)))
+        if asked != list(range(1, candidates + 1)):
+            return "%sit asked for candidates %s, not 1 to %d" % (head, asked or "none", candidates)
+        unjudged = [n for n in asked if n not in judged | spent]
+        if not unjudged:
+            return None
+        return "%s%d of %d candidates not judged: %s" % (
+            head, len(unjudged), len(asked),
+            "; ".join("candidate %d: %s" % (n, why.get(n, "it ended without a judgement")) for n in unjudged))
+
+    # -- 7, the disk slot: the regrown part through the disk bench on both loads
+    def lines_disk(self, part):
+        fr = self.driver_disk("lines-frozen", "frozen", part, os.path.join(self.regrown_dir, "bench-frozen"),
+                              STEP_S["bench-disk"])
+        if not fr["ok"]:
+            raise NoVerdict("the disk bench failed on the regrown part: %s" % fr["why"])
+        if fr["position"] is not None:
+            raise self.part_verdict("diverge", W["what_for"]("lines frozen", byte=fr["position"]))
+        ho = self.driver_disk("lines-held-out", "held", part, os.path.join(self.regrown_dir, "bench-held-out"),
+                              STEP_S["bench-disk"])
+        if not ho["ok"]:
+            raise NoVerdict("the disk bench failed on the regrown part's held-out load: %s" % ho["why"])
+        if ho["position"] is not None:
+            raise self.part_verdict("unwitnessed", W["what_for"]("lines held-out", byte=ho["position"]))
+        self.log("regrown lines: every code, every read and both final images the old driver's on both loads")
+
     def main(self):
         a = self.a
         self.log("")
@@ -661,12 +1121,24 @@ class Run:
                 self.refusals()
                 self.seed_held = (a.held_out_seed if a.held_out_seed is not None
                                   else random.SystemRandom().getrandbits(32))
-                self.log("held-out seed %d, corpus sha256 %s" % (self.seed_held, W["corpus_sha256"](self.seed_held)))
+                if self.slot == "disk":
+                    self.log("held-out seed %d, load sha256 %s" % (self.seed_held, " ".join(
+                        self.dd["held_out_sha256"](self.seed_held, n) for _, n in self.dd["DISKS"])))
+                else:
+                    self.log("held-out seed %d, corpus sha256 %s" % (self.seed_held, W["corpus_sha256"](self.seed_held)))
                 self.log("budget: %d s; the run's folder %s" % (a.budget_s, os.path.relpath(self.run, REPO)))
+                if self.slot == "disk":
+                    self.log("disk: identity %r (%s), the regrow's --max-calls %d, the brewed part %s"
+                             % (self.identity, "a run that could reach the real backend" if self.real else "a stub run",
+                                self.max_calls, os.path.relpath(os.path.abspath(a.brewed), REPO)))
                 self.workspace()
                 self.seed_and_stick()
-                self.brewed_checks()
-                self.lines(self.regrow())
+                if self.slot == "disk":
+                    self.brewed_checks_disk()
+                    self.lines_disk(self.regrow_disk())
+                else:
+                    self.brewed_checks()
+                    self.lines(self.regrow())
                 raise self.part_verdict("agree", None)
             except (NoVerdict, Verdict):
                 raise
@@ -707,21 +1179,34 @@ def next_workdir():
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description="Ring 8c's witness (stage8/WITNESS.md).")
+    ap = argparse.ArgumentParser(description="Ring 8c's witness, and ring 8d's disk slot (stage8/WITNESS.md).")
     ap.add_argument("slot")
     ap.add_argument("--model", required=True)
     ap.add_argument("--tree-tar", default=None)
-    ap.add_argument("--brewed", default=DEFAULTS["brewed"])
-    ap.add_argument("--provenance", default=DEFAULTS["provenance"])
-    ap.add_argument("--chart", default=DEFAULTS["chart"])
+    ap.add_argument("--brewed", default=None, help="default i8042's from history/; the disk's by its key")
+    ap.add_argument("--provenance", default=None, help="default i8042's from history/; the disk's by its key")
+    ap.add_argument("--chart", default=None, help="i8042's only (default ring 8b's HP chart)")
     ap.add_argument("--seed-record", default=os.path.join(STAGE8, "seed-record.md"))
     ap.add_argument("--witness-record", default=os.path.join(STAGE8, "witness-record.md"))
     ap.add_argument("--held-out-seed", type=int, default=None)
     ap.add_argument("--workdir", default=None)
     ap.add_argument("--log", default=os.path.join(OUT, "witness.log"))
     ap.add_argument("--backend-cmd", default=None)     # the regrow's (item 13); the gate's stub
-    ap.add_argument("--budget-s", type=float, default=BUDGET_S)
+    ap.add_argument("--budget-s", type=float, default=None,
+                    help="seconds a run, wall clock (default 3600 for i8042, 5400 for the disk)")
+    ap.add_argument("--max-calls", type=int, default=None,
+                    help="the disk slot's: the regrow's backend calls in all (W5; default disk.md's calls, at most "
+                         "its candidates)")
+    ap.add_argument("--identity", default=None,
+                    help="the disk slot's, as molt.py --grow disk takes it: a stub run's is the twin's; a real run's, "
+                         "disk.md's own, once filled")
     a = ap.parse_args(argv)
+    if a.slot != "disk":                                # i8042's defaults, as ring 8c had them
+        a.brewed = DEFAULTS["brewed"] if a.brewed is None else a.brewed
+        a.provenance = DEFAULTS["provenance"] if a.provenance is None else a.provenance
+        a.chart = DEFAULTS["chart"] if a.chart is None else a.chart
+    if a.budget_s is None:
+        a.budget_s = BUDGET_DISK_S if a.slot == "disk" else BUDGET_S
     if a.workdir is None:
         a.workdir = next_workdir()
     return Run(a).main()
