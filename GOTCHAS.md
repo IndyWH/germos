@@ -123,6 +123,16 @@ test in the twin.
   refusal is proven by a probe with the vendor constant changed on QEMU's
   VGA (ring 7c item 1, item 7). Measure what the stand-in device's BARs
   hold before writing a test that assumes them.
+- **After the ready line, a seed line goes out only in answer.** Ring 8a's
+  frozen judge takes the `S8:` and `molt:` lines out of the serial after
+  `S7: keyboard ready` and wants the rest to equal the typed echo
+  (checkmolt.py:1002-1008; PARTS.md:1645-1647). Its boots send no order and
+  load no disk part. Any other new line is red there, whatever its prefix.
+  Ring 8b kept the `tsc:` line to `germos count` and the restart for this.
+  Ring 8d's first `ahci:` line printed at every boot's health mark and broke
+  ring 8a's test 3; the short gates did not show it. So print only on a boot
+  that read an order line or loaded the disk slot, and run ring 8a's gate
+  whole (the seed's two changes, third run).
 
 ## Interrupts and the i8042
 

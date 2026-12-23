@@ -10264,6 +10264,7 @@ part_loop:
         imul    rcx, rcx, HEALTH_MS
         cmp     rax, rcx
         jb      .turn
+        call    link_line               ; ring 8d: the ahci: line, once, only on a boot that was asked
         cmp     dword [disk_state], ST_SHADOW   ; ring 8d (the owner's word of 15 December 2026):
         jne     .mark                           ; a shadow boot's fingerprints, FP_STEP sectors a
         cmp     dword [fpc_done], 0             ; turn from the mark's time on; the mark waits
@@ -10895,6 +10896,87 @@ health_mark:
         call    s8_line
         ret
 
+; link_line - ring 8d (HANDOVER's note for item 21: sitting 1 records the
+; chosen port's PxCMD, PxSCTL and PxSSTS; review B of the seed's two changes:
+; CAP with them). Decided once a boot, from part_loop at the first turn past
+; the health mark's 60 s, before the mark's own disk work (a shadow boot's
+; fingerprint pass, the mark's notes). It prints only on a boot that was
+; asked something: an order line was read (order_heard; each such line has
+; had its own order: answer) or the disk slot was loaded. A boot sent no
+; order, with no disk part, gets not one new byte, as PARTS.md's "The
+; medians" and ring 8a's frozen check require. One raw line,
+;   ahci: port 0x<pp> cap 0x<CAP> cmd 0x<PxCMD> sctl 0x<PxSCTL> ssts 0x<PxSSTS>
+; (79 bytes with CR LF, 80 with the NUL, in l_buf's 160): the HBA's CAP and
+; the three registers of the port disk_select chose, read one after the
+; other before any is printed, raw and whole (CAP.SALP is bit 26; ALPE and
+; ASP are PxCMD bits 26 and 27; IPM and SPD PxSCTL bits 11:8 and 7:4; DET
+; and IPM PxSSTS bits 3:0 and 11:8). It only reads: nothing is written to
+; the controller, nothing is journaled, nothing goes through the gate, and
+; no part is called. Its own prefix, as ring 7c's i8042: lines: no S7: or
+; S8: count moves. Clobbers RAX, RCX, RDX, RSI, RDI; preserves the rest.
+link_line:
+        cmp     dword [link_said], 0
+        jne     .ret
+        mov     dword [link_said], 1
+        cmp     dword [order_heard], 0
+        jne     .say
+        cmp     dword [disk_state], 0
+        je      .ret
+.say:
+        push    rbx
+        push    r8
+        push    r9
+        push    r10
+        push    r11
+        mov     r11, [ahci_abar]
+        mov     ebx, [r11 + HBA_CAP]
+        mov     r11, [ahci_port_regs]
+        mov     r8d, [r11 + PX_CMD]
+        mov     r9d, [r11 + PXSCTL_REG]
+        mov     r10d, [r11 + PX_SSTS]
+        lea     rdi, [l_buf]
+        lea     rsi, [msg_link_port]
+        call    str_copy
+        mov     eax, [ahci_port]
+        mov     ecx, 2
+        call    put_hex_n
+        lea     rsi, [msg_link_cap]
+        call    str_copy
+        mov     eax, ebx
+        mov     ecx, 8
+        call    put_hex_n
+        lea     rsi, [msg_link_cmd]
+        call    str_copy
+        mov     eax, r8d
+        mov     ecx, 8
+        call    put_hex_n
+        lea     rsi, [msg_link_sctl]
+        call    str_copy
+        mov     eax, r9d
+        mov     ecx, 8
+        call    put_hex_n
+        lea     rsi, [msg_link_ssts]
+        call    str_copy
+        mov     eax, r10d
+        mov     ecx, 8
+        call    put_hex_n
+        mov     word [rdi], 0x0A0D
+        mov     byte [rdi + 2], 0
+        lea     rsi, [l_buf]
+        call    serial_raw_puts
+        pop     r11
+        pop     r10
+        pop     r9
+        pop     r8
+        pop     rbx
+.ret:   ret
+
+msg_link_port:          db 'ahci: port 0x', 0
+msg_link_cap:           db ' cap 0x', 0
+msg_link_cmd:           db ' cmd 0x', 0
+msg_link_sctl:          db ' sctl 0x', 0
+msg_link_ssts:          db ' ssts 0x', 0
+
 ; molt_discard_point - inside finish_line's cli, just after ring 7d's drop:
 ; in shadow, the discard's point is the next raw sequence number (PARTS.md,
 ; "The discard after a request"). Preserves every register.
@@ -11017,6 +11099,7 @@ order_poll:
         mov     ecx, [order_len]
         test    ecx, ecx
         jz      .ret                    ; the LF of a CR LF
+        mov     dword [order_heard], 1  ; ring 8d: this boot was asked something (link_line)
         mov     dword [order_len], 0
         cmp     dword [order_over], 0
         mov     dword [order_over], 0
@@ -11265,6 +11348,12 @@ order_spin:
 ; order_do_reset - the count note, the disk's cache flushed, the TCO halted
 ; so that the firmware's boot leans on nothing, then the reset register, and
 ; two fallbacks. Returns only with "order: reset failed" said.
+; Ring 8d: a finding made while the count notes are written (a live part's
+; write read back wrong, or the checks after its turn) is journaled before
+; the flush, as the fingerprints' are before the counts; no main loop turn
+; comes after a restart to do it. disk_journal does nothing when no finding
+; is pending, and its own two notes go by the old driver (the finding
+; cleared disk_active), so it cannot make another.
 order_do_reset:
         mov     dword [restart_pending], 0
         cmp     dword [disk_state], 0   ; ring 8d: the fingerprints first, with their findings
@@ -11277,6 +11366,7 @@ order_do_reset:
         je      .flush
         call    count_point
         call    tsc_line
+        call    disk_journal            ; ring 8d: a finding in the count notes' own writes
 .flush:
         mov     eax, GATE_FLUSH         ; ring 8d: through the gate, on the old driver's turn
         xor     ebx, ebx
@@ -13203,6 +13293,8 @@ sw_chunk:       resd    1               ; the sweep's next chunk
 sw_ended:       resd    1               ; the sweep ended, whole or stopped, and its line is out:
                                         ; 1 on the turn it ended, 2 from the next (part_loop)
 hold_pending:   resd    1               ; germos tco hold: its 45 s run
+link_said:      resd    1               ; the ahci: line is decided (link_line)
+order_heard:    resd    1               ; an order line was read this boot (order_poll)
         alignb  8
 sw_old_tsc:     resq    1               ; the sweep's two sides, port start-ups included
 sw_part_tsc:    resq    1
