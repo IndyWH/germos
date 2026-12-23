@@ -41,8 +41,12 @@ the broker's record and checked (the plan's form, cpu 000306a9, not the LPC
 bridge's 8086:1e47:04) with the boot's disk line, "S7: disk port 0 488397168
 notes 2048 home 34816"; the health mark; germos disk reset, sent once, its
 time recorded and L and M derived from it for the owner to copy; germos tco
-hold; the owner pulls the stick and types pulled; germos restart; the owner
-powers the HP off at the firmware's screen.
+hold; the owner pulls the stick and types pulled; germos restart; the day
+stays until 5 s after the restart's count line (an "order: reset failed"
+then is told); the owner powers the HP off at the firmware's screen. Before
+its end it says what the seed's "ahci:" link line read at the health mark:
+as expected (nothing to do), not as expected, or not there (in both, sitting
+2 waits for the orchestrator). It is never a stop: no disk part is loaded.
 
 Sitting 2: the fetch boot, three shadow boots (each with its sweep line), the
 take on the owner's word through the take gate, three live boots, and the
@@ -53,22 +57,28 @@ in for it).
 The silence limit L, 10 s: on a boot where the disk part is loaded, from its
 "S8: part disk" line to the next "order: restart", polls go every 2 s and any
 "order:" answer resets the clock; L seconds with no answer is a stop. An
-order with no answer is asked again after 3 s. The restart limit R, 13.6 s
-(item 21b): on such a boot, after "order: restart", the restart's "molt:
-disk count" line, which follows the disk part's last write, must come within
-R and before any "S7: alive". Every stop after the first byte from the HP
-begins with one line, "Remove the GermOS stick now. Do not restart GermOS.
-Power the HP off, boot the live USB and run hp-copy.sh --closing first.",
-printed before anything else is said, waited for or cleaned up, whatever the
-cause: a line from the HP, silence, a closed serial line, a service that
-died, the take gate, Ctrl-C, or an error in this program. At "S7: alive" the
-next line is "The HP has already started again. Power it off now." On a
-port a bell then rings every second until Enter. Nothing is sent after it.
-Before the first byte from the HP and before any order, a failure is a
-refusal to start, in its own words. The chart, the broker and the relay
+order with no answer, or a garbled "order: count", is asked again after
+3 s. The restart limit R, 12.4 s (item 21c): on such a boot, after "order:
+restart", the restart's "molt: disk count" line, which follows the disk
+part's last write, must come within R and before any "S7: alive". The boot
+limit, 60 s (item 21c): in sitting 2, from that count line (or from "order:
+restart" on a boot with no disk part) to the next boot's first line that
+shows the disk part's state ("S8: part disk" or "molt: boot"). Every stop
+after the first byte from the HP begins with one line, set apart by blank
+lines, "Remove the GermOS stick now. Do not restart GermOS. Power the HP
+off, boot the live USB and run hp-copy.sh --closing first.", printed before
+anything else is said, waited for or cleaned up, whatever the cause: a line
+from the HP, silence, a closed serial line, a service that died, the take
+gate, Ctrl-C, or an error in this program; a second signal is held until
+the stop's lines are out. At "S7: alive" the next line is "The HP has
+already started again. Power it off now." On a port a bell then rings every
+second until Enter, the program goes on reading the HP, and at every later
+"S7: alive" it says that line again and rings again. Nothing is sent after
+the stop. Before the first byte from the HP and before any order, a failure
+is a refusal to start, in its own words. The chart, the broker and the relay
 ignore Ctrl-C, Ctrl-\\ and Ctrl-Z and are ended by this program at its end;
-Ctrl-\\ is taken as Ctrl-C, Ctrl-Z is ignored, and Ctrl-S cannot freeze the
-terminal while the day runs.
+Ctrl-\\ is taken as Ctrl-C, Ctrl-Z is ignored, Ctrl-D on a terminal is
+ignored, and Ctrl-S cannot freeze the terminal while the day runs.
 
     python3 stage8/hp-day.py <pseudo-terminal> --slot disk --sitting 1|2 --rehearsal PORT
 
@@ -564,7 +574,15 @@ DISK_POLL_S = 2.0       # a poll every 2 s on the disk slot (the owner's word M1
 SILENCE_S = 10.0        # L: three times the longest legitimate gap between answers, at least 10 s (item 3, M1)
 ASK_AGAIN_S = 3.0       # an order with no answer is asked again after 3 s (item 21b, ruling 5)
 ANSWER_TOTAL_S = 30.0   # and the day stops after 30 s with none, ring 8c's three tries of 10 s; L comes first where it applies
-RESTART_LIMIT_S = 13.6  # R: from "order: restart" to the restart's "molt: disk count" line (item 21b, ruling 1)
+RESTART_LIMIT_S = 12.4  # R: from "order: restart" to the restart's "molt: disk count" line (item 21c, ruling 6):
+                        # at least 1.5 x the HP's reckoned 7.2 s and 2 x the twin's longest, and 28.4 - 1 - R >= 15
+BOOT_LIMIT_S = 60.0     # the boot limit (item 21c, ruling 2): the restart's count line (or the order) to the next
+                        # boot's first line showing the disk part's state; the HP's normal is about 14 s
+SETTLE_S = 5.0          # sitting 1 stays this long after the restart's last expected line (item 21c, ruling 7)
+STATE_RE = re.compile(r"S8: part %s |molt: boot " % "disk")     # a boot's line that shows the disk part's state
+AHCI_RE = re.compile(r"ahci: port 0x([0-9a-f]{2}) cap 0x([0-9a-f]{8}) cmd 0x([0-9a-f]{8}) sctl 0x([0-9a-f]{8}) "
+                     r"ssts 0x([0-9a-f]{8})")                    # the seed's link line, found anywhere in a line
+COUNT_RE = re.compile(r"order: count (\d+) (\d+) (\d+)")       # anything else is a garbled count: a lost answer
 RESET_ANSWER_S = 30.0   # germos disk reset's answer: its own bounded waits are under about 8 s
 HOLD_ANSWER_S = 75.0    # germos tco hold answers after its 45 s
 RECORD_WAIT_S = 10.0    # the broker's record line after the refused fetch
@@ -583,6 +601,7 @@ STOP_WORDS = "Remove the GermOS stick now"
 STOP_LINE = ("Remove the GermOS stick now. Do not restart GermOS. Power the HP off, boot the live USB and run "
              "hp-copy.sh --closing first.")
 ALIVE_LINE = "The HP has already started again. Power it off now."
+BELL_LINE = "When the HP is off, press Enter here to stop the bell."
 AFTER_LINE = ("Only after the closing check passes, and with the orchestrator: the disk part can be set aside by "
               "holding Esc at power-on, or with ! molt undo.")
 AFTER_LINE_1 = "Then tell the orchestrator. HP-8d.md says what an early stop in sitting 1 means for the next boot."
@@ -670,11 +689,24 @@ class DiskDay(Day):
         self.restarting = True          # the power-on boot is expected; afterwards only an ordered restart
         self.restart_at = self.restart_by = None   # the restart limit: order: restart, and its deadline
         self.restart_times = []         # order: restart to the restart's molt: disk count line, each boot
+        self.boot_by = None             # the boot limit's deadline (item 21c, ruling 2), and what it runs from
+        self.boot_from = None
+        self.restart_t = None           # the last order: restart, and the count lines seen after it, by slot
+        self.count_seen = {}
+        self.reset_failed = False       # order: reset failed since the last order: restart: the owner is waited for
+        self.s1_alive = False           # sitting 1: GermOS started again after its restart (the stick still in)
+        self.ahci = None                # the seed's link line, (port, cap, cmd, sctl, ssts)
+        self.word_resent = False        # a molt word was sent again: its answer and its line both lost
+        self.stopping = False           # a stop (or a refusal) is being said: signals are held, not raised
+        self.held = []
+        self.said_stop = self.said_refusal = False
         self.names = []
         self.stdin_q = queue.Queue()
         self.stdin_closed = False
         self.out_lock = threading.Lock()
         self.bell_off = threading.Event()
+        self.bell_lock = threading.Lock()
+        self.bell_th = None
         self.key = "Ctrl-C"
         if args.rehearsal is not None:
             self.chart_port, self.broker_port, self.relay_port = args.rehearsal, args.rehearsal + 1, args.rehearsal + 2
@@ -709,6 +741,14 @@ class DiskDay(Day):
         except (OSError, ValueError):
             pass
 
+    def blank(self):
+        """A blank line on the owner's screen, which sets a line apart; the log is not given it."""
+        try:
+            with self.out_lock:
+                print("", flush=True)
+        except (OSError, ValueError):
+            pass
+
     def stop(self, why, after=(), alive=False):
         raise DiskStop(why, after, alive)
 
@@ -718,6 +758,7 @@ class DiskDay(Day):
         self.disk_line = None
         self.sweep = None
         self.ready_t = self.sweep_t = None
+        self.slots = set()              # the slots this boot loaded: their count lines are due at a restart
 
     def send(self, text):
         if self.halted:
@@ -755,9 +796,15 @@ class DiskDay(Day):
             self.stop("the HP said: " + line[line.index("ERR:"):])
         if STOP_WORDS in line:
             self.stop("the HP said: " + line.strip())
+        m = AHCI_RE.search(line)                # anywhere in a line: it can land after half-typed text
+        if m:
+            self.ahci = m.groups()
+            return
         marks = list(MARK.finditer(line))
         if marks:
             line = line[marks[-1].start():]
+        if self.boot_by is not None and not self.restarting and STATE_RE.match(line):
+            self.boot_by = None                 # the next boot shows the disk part's state: the boot limit ends
         if line == "S7: alive":
             if self.restart_by is not None:
                 self.stop("the HP started again %.1f s after the restart order, before its 'molt: disk count' line, "
@@ -765,6 +812,10 @@ class DiskDay(Day):
             if not self.restarting:
                 self.stop("the HP restarted by itself, with no restart order from this program: a watchdog reset, "
                           "a crash or a power cut", alive=True)
+            if self.sitting == 1 and self.restart_t is not None and not self.s1_alive:
+                self.s1_alive = True
+                self.say("GermOS has started again: the GermOS stick is still in the HP.")
+                self.say("Power the HP off with its button now. Then take the stick out.")
             self.restarting = False
             self.armed = False
             self.new_boot()
@@ -784,15 +835,28 @@ class DiskDay(Day):
             self.sweep_t = t
         elif line.startswith("molt: ") and (" disagree " in line + " " or " demoted " in line):
             self.stop("the HP found a fault in a part: " + line)
-        elif line.startswith("molt: %s count " % DISK):
-            if self.restart_by is not None:         # the restart's count note: the disk part has written its last
+        elif re.match(r"molt: (%s|%s) count " % (SLOT, DISK), line):
+            slot = line.split()[1]
+            if self.restart_t is not None and self.restarting:
+                self.count_seen.setdefault(slot, t)     # a restart's count note (sitting 1 waits for them)
+            if slot == DISK and self.restart_by is not None:   # the restart's count note: the part's last write
                 self.restart_times.append(round(t - self.restart_at, 3))
                 self.restart_by = None
+                if self.sitting == 2 and not self.reset_failed:
+                    self.boot_by, self.boot_from = t + BOOT_LIMIT_S, "the restart's 'molt: disk count' line"
         elif line == "order: reset failed":
             self.last_answer = t
-            self.say("The restart did not take. Please press the HP's power button, once, to power it off, and once more to power it on.")
-        elif line.startswith("order: count "):
-            k, p, d = (int(x) for x in line.split()[2:5])
+            self.reset_failed = True
+            self.boot_by = None         # the owner is waited for now: no limit
+            if self.sitting == 1:
+                self.say("The restart did not take. Power the HP off with its button now, and leave it off.")
+            else:
+                self.say("The restart did not take. Please press the HP's power button, once, to power it off, and once more to power it on.")
+        elif line.startswith("order: count"):
+            m = COUNT_RE.fullmatch(line)
+            if m is None:
+                return                  # garbled: a lost answer, asked again under the same limits
+            k, p, d = (int(x) for x in m.groups())
             self.count = (k, p, d)
             self.answer = "count"
             self.last_answer = t
@@ -804,11 +868,15 @@ class DiskDay(Day):
             if self.answer == "restart":
                 self.restarting = True
                 self.armed = False      # L does not apply from order: restart to S7: alive; the restart limit does
+                self.restart_t, self.count_seen, self.reset_failed = t, {}, False
                 if self.disk_part is not None and self.restart_by is None:
                     self.restart_at, self.restart_by = t, t + RESTART_LIMIT_S
+                elif self.disk_part is None and self.sitting == 2:
+                    self.boot_by, self.boot_from = t + BOOT_LIMIT_S, "'order: restart' (no disk part on that boot)"
         else:
             m = re.fullmatch(r"S8: part (%s|%s) (shadow|live) ([0-9a-f]{16})" % (SLOT, DISK), line)
             if m:
+                self.slots.add(m.group(1))
                 if m.group(1) == SLOT:
                     self.part = (m.group(2), m.group(3))
                 else:
@@ -837,6 +905,10 @@ class DiskDay(Day):
                 self.stop("the HP did not finish its restart: no 'molt: disk count' line within %.1f s of 'order: "
                           "restart', the restart limit, while its disk part could still write: it may be hung, and a "
                           "watchdog restart may follow" % RESTART_LIMIT_S)
+            if self.boot_by is not None and now > self.boot_by:
+                self.stop("the HP's next boot did not show its disk part's state within %.0f s of %s, the boot "
+                          "limit: the serial adapter may have dropped out, or the boot may be hung, and the disk part "
+                          "may be running unwatched" % (BOOT_LIMIT_S, self.boot_from))
         for name, p in zip(self.names, self.services):
             if p.poll() is not None:
                 self.stop("the %s stopped (exit %s)" % (name, p.returncode))
@@ -857,10 +929,14 @@ class DiskDay(Day):
             self.handle(*item)
 
     def until(self, cond, what):
+        """A wait for a boot. Its reminders are for the waits with no limit (the power-on, the owner's power
+        button after order: reset failed); while the restart limit or the boot limit runs, the limit speaks."""
         start = last = mono()
         while not cond():
             self.pump(0.2)
-            if mono() - last > BOOT_REMIND_S:
+            if self.restart_by is not None or self.boot_by is not None:
+                last = mono()
+            elif mono() - last > BOOT_REMIND_S:
                 self.say("Still waiting for %s: %.0f s so far. It usually takes under a minute." % (what, mono() - start))
                 self.say("If the HP's screen has shown nothing new for 3 minutes, tell the orchestrator.")
                 last = mono()
@@ -890,6 +966,7 @@ class DiskDay(Day):
                     probing = False
                     if before is not None:
                         before()
+                    self.word_resent = True     # the count came back alone and the word's line was not seen
                     self.send(text)
                     last = mono()
                 else:
@@ -921,13 +998,22 @@ class DiskDay(Day):
         while mono() < end:
             self.poll(index)
 
-    def poll_until(self, cond, index=None):
+    def poll_until(self, cond, index=None, what=None, usual=None):
+        """Polls until cond(). With what, every 60 s: what is still awaited, and that nothing is needed: the
+        HP answers meanwhile, and L stops the day if it falls silent while its disk part can act."""
+        start = last = mono()
         while not cond():
             self.poll(index)
+            if what is not None and mono() - last >= BOOT_REMIND_S:
+                since = mono() - (self.ready_t or start)
+                self.say("Still waiting for %s: %.0f s since the keyboard ready line. %s" % (what, since, usual))
+                self.say("Nothing is needed from you: the HP still answers every %.0f s." % DISK_POLL_S)
+                last = mono()
 
     def word(self, text, before=None, index=None, effect=None):
         """A molt order: retried while the guest is busy or the line was garbled, polling meanwhile;
         before() runs just before every send, re-sends included; effect() shows the word already took."""
+        self.word_resent = False
         while True:
             a = self.ask(text, before, word=True, effect=effect)
             if a == "done":
@@ -968,7 +1054,8 @@ class DiskDay(Day):
             self.say("Waiting for the health mark, %.0f s after the keyboard ready line: about %.0f s more."
                      % (HEALTH_MARK_S, max(left, 0)))
             self.say(doing)
-            self.poll_until(lambda: self.healthy, index)
+            self.poll_until(lambda: self.healthy, index, "the health mark",
+                            "It usually comes %.0f s after it." % HEALTH_MARK_S)
 
     def live_dwell(self, n, index, last):
         """Polls until 150 s from this boot's keyboard ready line, saying every 30 s how long is left."""
@@ -983,15 +1070,35 @@ class DiskDay(Day):
 
     # -- the owner's words, read beside the polls
     def stdin_reader(self):
+        """The owner's lines, read from the descriptor. An empty read on a terminal that is still open is a
+        Ctrl-D: ignored, and the reader goes on (item 21c, ruling 5). A closed terminal (its settings no longer
+        read) or the end of a pipe is the end of input."""
+        try:
+            fd = sys.stdin.fileno()
+            is_tty = os.isatty(fd)
+        except (OSError, ValueError, AttributeError):
+            self.stdin_q.put(None)
+            return
+        buf = b""
         while True:
             try:
-                line = sys.stdin.readline()
-            except (OSError, ValueError):
-                line = ""
-            if not line:
+                data = os.read(fd, 4096)
+            except InterruptedError:
+                continue
+            except OSError:
+                data = b""
+            if not data:
+                if is_tty and _tty_open(fd):
+                    time.sleep(0.05)
+                    continue
+                if buf.strip():
+                    self.stdin_q.put(buf.decode("utf-8", "replace").strip())
                 self.stdin_q.put(None)
                 return
-            self.stdin_q.put(line.strip())
+            buf += data
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                self.stdin_q.put(raw.decode("utf-8", "replace").strip())
 
     def drain_words(self):
         """Words typed before the question are not its answer."""
@@ -1086,6 +1193,7 @@ class DiskDay(Day):
         self.say("The HP asked as %s. That is this machine's identity." % ident)
         self.say("It goes into plans/parts/disk.md before the grow.")
         self.wait_health(None, "Nothing is needed from you.")
+        link = self.ahci                # the seed prints its link line just before the health mark's own lines
         self.say("Sending germos disk reset, once: a flush, then a reset of the disk's port.")
         self.say("Do not type on the HP. The answer usually comes within a second.")
         a = self.ask("germos disk reset", total=RESET_ANSWER_S, once=True)
@@ -1104,7 +1212,7 @@ class DiskDay(Day):
         self.drain_words()
         self.say("Pull the GermOS stick out of the HP now.")
         self.say("Then type the word pulled here and press Enter.")
-        self.wait_word("pulled", polling=False)
+        self.wait_word("pulled")
         self.restart()
         gap, L, M = margins(self.reset_ms)
         self.say("For sitting 2, from the disk reset's %d ms: L = %.1f s and M = %.1f s." % (self.reset_ms, L, M))
@@ -1114,10 +1222,53 @@ class DiskDay(Day):
             self.say("That L is above this program's %.0f s. Tell the orchestrator before sitting 2." % SILENCE_S)
         if M < M_FLOOR_S:
             self.say("That M is under %.0f s, item 3's stop. Tell the orchestrator before sitting 2." % M_FLOOR_S)
-        self.say("The HP now restarts with no GermOS stick.")
-        self.say("When the firmware's screen shows, power the HP off with its button.")
+        late = self.settle()
+        if self.s1_alive or self.reset_failed:
+            pass                        # what to do was said at the line itself
+        elif late:
+            self.say("The HP did not finish its restart within %.1f s: its count note's line did not come." % RESTART_LIMIT_S)
+            self.say("The GermOS stick is out, so nothing can start from it. Power the HP off with its button now.")
+        else:
+            self.say("The HP has restarted with no GermOS stick.")
+            self.say("When the firmware's screen shows, power the HP off with its button.")
+        for line in self.link_verdict(link):
+            self.say(line)
         self.say("Sitting 1 is done.")
         self.say("Next: the identity %s goes into plans/parts/disk.md before the grow." % ident)
+
+    def settle(self):
+        """Sitting 1 after order: restart (item 21c, ruling 7): the restart's count lines, one for each slot
+        this boot loaded (the last expected line; order: restart itself when none is due), within R; then
+        5 s more, so that an order: reset failed is heard and told. True if a count line did not come."""
+        self.say("Waiting a few seconds for the HP to finish its restart. Nothing is needed from you.")
+        due, late = sorted(self.slots), False
+        last = self.restart_t if self.restart_t is not None else mono()
+        while not self.s1_alive and not self.reset_failed:
+            seen = [self.count_seen.get(s) for s in due]
+            if all(x is not None for x in seen):
+                last = max([last] + seen)
+                break
+            if mono() > last + RESTART_LIMIT_S:
+                late, last = True, mono()
+                break
+            self.pump(0.1)
+        end = max(last, self.restart_t or last) + SETTLE_S
+        while mono() < end:
+            self.pump(min(0.1, max(end - mono(), 0.0)))
+        return late
+
+    def link_verdict(self, link):
+        """Sitting 1's word on the seed's ahci: line, as it stood at the health mark (item 21c, ruling 10;
+        loader.asm:5207-5218). Never a stop: no disk part is loaded."""
+        if link is None:
+            return ["The disk's link line (ahci:) did not come by the health mark.",
+                    "Sitting 2 must not start before the orchestrator has read this sitting's log."]
+        port, cap, cmd, sctl, ssts = link
+        said = "port 0x%s, ssts 0x%s, sctl 0x%s" % (port, ssts, sctl)
+        if ssts[-1] == "3" and ssts[-3] in "126" and sctl[-1] == "0":
+            return ["The disk's link reads as expected (%s). Nothing to do." % said]
+        return ["The disk's link does not read as expected (%s)." % said,
+                "Sitting 2 must not start before the orchestrator has read it."]
 
     # -- sitting 2
     def sitting2(self):
@@ -1137,6 +1288,8 @@ class DiskDay(Day):
         if self.installed != expect:
             self.stop("the fetch did not install the disk part: installed %r, wanted %s" % (self.installed, expect))
         self.say("Boot 1: installed in shadow, %s, threshold %d boots, %d sweeps, %d reads." % ((expect,) + self.th))
+        # The seed takes a restart only after the health mark on a boot that loaded a part (i8042 here).
+        self.wait_health(None, "Nothing is needed from you.")
         self.restart()
 
         for i in range(1, SHADOW_BOOTS + 1):
@@ -1148,7 +1301,8 @@ class DiskDay(Day):
             self.say("Please launch the calculator once on this boot.")
             if self.sweep is None:
                 self.say("Waiting for the sweep line: usually 15 to 31 s after the keyboard ready line.")
-            self.poll_until(lambda: self.sweep is not None, i)
+            self.poll_until(lambda: self.sweep is not None, i, "the sweep line",
+                            "It usually comes 15 to 31 s after it.")
             took = self.sweep_t - self.ready_t if self.sweep_t and self.ready_t else None
             self.say("Boot %d: %s%s." % (n, self.sweep, "" if took is None else ", %.1f s after the keyboard ready line" % took))
             if i == 1:
@@ -1181,6 +1335,11 @@ class DiskDay(Day):
                 self.pump(2.0)
                 if self.taken == expect:
                     break
+                if self.word_resent:
+                    # The take was sent again because its answer and its line were both lost: the first may have
+                    # taken, and the seed refuses a second take on its console alone ("already live").
+                    self.stop("the take was sent again after its answer and its 'molt: disk live' line were both "
+                              "lost, and no such line came: whether the disk part is live cannot be told from here")
                 self.say("The HP refused the take. The counts are checked again.")
             elif told is None or mono() - told > 30:
                 self.say("Boot 4: waiting for the counts: %d of %d sweeps and %d of %d reads so far."
@@ -1412,74 +1571,145 @@ class DiskDay(Day):
                 self.say(line)
 
     def refused(self, exc):
+        self.said_refusal = True
         self.refusal_lines(["Why: %s." % self.reason(exc)])
         self.trace(exc)
 
     def bell(self):
-        while not self.bell_off.is_set():
+        while True:
+            with self.bell_lock:
+                if self.bell_off.is_set():
+                    self.bell_th = None
+                    return
             try:
                 with self.out_lock:
                     sys.stdout.write("\a")
                     sys.stdout.flush()
             except (OSError, ValueError):
+                with self.bell_lock:
+                    self.bell_th = None
                 return
             self.bell_off.wait(BELL_S)
 
+    def ring(self):
+        """The bell, every second until Enter: started, or started again after Enter had stopped it."""
+        with self.bell_lock:
+            self.bell_off.clear()
+            if self.bell_th is None:
+                self.bell_th = threading.Thread(target=self.bell, daemon=True)
+                self.bell_th.start()
+
     def stopped(self, exc):
-        """The stop: its one line before anything else, at S7: alive the power-off line next, the bell from
-        then on (a real port), then why and what comes after. A signal meanwhile is held until the lines
-        are out; the signals held are returned."""
-        held, old = [], {}
-        for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
+        """The stop: its one line before anything else, set apart by blank lines; at S7: alive the power-off
+        line next; the bell from then on (a real port); then why and what comes after. self.stopping is set
+        before this runs, so a signal meanwhile is held (main_disk's handler), never raised."""
+        self.halted = True
+        self.blank()
+        self.say(STOP_LINE)
+        self.said_stop = True
+        self.blank()
+        if not self.a.twin and not isinstance(exc, Ended):
+            self.drain_words()
+            if not self.stdin_closed:
+                self.ring()
+        if getattr(exc, "alive", False):
+            self.say(ALIVE_LINE)
+            self.blank()
+        self.say("Why the day stopped: %s." % self.reason(exc))
+        for line in getattr(exc, "after", ()):
+            if line:
+                self.say(line)
+        self.say(AFTER_LINE_1 if self.sitting == 1 else AFTER_LINE)
+        self.trace(exc)
+
+    def stop_now(self, exc):
+        """The first act of every end but the planned one: the stop's lines (or, before the first byte from
+        the HP and before any order, the refusal's). Signals are held from its first statement on; one that
+        came before it is caught here and the lines are said all the same."""
+        for _ in range(8):
             try:
-                old[sig] = signal.signal(sig, lambda s, _f: held.append(s))
-            except (ValueError, OSError):
-                pass
-        try:
-            self.halted = True
-            self.say(STOP_LINE)
-            if getattr(exc, "alive", False):
-                self.say(ALIVE_LINE)
-            if not self.a.twin and not isinstance(exc, Ended):
-                self.drain_words()
-                if not self.stdin_closed:
-                    threading.Thread(target=self.bell, daemon=True).start()
-            self.say("Why the day stopped: %s." % self.reason(exc))
-            for line in getattr(exc, "after", ()):
-                if line:
-                    self.say(line)
-            self.say(AFTER_LINE_1 if self.sitting == 1 else AFTER_LINE)
-            self.trace(exc)
-        finally:
-            for sig, h in old.items():
-                try:
-                    signal.signal(sig, h)
-                except (ValueError, OSError):
-                    pass
-        return held
+                self.stopping = True
+                if self.said_stop or self.said_refusal:
+                    return None
+                if not self.heard and not self.sent:
+                    self.refused(exc)
+                    return "refused"
+                self.stopped(exc)
+                return "stopped"
+            except BaseException:       # a signal that came before self.stopping was set
+                continue
+        return None
+
+    def end(self, exc):
+        """Every end but the planned one: the stop's lines first. True when, on a port, the wait after the
+        stop follows (main_disk runs it outside its except clause, where Ctrl-C ends the program again)."""
+        kind = self.stop_now(exc)
+        if kind != "stopped" or self.a.twin or isinstance(exc, Ended) or self.held:
+            return False
+        if self.stdin_closed:
+            self.say("The terminal is closed, so the bell cannot be stopped. This program ends now, and its services.")
+            return False
+        self.say("Nothing more will be sent to the HP.")
+        self.say(BELL_LINE)
+        return True
+
+    def alive_in(self, line):
+        marks = list(MARK.finditer(line))
+        return (line[marks[-1].start():] if marks else line) == "S7: alive"
 
     def after_stop(self):
-        """A real port, after a stop: the bell until Enter, then the chart keeps recording until Ctrl-C."""
+        """A real port, after a stop (item 21c, ruling 1): the HP is still read until the program ends, and
+        nothing is sent. At every S7: alive the power-off line, set apart by blank lines, and the bell again,
+        even if Enter had stopped it. Enter stops the bell; Ctrl-C ends the program; a closed terminal too."""
+        told_closed = False
+        self.stopping = False           # from here Ctrl-C ends the program
+        if self.held:
+            return
         try:
-            self.say("Nothing more will be sent to the HP.")
-            self.say("Press Enter here to stop the bell.")
-            while not self.bell_off.is_set():
-                try:
-                    self.stdin_q.get(timeout=0.5)
-                except queue.Empty:
-                    continue
-                self.bell_off.set()
-            self.say("The bell is off. The chart is still recording everything the HP says.")
-            self.say("Tell the orchestrator to read the log, %s." % os.path.relpath(self.log_path, REPO))
-            self.say("Press Ctrl-C here when the orchestrator says, to end this program and its services.")
             while True:
-                time.sleep(1)
+                try:
+                    w = self.stdin_q.get(timeout=0.1)
+                except queue.Empty:
+                    w = ""
+                else:
+                    if w is None:
+                        self.stdin_closed = True
+                        self.bell_off.set()
+                        self.say("The terminal closed. This program ends now, and its services.")
+                        return
+                    if not self.bell_off.is_set():
+                        self.bell_off.set()
+                        self.say("The bell is off. The chart is still recording everything the HP says.")
+                        self.say("Tell the orchestrator to read the log, %s." % os.path.relpath(self.log_path, REPO))
+                        self.say("Press Ctrl-C here when the orchestrator says, to end this program and its services.")
+                while True:
+                    try:
+                        item = self.q.get_nowait()
+                    except queue.Empty:
+                        break
+                    if item is None:
+                        if not told_closed:
+                            told_closed = True
+                            self.say("The serial line closed: this program no longer hears the HP.")
+                        continue
+                    if self.alive_in(item[1]):
+                        self.blank()
+                        self.say(ALIVE_LINE)
+                        self.blank()
+                        self.ring()
+                        self.say(BELL_LINE)
         except BaseException:
             pass
 
 
-def _ended(signum, _frame):
-    raise Ended(signal.Signals(signum).name)
+def _tty_open(fd):
+    """True while fd is a terminal whose settings still read: a hung-up terminal answers EIO."""
+    try:
+        import termios
+        termios.tcgetattr(fd)
+        return True
+    except Exception:
+        return False
 
 
 def _ixon_off():
@@ -1544,51 +1774,61 @@ def main_disk(args, default_record):
         args.log = os.path.join(OUT, "hp-8d-sitting%d.log" % args.sitting)
     day = DiskDay(args)
 
-    def quit_key(_signum, _frame):
-        day.key = "Ctrl-\\"
-        raise KeyboardInterrupt
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _ended)
-    signal.signal(signal.SIGQUIT, quit_key)
+    def on_signal(signum, _frame):
+        """Ctrl-C, Ctrl-\\, SIGTERM and SIGHUP. While a stop (or a refusal) is being said, or its exception
+        is being handled on the way there, a signal is held and acted on once the lines are out (item 21c,
+        ruling 9): the stop line cannot be lost, nor its reason. The first one marks the stop begun."""
+        if day.stopping or isinstance(sys.exc_info()[1], (Stop, KeyboardInterrupt, Ended)):
+            day.stopping = True
+            day.held.append(signum)
+            return
+        day.stopping = True
+        if signum == signal.SIGQUIT:
+            day.key = "Ctrl-\\"
+        if signum in (signal.SIGINT, signal.SIGQUIT):
+            raise KeyboardInterrupt
+        raise Ended(signal.Signals(signum).name)
+    for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
     signal.signal(signal.SIGTSTP, signal.SIG_IGN)
     saved = _ixon_off()
     try:
+        wait = False
         try:
-            ready = day.preflight()
-        except BlockError as why:
-            day.refusal_lines(["WITNESS.md's block does not run (%s)." % why], plain=True)
-            return 1
-        if not ready:
-            return 1
-        try:
-            day.start_services()
-            day.say("The day has started: sitting %d of the disk slot." % args.sitting)
-            day.say("This program sends every order to the HP. Log: %s" % os.path.relpath(args.log, REPO))
-            if args.sitting == 1:
-                day.sitting1()
-            else:
-                day.sitting2()
-                day.finish_disk()
-            return 0
-        except BaseException as exc:            # every end but the planned one
-            if not day.heard and not day.sent:
-                day.refused(exc)                # nothing has come from the HP, and nothing has gone to it
+            try:
+                ready = day.preflight()
+            except BlockError as why:
+                day.refusal_lines(["WITNESS.md's block does not run (%s)." % why], plain=True)
                 return 1
-            held = day.stopped(exc)             # the stop line first
-            if args.twin or isinstance(exc, Ended) or held:
+            if not ready:
                 return 1
-            day.after_stop()
-            return 1
-        finally:
-            day.halted = True
-            day.bell_off.set()
-            day.stop_services()
-    except BaseException as exc:                # Ctrl-C or a signal in preflight or in the stop's own lines
-        if not day.halted:
-            day.refused(exc)
+            try:
+                day.start_services()
+                day.say("The day has started: sitting %d of the disk slot." % args.sitting)
+                day.say("This program sends every order to the HP. Log: %s" % os.path.relpath(args.log, REPO))
+                if args.sitting == 1:
+                    day.sitting1()
+                else:
+                    day.sitting2()
+                    day.finish_disk()
+                return 0
+            except BaseException as exc:        # every end but the planned one: the stop line first
+                wait = day.end(exc)
+        except BaseException as exc:            # a signal before the line above, or in preflight
+            wait = wait or day.end(exc)
+        if wait:
+            day.after_stop()                    # outside the except clauses: Ctrl-C ends it
         return 1
     finally:
+        day.stopping = True
+        day.halted = True
+        day.bell_off.set()
+        day.stop_services()
         _tty_back(saved)
+        try:
+            sys.stdout.flush()
+        except (OSError, ValueError):   # the terminal is gone: nothing more can be shown, and the exit code stays
+            sys.stdout = open(os.devnull, "w")
 
 
 def main(argv):
