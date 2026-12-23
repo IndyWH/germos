@@ -7883,13 +7883,16 @@ README, both diffs (kept apart, either can be taken alone), the logs and `SHA256
 1. **Part A** is put back from `partA.diff`, unchanged. `order_do_reset` calls `disk_journal` once more after
    `count_point` and `tsc_line`, before the flush. It builds alone to `8f88092b…842b`. The first run's evidence
    stands: with a part whose restart count note is written wrong, main's next boot still reads `disk live`, and
-   A journals `molt disk disagree 8 3236 wrote` and `molt disk demoted … readback` before the reset.
+   A journals `molt disk disagree 8 3236 wrote` and `molt disk demoted … readback` before the reset. That fault
+   was run on A alone and on A with the old part B, not on the final build; item 21c runs it there.
 2. **Part B** prints `ahci: port 0x<pp> cap 0x<CAP> cmd 0x<PxCMD> sctl 0x<PxSCTL> ssts 0x<PxSSTS>`. It is decided
    once, at the first `part_loop` turn past the health mark's 60 s, before the mark's disk work. It prints only
    when an order line was read this boot (`order_heard`, set in `order_poll`) or the disk slot was loaded. A boot
    sent no order with no disk part gets not one new byte (PARTS.md:1645-1647; checkmolt.py:1002-1008). Every frozen
    judge of the serial line after the ready line in rings 7 to 8d was read. None forbids the line where it now
-   comes, and the README has the table.
+   comes, and the README has the table. The table leaves one out: `check_echo` (stage7/checkdisk.py:205-214, used
+   by checkmetal.py, checktrials.py and checktrials2.py) also wants the exact bytes after the ready line. Its
+   boots load no part, or end before the mark.
 3. **CAP** is read raw from ABAR+0 with the three port registers. The line is 79 bytes with CR LF, in `l_buf`'s
    160. It only reads.
 4. **The monitor:** QEMU's `info pci` names class 0x0106 `SATA controller` (run 2's correction of the script,
@@ -7899,12 +7902,13 @@ README, both diffs (kept apart, either can be taken alone), the logs and `SHA256
    the ready line but `S8:` and `molt:` lines.
 5. **Times on the final build** (main's from the same day): restart to `molt: disk count`, shadow 4.533 s (main
    4.534) and live 3.253 s (main 3.252). The longest answered-poll gap is 2.134 s shadow (main 2.088) and 2.211 s
-   live (main 2.221). R = 13.6 s, L = 10 s and M ≤ 17.4 s hold. But R's margin over three times the shadow figure
-   is 0.001 s, on main too.
+   live (main 2.221). L = 10 s and M ≤ 17.4 s hold. R = 13.6 s no longer keeps its own rule, three times the longest
+   restart: main's 4.534 s gives 13.602 s, and the longest of the runs, 4.553 s, gives 13.7 s. No false stop is
+   near (a restart is about 4.5 s here, about 7.2 s reckoned on the HP). Item 21c sets R anew by other bounds.
 6. **What the line cannot show**, in the README: the link at rest at the mark, not after a turn; ALPE and ASP as
    the firmware left them (`lpm_restore`); DET in Partial and Slumber not settled. **Between the sittings the
    orchestrator reads the line, and goes on only if `ssts` ends in 3 and its third digit from the right is 1, 2 or
-   6.**
+   6, and `sctl` ends in 0** (loader.asm:5216-5218 resets the link otherwise).
 7. GOTCHAS.md, "The framebuffer and the console", has the rule: after the ready line, a seed line goes out only in
    answer.
 
@@ -7949,8 +7953,10 @@ mark, only on a boot that read an order line or loaded the disk slot. The build 
 whole gate passed, and so did ring 8c's whole gate (8b's, 8t's and 8a's inside it). Everything is in
 `stage8/out/probe8d/seedjournal/`. The launcher stops on the seed. For the orchestrator:
 - Between the HP's sittings, read sitting 1's `ahci:` line. Go on only if `ssts` ends in 3 and its third digit
-  from the right is 1, 2 or 6. Otherwise the loader's test needs a decision, and a new flash (HP-8d.md, item 25).
-- R's margin over three times the shadow restart is 0.001 s in the twin today, on main too (item 21c).
+  from the right is 1, 2 or 6, and `sctl` ends in 0. Otherwise the loader's test needs a decision, and a new flash (HP-8d.md, item 25).
+- R = 13.6 s is under three times the longest shadow restart in the twin (4.553 s); item 21c sets it anew.
+- Two reviewers read this change apart, after its merge: the code is sound. These notes were corrected by the
+  orchestrator from their reviews. PARTS.md's lists of serial lines do not name `ahci:` (the owner's choice).
 - hp-day.py showing the line to the owner is a proposal only (item 21c or 25).
 - Review A's points 2 and 5 are still open.
 

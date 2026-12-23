@@ -129,8 +129,8 @@ test in the twin.
   (checkmolt.py:1002-1008; PARTS.md:1645-1647). Its boots send no order and
   load no disk part. Any other new line is red there, whatever its prefix.
   Ring 8b kept the `tsc:` line to `germos count` and the restart for this.
-  Ring 8d's first `ahci:` line printed at every boot's health mark and broke
-  ring 8a's test 3; the short gates did not show it. So print only on a boot
+  Ring 8d's first `ahci:` line printed at every boot's health mark and would
+  have broken ring 8a's test 3 (found by reading); the short gates did not show it. So print only on a boot
   that read an order line or loaded the disk slot, and run ring 8a's gate
   whole (the seed's two changes, third run).
 
