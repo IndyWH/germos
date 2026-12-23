@@ -7969,8 +7969,9 @@ each sitting), the logs, the diff and `SHA256SUMS` are in `stage8/out/probe8d/it
   last line while the bell rings is "When the HP is off, press Enter here to stop the bell."
 - **5.** Ctrl-D on a terminal is ignored. A closed terminal (its settings no longer read) or pipe is still an end.
   Python's flush of a dead stdout no longer makes the exit 120.
-- **6. R = 12.4 s:** at least 1.5 × the HP's reckoned 7.2 s and 2 × the twin's 4.553 s. 28.4 − 1 − R = 15.0 s are
-  left after it. My restarts on the final build: shadow 4.536 and 4.506 s, live 3.255 and 3.252 s.
+- **6. R = 12.4 s:** at least 1.5 × the HP's reckoned 7.2 s and 2 × the twin's 4.553 s. 28.4 − 1 − R = 15.0 s at
+  most are left after it (28.4 s is the longest the chart allows, 27.4 s measured plus up to 1 s; the worst is 14 s, and
+  the firmware reads the stick before `S7: alive`; corrected by the orchestrator after the review). My restarts on the final build: shadow 4.536 and 4.506 s, live 3.255 and 3.252 s.
 - **7.** Sitting 1 stays until 5 s after its restart's count line (`molt: i8042 count`). An `order: reset failed`, an
   `S7: alive` or a missing count line is told with what to do (power off; never on again). None is a stop.
 - **8. A molt word sent again:** cases for an answer lost alone and for answer and line both lost. **A fault found
@@ -8029,8 +8030,8 @@ serial port, broker/probe.py's socket and 9995 were never used. Item 22 is not s
 **Ring 8d item 21, third run (item 21c), is DONE (23 December 2026).** The review of item 21b is answered in
 `stage8/hp-day.py` (`d17d98b8…17fb`), the disk slot only. Everything is in `stage8/out/probe8d/item21c/`. It is a
 watched tool, so the launcher stops. For the orchestrator:
-- **R = 12.4 s and the boot limit B = 60 s** are new. HP-8d.md (item 25) states them with L, T and M; 15.0 s are left
-  after R.
+- **R = 12.4 s and the boot limit B = 60 s** are new. HP-8d.md (item 25) states them with L, T and M; at most about
+  15 s are left after R, perhaps 14.
 - **A take sent again after its answer and its line were both lost is now a stop** (86a0b27's file looped). A
   restart that reads the next boot's state is the other choice: your ruling.
 - **Sitting 2 asks no new word:** the frozen test 3 allows none. The step between the sittings is in the README,
