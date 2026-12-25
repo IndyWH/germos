@@ -8057,11 +8057,14 @@ whole table of lines in the order of each sitting), the logs, the diff and `SHA2
 
 **The probe and rehearsals:**
 - **The final file:** the probe 7 (free) + 75 (twin, alone) + 1 (power words, 96 day logs), and the first run's
-  rehearsals 17 (six parts at once). **100 cases, 0 failed.**
+  rehearsals 17 (six parts at once). 100 cases, 0 failed, of which only the probe's 83 are tied to the final probe
+  (corrected after the review, below).
 - **e51e56c's file:** 17 of the 18 new or re-judged probe cases fail on their own point. `s2-word-q-once`, the guard
   against over-stopping, passes there, as it should. All 4 new rehearsal cases fail there.
 - **Only the rehearsal logs were kept from the first run.** hp-day.py and `rehearse21d.py` are unchanged since those
-  logs were written. Every probe log was run again whole: the probe had changed after the first run's phase B.
+  logs were written, but `rehearse21d.py` imports `probe21d.py` (the fake HP and the expected words), which did change
+  after them. The same result is expected and not shown: item 21e runs all 17 again. Every probe log was run again
+  whole. The first run's probe had one failure, `s2-alive-garbled`, the probe's own fault.
 
 **Gates** (each alone, by its own plain command; no gate runner; the ports free and the build `677ba760…d140` before
 and after each; logs in `item21d/gates/`):
@@ -8099,6 +8102,11 @@ watched tool, so the launcher stops. For the orchestrator:
   - B3's figures, and the note count before each HP day;
   - that outside shadow-before-the-take, Esc at power-on is the only way to set the disk part aside.
 - **Ring 8a test 1** was judged by test-8a.sh's rule, not by a PASS line.
+
+**The review (25 December 2026, the orchestrator): CONCERNS, nothing blocks; merged.** Ruling 1 is accepted. For item
+21e, before the HP day: after `order: reset failed` the reminder can ask for the power button while the HP is already
+starting; a lost health or sweep line is a wait for ever; a garbled `germos count` after a lost fetch can make a second
+fetch. The kept rehearsals run again.
 
 Earlier — **Ring 8d item 21, third run (item 21c), is DONE (23 December 2026).** The review of item 21b is answered in
 `stage8/hp-day.py` (`d17d98b8…17fb`), the disk slot only. Everything is in `stage8/out/probe8d/item21c/`. It is a
