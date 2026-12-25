@@ -3,7 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
-**Last updated:** 25 December 2026, orchestrator — **The restart fix is IN (ccc9a66): PARTS.md applied by the owner's hand,
+**Last updated:** 25 December 2026, builder — **The restart fix's gates on the repo are GREEN (fourth run).** The build
+is the draft's `718f54c9…fcee` (73,728 bytes), before and after. Probes a and b end `FIXED` on main, judged by an
+`ab.py` that now also needs a true reset, the part's turns before the order, the restart's `molt: disk count` line and
+the next boot's disk part and planted notes (`judgecheck: 20 cases, 0 wrong`). 8a test 1 (by its halves), 8b test 1,
+8d tests 1 and 3 on the draft `item21t`, and `8c gate: PASS (tests 1 2 3 4)` whole. The README's four corrections
+are in. Everything is in `stage8/out/probe8d/restartorder/` (README, "The fourth run"). Before that, the orchestrator:
+
+**The restart fix is IN (ccc9a66): PARTS.md applied by the owner's hand,
 stage8.asm's one line, plan-8d.md deviation 27. Its gates on the repo are NOT yet run; a red one takes the commit out.**
 Item 21e (1d2805c) is reviewed: CONCERNS, nothing blocks. For item 21f: (1) hp-day.py's boot_begun sets the answer to
 "restart" and new_boot() wipes it, so a new boot does NOT stand for a lost `order: restart` as item 21e's README (:192, :287)
@@ -8238,8 +8245,50 @@ every-lost-line table brought up to date).
   `PASS (6 s)`; 8a test 1 by its halves, `pe21d: test-8a.sh:136-163's checks: 0 problems` and `checkmolt.py
   --document` exit 0.
 
+**The restart fix, fourth run (25 December 2026, 13:45 to 16:33): its gates on the repo after the apply. GREEN.**
+From main at `8531914`: `stage8/PARTS.md` `c2e09edd…0191` and `stage8/stage8.asm` `42efac65…436b`, as the prompt
+said. Only HANDOVER is committed. The rest is in `stage8/out/probe8d/restartorder/` (README, "The fourth run";
+`SHA256SUMS` remade, 538 files, README `1670d40c…cf85`).
+- **The build:** `./stage8/mkimage.sh`, `BOOTX64.EFI` 73,728 bytes, `718f54c9…fcee`, the draft's. The same sum after
+  the last gate.
+- **ab.py's judge** (a review's finding: `FIXED` could come for a wrong reason). `FIXED` now also needs: the restart
+  ended in a true reset (`VM status: paused (shutdown)`), the part took turns before `order: restart`, the restart's
+  `molt: disk count` line came, and the next boot loaded the disk part and read at least the planted notes. A
+  missing one is `UNCLEAR`, with the reason. `scripts/judgecheck.py`: the four kept ab runs (copied first into
+  `check/kept/`) still judge main a and b `BROKEN` and new a and b `FIXED`. 16 doctored copies of the two kept
+  `FIXED` results, in the scratch folder `check/judge/`, each break one condition, and each comes out `UNCLEAR`
+  naming only that condition: `judgecheck: 20 cases, 0 wrong`.
+- **The README corrected by dated lines**: `gates/t8a.out:240`, `324`, `404` and `458` are four more FAIL lines, all
+  from the missing `stage6/out`. The stderr file cited for 8b test 3 was overwritten by the short-path run, and the
+  QEMU lines quoted are no longer kept anywhere. 8c's tests 1 to 3 boot seed 3, so on the copy only 8d's tests 2 and 3,
+  8a whole and 8b's tests 2 and 3 booted the new build. And 8d test 4 has not run.
+- **The gates**, on the repo, no `GIT_DIR`, no copy, each alone, ports and QEMU checked free and the build checked
+  between them: `ab.py a`, `probe a on main: FIXED` (exit 0); `ab.py b`, `probe b on main: FIXED` (exit 0); 8a test 1
+  by its halves (`mkstick.py`; `pe8a1: test-8a.sh:136-163's checks: 0 problems`; `checkmolt.py --document` exit 0);
+  `8b test 1: PASS (6 s)`; with `DISK_8D_DRAFT=stage8/out/probe8d/draft/item21t`: `8d test 1: PASS (16 s)` (its
+  `the draft:` lines name `hp-copy.sh`, `hp-flash8d.sh` and `copy8d.py`, not PARTS.md) and `8d test 3: PASS (2123
+  s)` (the new hp-day.py and the new build together for the first time); `./stage8/test-8c.sh` whole with the private
+  NASM 3.02 first on PATH, `8c gate: PASS (tests 1 2 3 4)` (71 + 576 + 709 + 5,795 s), with `8b gate: PASS (tests 1 2
+  3 4)` and `8t gate: PASS` inside it.
+- No refusal, from this repo's hooks or from Kiln. No real call; nothing written to the repo's records; the
+  environment never read; the HP, the serial port, broker/probe.py's socket and 9995 never used.
+- **Slips:** I read my own outputs and logs in Bash with `grep`, `tail`, `ls` and one `python3 -c` (on my own
+  result.json files), and `head` on the unfrozen `stage8/mkimage.sh`. Of the frozen files, Bash only took the sums of
+  `stage8/PARTS.md` and `stage8/stage8.asm` (`sha256sum`), as the prompt's check asked; their text and the frozen test
+  scripts were read only with the Read and Grep tools.
+
 ## Next action
 
+**The restart fix's gates on the repo are GREEN (25 December 2026, fourth run).** With the applied PARTS.md and
+stage8.asm the build is the draft's `718f54c9…fcee`. Probes a and b end `FIXED` on main under the stricter judge.
+8a test 1, 8b test 1, 8d tests 1 and 3 on the draft `item21t` and ring 8c whole all pass. So ccc9a66 stands. For the
+orchestrator:
+- Not run: 8d's tests 2 and 4 on the repo. 8d test 4 has never run whole.
+- `scripts/ab.py` now judges more strictly. Item 25's list should name the two commands as the README gives them.
+- In my work folder, `check/kept/` holds the third run's main ab runs that the repo's runs replaced. `sums.py` now
+  sums that subfolder.
+
+Earlier the same day — 
 **Ring 8d item 21, fifth run (item 21e), is DONE (25 December 2026).** The owner's typed word and the review of
 item 21d are in `stage8/hp-day.py` (`9d91dedb…52e6`), the disk slot only. Everything is in
 `stage8/out/probe8d/item21e/`. It is a watched tool, so the launcher stops. For the orchestrator:
