@@ -121,7 +121,7 @@ fingerprint check and every other gate path are unchanged. Item 21's `hp-day.py`
 away from the owner's `! trial` words, with `hp-day.py`'s `take_gate` under about 0.95 s, and for parts that leave
 DIPM, IPM and the standby timer alone (item 17's README).
 The other whole-notebook walks (the restart's `fp_check`, outside L; the owner's `! trial` words) stay as they are
-and are named in item 17's README.
+and are named in item 17's README. (For `germos restart`, superseded by deviation 27.)
 
 ### The orchestrator's rulings at item 16, 11 December 2026
 
@@ -139,7 +139,7 @@ text below; line 364's "from the issuing write" is superseded by A.
   pair fails unless the first half ran with no draft. A draft run's last line says "on a draft".
 - **D. Fingerprint reads in shadow are real reads** (item 15b's draft): each is made by both drivers and compared.
   PARTS.md's ring 8d section says so in one sentence before the owner applies it. At item 17, the shadow fingerprint
-  check is timed at the HP's note count against L, since it now includes the part's turns.
+  check is timed at the HP's note count against L, since it now includes the part's turns. (For `germos restart`, superseded by deviation 27.)
 - **E. The live USB.** checkhp8d.py gains a case with nothing mounted at `/cdrom`, where every mode refuses.
 - **A, confirmed (re-review).** The limit's sentence stands in both disk.md's "Measures" and PARTS.md's rule 8, so
   the two documents agree; rule 8 calls it "the wait rule's one limit", apart from the shadow time limit.
@@ -599,6 +599,7 @@ The tools are reviewed, frozen after review, and on the launcher's watched list.
 | 24 | **W7 (c):** `damaged` (refused even beside a blank port), the notebook refusal, the home refusal, the latter two only on a disk recognised as `germos` that boot. This supersedes DISK.md's `blank` and selection sentences, NOTEBOOK.md's fresh-notebook rule, and HOME.md's home format, for every disk | A restart's harm comes from the boot's own destructive steps |
 | 25 | `germos tco hold`, and the silence stop with its stated margin | To prove the halt on the Q77 once, and to warn before a watchdog restart |
 | 26 | Every `molt` word's notebook walk (`molt_scan`) is read by the old driver alone, around `disk_gate`, in shadow and live; in shadow those reads are made once, not twice (stage8/spec.md:117; spec-8d.md:72 and 194, decision 3) | The owner's word of 16 December (option b): the walk in one turn through the gate widened the poll gap past L's sizing rule |
+| 27 | At `germos restart` the disk part's turns end before the fingerprint check; that check's reads, the count notes and all later disk work are the old driver's (stage8/spec.md:117; spec-8d.md:93 and 103; ruling D) | The owner's word of 25 December: nothing looked for a stray write made during or after the check |
 
 ## Conventions for every item
 

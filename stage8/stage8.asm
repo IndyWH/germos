@@ -11348,17 +11348,27 @@ order_spin:
 ; order_do_reset - the count note, the disk's cache flushed, the TCO halted
 ; so that the firmware's boot leans on nothing, then the reset register, and
 ; two fallbacks. Returns only with "order: reset failed" said.
-; Ring 8d: a finding made while the count notes are written (a live part's
-; write read back wrong, or the checks after its turn) is journaled before
-; the flush, as the fingerprints' are before the counts; no main loop turn
-; comes after a restart to do it. disk_journal does nothing when no finding
-; is pending, and its own two notes go by the old driver (the finding
-; cleared disk_active), so it cannot make another.
+; Ring 8d (the owner's word of 25 December 2026): on a boot that loaded the
+; disk slot the part's turns end before the fingerprint check. A pending
+; finding is journaled; then disk_active is cleared, and only it: disk_state
+; and disk_demoted stay, so the disk's count note is still written and the
+; slot is at the next boot as it was. From there every read and write is the
+; old driver's (fp_read's "je old_rw", disk_gate's ".old"), and the flush
+; always was: the check's reads, the count notes, any of i8042's pending
+; disagree notes and the journal's notes. So no stray write of the part's
+; can come after the check, which reads every fingerprinted sector after the
+; part's last turn, and repairs, or halts on, any change in them. The
+; check's findings are journaled at once, and demote as anywhere else. The
+; last disk_journal is kept: a finding made by the count notes' own writes
+; would be journaled there before the flush, but with the old driver serving
+; them none comes. No main loop turn comes after a restart; after "order:
+; reset failed" the boot runs on with the old driver alone.
 order_do_reset:
         mov     dword [restart_pending], 0
         cmp     dword [disk_state], 0   ; ring 8d: the fingerprints first, with their findings
         je      .counts
         call    disk_journal
+        mov     dword [disk_active], 0  ; ring 8d: no more part turns this boot; the old driver from here
         call    fp_check
         call    disk_journal
 .counts:
@@ -11366,7 +11376,7 @@ order_do_reset:
         je      .flush
         call    count_point
         call    tsc_line
-        call    disk_journal            ; ring 8d: a finding in the count notes' own writes
+        call    disk_journal            ; ring 8d: kept; nothing is pending here now (see above)
 .flush:
         mov     eax, GATE_FLUSH         ; ring 8d: through the gate, on the old driver's turn
         xor     ebx, ebx

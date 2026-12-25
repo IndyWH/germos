@@ -1808,7 +1808,11 @@ machine halts as the old driver's errors do.
 - A sector the part wrote and the old driver verified gets its fingerprint updated.
 
 A stray write by a live part to a used sector is therefore found at the health
-mark, or at the next restart, not at once. Every live write is still read back
+mark, or at the next `germos restart`, not at once. The part takes no turn from
+that restart's check on, so none can follow it. When a boot ends any other way,
+for example by the power button or the watchdog, a stray write with no check
+after it is not looked for, then or at a later boot, except by W7 (c)'s refusals
+(below). Every live write is still read back
 at once, with the key sectors and the first free sector.
 
 ### Shadow
@@ -1823,10 +1827,11 @@ loop turn. For each chunk:
 3. the take-back, and the key sector and first free sector checks;
 4. A and B are compared byte for byte.
 
-**Real reads.** Every read the machine makes after the handover is made by both
+**Real reads.** Every read the machine makes after the handover, up to a
+restart's check, is made by both
 drivers. The old driver reads into the caller's buffer and the part into B.
 Then the take-back and the checks, and the two are compared.
-In shadow, the fingerprint check's reads at the health mark and before a restart are real reads: each is made by both drivers and compared (the orchestrator's ruling D, 11 December 2026); on a live boot they are the old driver's (the orchestrator's ruling G, the same day).
+In shadow, the fingerprint check's reads at the health mark are real reads: each is made by both drivers and compared (the orchestrator's ruling D, 11 December 2026); on a live boot they are the old driver's (the orchestrator's ruling G, the same day), and so are a restart's on any boot (the owner's word, 25 December 2026).
 Every `molt` word's notebook walk is the old driver's alone, in shadow and live, and its reads are not real reads (the owner's word, 16 December 2026, option b).
 
 **The seed never asks a shadowed part to write or flush.**
@@ -1855,7 +1860,8 @@ port start-ups included. A shadow boot of the disk slot has no `tsc:` line.
 ### Live
 
 Live, the part does the machine's disk work in its turns: reads into the
-caller's buffer, and writes from it, except every `molt` word's notebook walk.
+caller's buffer, and writes from it, except every `molt` word's notebook walk
+and everything from a restart's check on.
 
 **After every write by the part:**
 1. the take-back;
@@ -1913,7 +1919,7 @@ note, and no refusal below catches it. The opening copy is the way back.
 
 ### The pet, `health` and the watchdog, for the disk slot
 
-- **Condition 4:** the disk part's last `health` answer, from its last live turn, was 0. The pet never calls it.
+- **Condition 4:** while the disk part takes turns, its last `health` answer, from its last live turn, was 0. The pet never calls it.
 - **Condition 5, the outside check:** on the chosen port, `PxIS.TFES` is clear, `PxTFD.ERR` is clear, and `PxSERR` bits 11, 10, 9 and 8 are clear.
 - **Recorded only, never blocking:** `PxSERR`'s recovered bits 1 and 0, and its `DIAG` bits 16 to 26.
 - **`tco_halt` reads `TCO_TMR_HLT` back, on every boot.** A failed read-back prints **`ERR: tco halt did not hold`** with `serial_err_line`, and the boot goes on. On a machine whose halt never holds, that line comes on every boot.
@@ -1996,7 +2002,7 @@ The ring 8b section's order line gains four orders. There are ten, each matched 
 - **`germos disk reset`** answers **`order: disk reset ok <ms>`**, with `<ms>` the time from the reset's start to the port reopened. It answers **`order: disk reset failed`** when the reset or the key check fails. It runs on any boot whose notebook holds a molt note. It is `order: busy` during a sitting.
 - **`germos tco hold`** answers **`order: tco hold ok`** after the 45 s. When the read-back shows the halt did not hold, or the boot armed no watchdog, it answers **`order: tco hold failed`** at once, and the pets go on. After an `ok`, the boot stays unguarded until the program restarts it. The next boot arms afresh.
 - **`germos count`** answers the disk slot's counts, `order: count <sweeps> <reads> <d>`, on a boot that loaded the disk slot. On any other boot it answers as in ring 8b.
-- **`germos restart`** keeps ring 8b's order, with one step first: the fingerprints are checked, with their findings. A repair goes on to the restart; an unrepairable finding halts there. Then the count notes, the flush on the old driver's turn, the watchdog halted, and the reset.
+- **`germos restart`** keeps ring 8b's order, with two steps after its 3 s: the part's turns end for this boot, then the fingerprints are checked, with their findings. A repair goes on to the restart; an unrepairable finding halts there. Then the count notes, the flush on the old driver's turn, the watchdog halted, and the reset. From the check on, the old driver does all the disk work, after `order: reset failed` too.
 
 **Each poll of the order line reads every byte waiting**, up to and including
 the line's end, so a whole order is taken in one main loop turn (M1). Nothing
