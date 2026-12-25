@@ -75,7 +75,7 @@ one sitting (spec-8d:176, :211), and the removal of deviation 11 are listed in t
   sitting 1, the HP keeps seed 4 with the slot generic and i8042 live, which is safe to use; HP-8d.md says so. Any
   change to seed 4 after sitting 1 means a new seed line, a new opening copy and a new flash.
 - **Sitting 2:** the fetch boot, the three shadow boots, the take, the three live boots, and the closing check, as
-  test 5 lists them, with `hp-day.py --slot disk --sitting 2`, which reads the identity from disk.md.
+  test 5 lists them (the last live boot ends by deviation 28), with `hp-day.py --slot disk --sitting 2`, which reads the identity from disk.md.
 - **hp-day.py:** `--sitting` is valid only with `--slot disk`; with neither, the i8042 day is unchanged (ring 8c's
   frozen checker starts it with exactly four options, checkwitness.py:1718). In sitting 1 its germline and witness
   preflight is skipped (hp-day.py:421-435). Test 3 drives both sittings through `--twin`, pins sitting 1's refusal
@@ -600,6 +600,7 @@ The tools are reviewed, frozen after review, and on the launcher's watched list.
 | 25 | `germos tco hold`, and the silence stop with its stated margin | To prove the halt on the Q77 once, and to warn before a watchdog restart |
 | 26 | Every `molt` word's notebook walk (`molt_scan`) is read by the old driver alone, around `disk_gate`, in shadow and live; in shadow those reads are made once, not twice (stage8/spec.md:117; spec-8d.md:72 and 194, decision 3) | The owner's word of 16 December (option b): the walk in one turn through the gate widened the poll gap past L's sizing rule |
 | 27 | At `germos restart` the disk part's turns end before the fingerprint check; that check's reads, the count notes and all later disk work are the old driver's (stage8/spec.md:117; spec-8d.md:93 and 103; ruling D) | The owner's word of 25 December: nothing looked for a stray write made during or after the check |
+| 28 | Sitting 2's last live boot ends with the GermOS stick out and `germos restart`, not the power button | The owner's word of 25 December ("Yes, stick out, then one more restart"): a boot ended by the power button gets no last fingerprint check |
 
 ## Conventions for every item
 
@@ -775,7 +776,7 @@ env -u CLAUDECODE PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH python3 bro
    - then a restart.
 5. **Three shadow boots**, each with its sweep line, a calculator launch and the health mark, under the silence limit.
 6. **The take.**
-7. **Three live boots**, with at least 20 notes typed and probation reaching 3/3.
+7. **Three live boots**, with at least 20 notes typed and probation reaching 3/3. The last one ends with the GermOS stick out and `germos restart` (deviation 28).
 8. **The closing check, in a fresh live session.**
    - The folder is served and fetched again, and both hash checks pass again.
    - Then `sudo bash hp-copy.sh --closing <opening container>`.
