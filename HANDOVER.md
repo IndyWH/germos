@@ -3,7 +3,18 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
-**Last updated:** 25 December 2026, builder — **The restart fix's gates on the repo are GREEN (fourth run).** The build
+**Last updated:** 25 December 2026, builder — **Ring 8d item 21, sixth run (item 21f), is DONE: sitting 2 ends with
+the stick out and one more restart (deviation 28), and the review of item 21e answered, in `stage8/hp-day.py`
+(`f79ac55d…47cd`), the disk slot only, the i8042 day unchanged to the byte.** On a port and with `--rehearsal`,
+after `finish`: the table, "Stop typing", the stick pulled, `pulled` typed (polls and L on, no clock), `germos
+restart`, nothing sent after its order; done only when both count lines came within R with no finding or unread
+line before them and no GermOS within 25 s; the four other endings are stops in the owner's words, the last
+words power off and the closing check. **With `--twin` sitting 2 ends as before: test 3 does not run the new
+end** (it sends orders after the day); 31 rehearsal cases and 2 real-seed QEMU cases do (a clean end, and a stray
+after the mark ending in the remove line). Final file 170 case runs, 1 failed (the power words' pattern on a
+report line, judged again openly: ok); 1d2805c's file 33 of 33 failed. 8d tests 3, 1, 2 on the draft, the take,
+8c tests 1 to 3, 8b test 1, 8a test 1's halves PASS; the build still `718f54c9…fcee`. Everything is in
+`stage8/out/probe8d/item21f/`. Before that, the same day — **The restart fix's gates on the repo are GREEN (fourth run).** The build
 is the draft's `718f54c9…fcee` (73,728 bytes), before and after. Probes a and b end `FIXED` on main, judged by an
 `ab.py` that now also needs a true reset, the part's turns before the order, the restart's `molt: disk count` line and
 the next boot's disk part and planted notes (`judgecheck: 20 cases, 0 wrong`). 8a test 1 (by its halves), 8b test 1,
@@ -8277,8 +8288,70 @@ said. Only HANDOVER is committed. The rest is in `stage8/out/probe8d/restartorde
   `stage8/PARTS.md` and `stage8/stage8.asm` (`sha256sum`), as the prompt's check asked; their text and the frozen test
   scripts were read only with the Read and Grep tools.
 
+**Item 21f (25 December 2026): sitting 2 ends with the stick out and one more restart; the review of item 21e
+answered. DONE.**
+
+From main at `46cb5e2`. `stage8/hp-day.py` is now **`f79ac55d1557b40408dca7f8f093658a55013f7f1e7c4692f8ada186387547cd`**
+(2,644 lines; 1d2805c's `9d91dedb…52e6` kept as `stage8/out/probe8d/item21f/old/hp-day-1d2805c.py`). Only the disk
+slot changes (`same21f.py`). Everything is in `stage8/out/probe8d/item21f/` (README: the endings, the traps, the
+owner's reading, every run and gate).
+- **The new end** (the owner's word of 25 December, deviation 28), on a port and with `--rehearsal`: after `finish`
+  the table as before, the polls on; "Stop typing on the HP."; "Pull the GermOS stick out of the HP now. Leave the
+  HP on."; `pulled` typed here (polls and L on, no clock, a reminder every 60 s; a word typed early, wrong, empty
+  or twice answered and not taken); `germos restart`; nothing sent after its `order: restart`. **(1)** both count
+  lines (`molt: i8042 count`, then `molt: disk count`, which the seed writes only when no finding demoted the part)
+  within R, no finding or unreadable line before the last of them, no GermOS within 25 s: "The last check found
+  nothing wrong", what it covers, the closing check still next, exit 0. **(2)** a finding and then a count line:
+  put back, the part set aside; a stop. **(3)** the remove line: the stop that stands. **(4)** no count line within
+  R (or only one), or `order: reset failed` (never "power it on again"): a stop that says whether the check ran.
+  **(5)** GermOS starts again: a stop at S7: alive; "That new boot can have written to the disk …". Every stop from
+  the question on says what is known of the last check, and ends "Power the HP off with its button now, whatever
+  its screen shows." and "Then the closing check on the live USB, by HP-8d.md, before anything else."
+- **With `--twin` sitting 2 ends as before**: checkmolt8d.py's case (a) sends `germos disk reset` to the twin
+  after the day (:2167-2169) and wants probation 3/3 in the day's last line (:2175). **Test 3 does not run the new
+  end**; `rehearse21f.py` (31 cases) and `qemu21f.py` (the real seed: `clean` ends in (1) with the stick truly
+  unplugged, the count lines 3.0 s after the order and the notebook whole; `stray`, a private part writing note
+  1's sector after the mark on live boot 7, ends in (3)) do.
+- **The review of item 21e:** 7, the new boot's stand-in keeps its answer, so nothing more is sent into it
+  (`s2-fetch-restart-lost`); 8, `early_words` before each live boot's question (`pty-word-justbefore`); 9, each trap
+  (README); 10, `S8: healthy` given 1 s more after the count notes (`s2-mark-gap`), and `take`/`pulled` reminded
+  every 60 s; 11, the probe's trigger 50 ms after the question and the nocount window, all three passing in the
+  full twin run. So item 21e's README claim (:192, :287) that a new boot stands for a lost `order: restart` now
+  holds.
+- **The runs** (README tables): R1 to R6 58 rehearsal cases 0 failed (item 21e's 27, changed openly to type
+  `pulled`, and 31 new); the probe's free part 9, 0 failed; its twin part, alone, `probe21f: 100 cases, 0 failed
+  (3530 s)`; QEMU clean and stray, alone, 0 failed; the power words 1 failed on "During the restart the HP said:
+  …" (a report line matching "restart the HP"), judged again openly by `power21f.py`: ok. **Final file 170 case
+  runs, 1 failed; 1d2805c's file 33 cases, 33 failed.** Two first QEMU runs kept in `first-run/` (a probe index
+  off by one; the day was right).
+- **The gates**, each alone, ports free and the build `718f54c9…fcee` between them: 8d test 3 on the draft
+  `item21t` `8d test 3: PASS (2124 s)`; 8d test 1 `PASS (16 s)`; 8d test 2 `PASS (576 s)`; `checkwitness.py --take`
+  `agree: the take sent once, after the word; all 73 orders answered, 7 boots, exit 0, 353.4 s; …`; 8c test 1
+  `PASS (71 s)`, test 2 `PASS (576 s)`, test 3 `PASS (709 s)`; 8b test 1 `PASS (7 s)`; 8a test 1 by its halves,
+  `pe21d: test-8a.sh:136-163's checks: 0 problems` and `checkmolt.py --document` exit 0.
+- No refusal, from this repo's hooks or from Kiln. No real call; nothing written to the repo's records; the
+  environment never read; the HP, the serial port, broker/probe.py's socket and 9995 never used.
+- **Slips:** a `python3 -` heredoc edited my own rehearse21f.py; one command named a script path through a shell
+  variable; logs read with grep/tail/sed in Bash. All on my own unfrozen files (README, "For the orchestrator").
+
 ## Next action
 
+**Ring 8d item 21, sixth run (item 21f), is DONE (25 December 2026).** Sitting 2's new end and the review of item
+21e are in `stage8/hp-day.py` (`f79ac55d…47cd`), the disk slot only. It is a watched tool, so the launcher stops.
+For the orchestrator:
+- **Test 3 does not run the new end** (its driver sends orders to the twin after the day); `rehearse21f.py` and
+  `qemu21f.py` do. HP-8d.md (item 25) should tell the owner: after `finish`, stop typing, pull the stick, type
+  `pulled`, leave the HP on until the day says to power it off, then the closing check.
+- `qemu21f.py`'s guest reaches the rehearsal's own relay on 127.0.0.1:20202 through the cage's one guestfwd
+  (`restrict=on` kept), since `--rehearsal` refuses 9995 to 9999. A private script; no gate does this.
+- The stop line stays the plan's "Remove the GermOS stick now. …" when the stick is already out; the next lines
+  ask the same of a stick already out.
+- The power words' pattern ("restart the HP") matched the report line "During the restart the HP said: …";
+  judged again openly by `power21f.py`.
+
+Item 22 waits.
+
+Earlier the same day — 
 **The restart fix's gates on the repo are GREEN (25 December 2026, fourth run).** With the applied PARTS.md and
 stage8.asm the build is the draft's `718f54c9…fcee`. Probes a and b end `FIXED` on main under the stricter judge.
 8a test 1, 8b test 1, 8d tests 1 and 3 on the draft `item21t` and ring 8c whole all pass. So ccc9a66 stands. For the

@@ -60,6 +60,25 @@ not kept; the polls and L go on, no clock ends the wait, and every 60 s it
 says that it waits and that there is no hurry. With --twin a live boot ends
 150 s after its keyboard ready line, as before.
 
+Sitting 2's end on a port and with --rehearsal (item 21f; plan-8d.md,
+deviation 28, the owner's word of 25 December 2026): after finish the table
+is read as before, the polls going on; then "Stop typing", the GermOS stick
+pulled out, the word pulled typed here (polls and L going on, no clock, a
+reminder every 60 s), and one more germos restart, so that the restart's
+fingerprint check runs after the boot's last writes. Nothing is sent after
+its "order: restart". The day is done only when both of the restart's count
+lines ("molt: i8042 count", then "molt: disk count", which the seed writes
+only when no finding demoted the part) came within R, no finding and no
+unreadable line came before the last of them, and no GermOS started again
+within 25 s of the order. Every other ending is a stop, told by what was
+seen: a finding put back (the part set aside); the remove line (the HP
+halted); no count line within R, or "order: reset failed"; GermOS starting
+again (the stick still in). From the word pulled's question on, a stop also
+says what is known of the last check, and its last words are to power the
+HP off whatever its screen shows, then the closing check. With --twin
+sitting 2 ends as before: the frozen test 3 sends orders to the twin after
+the day and wants its last line to say probation 3/3.
+
 Item 21e's stand-ins for a line lost on the serial line, each from a line the
 seed prints only there: molt: healthy <this boot> for S8: healthy, once its
 count notes are over; the health mark or a count answer of 1 for S8: sweep
@@ -675,6 +694,18 @@ TAKE_MAY_LIVE = ("The disk part may be live at the next boot.",
 AFTER_LINE_1 = "Then tell the orchestrator. HP-8d.md says what an early stop in sitting 1 means for the next boot."
 REFUSE_LINES = ("Nothing was started on the HP.", "If it is off, leave it off.",
                 "If it is on, take the GermOS stick out and power it off.", "Then tell the orchestrator.")
+# Item 21f (deviation 28): the end of sitting 2 on a port or a rehearsal: the stick out, then one more restart.
+PULL_WORD = "pulled"
+FINAL_COUNT_RE = re.compile(r"molt: (%s|%s) count (\d+) (\d+) (\d+) (\d+)" % ("i8042", "disk"))   # a count note, whole
+FINAL_ORDER_RE = re.compile(r"order: (count \d+ \d+ \d+|restart|\?|busy|done|not healthy yet)")  # answers, whole
+FINAL_STICK_IN = "The GermOS stick is still in the HP: take it out now."
+FINAL_STICK_OUT = "If the GermOS stick is still in the HP, take it out now; if it is out, leave it out."
+FINAL_POWER = "Power the HP off with its button now, whatever its screen shows."
+FINAL_CLOSING = "Then the closing check on the live USB, by HP-8d.md, before anything else."
+FINAL_NEW_BOOT = ("That new boot can have written to the disk: it writes its boot note before its keyboard ready line, "
+                  "and its disk part is live from then on. The closing check judges what it wrote.")   # loader.asm:3870
+FINAL_NO_WORD = ("This program asks for no word now: the HP is restarting for its last check. What you typed was not "
+                 "kept.")
 BENCH_DISK = os.path.join(HERE, "bench-disk.py")
 DISK_PLAN = os.path.join(REPO, "plans", "parts", "disk.md")
 QUIET = (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP)
@@ -776,7 +807,16 @@ class DiskDay(Day):
         self.live_started = False       # and whether that boot has reached its keyboard ready line
         self.restart_asked = None       # germos restart sent and not yet answered: since when (review 10)
         self.restart_standin = False    # and its answer taken from a stand-in
-        self.stopping = False           # a stop (or a refusal) is being said: signals are held, not raised
+        # Item 21f (deviation 28): sitting 2's last restart, the stick out, on a port or a rehearsal.
+        self.final = False              # from the word pulled's question on
+        self.final_sent = False         # its germos restart has gone to the HP
+        self.final_t = None             # its order: restart (or the first send, when that line was lost)
+        self.final_counts = {}          # slot: (time, line), each restart count note seen whole
+        self.final_findings = []        # (time, line): a finding, or a count note with disagreements
+        self.final_odd = []             # (time, line): a line not read, before the last count note
+        self.final_done = False         # ending (1): the last check found nothing wrong
+        self.final_removed = False      # ending (3): the HP's remove line came
+        self.stopping = False          # a stop (or a refusal) is being said: signals are held, not raised
         self.held = []
         self.said_stop = self.said_refusal = False
         self.names = []
@@ -895,7 +935,11 @@ class DiskDay(Day):
         if "ERR:" in line:
             self.stop("the HP said: " + line[line.index("ERR:"):])
         if STOP_WORDS in line:
-            self.stop("the HP said: " + line.strip())
+            # Item 21f, ending (3): in the last restart, the check found a change it could not put back.
+            self.final_removed = self.final
+            self.stop("the HP said: " + line.strip(), after=(
+                ["The last check found a change it could not put back, and the HP halted there."]
+                if self.final_t is not None or (self.final and self.final_sent) else []))
         m = AHCI_RE.search(line)                # anywhere in a line: it can land after half-typed text
         if m:
             self.ahci = m.groups()
@@ -917,10 +961,13 @@ class DiskDay(Day):
         # Item 21e (review 10): while germos restart waits for its answer, a count note stands for a lost
         # order: restart. The seed writes one only at the health mark (stage8.asm:10888, over before the day
         # sends the restart), in a molt word (11667, none in flight) and in the restart (11367), after its 3 s.
-        if self.restart_asked is not None and not self.restarting and re.match(r"molt: (%s|%s) count " % (SLOT, DISK),
-                                                                              line) \
-                and t - self.restart_asked >= RESTART_STANDIN_S:
+        # Item 21f: in the last restart a finding line does too (the check's, before the count notes).
+        if self.restart_asked is not None and not self.restarting and t - self.restart_asked >= RESTART_STANDIN_S \
+                and (re.match(r"molt: (%s|%s) count " % (SLOT, DISK), line)
+                     or (self.final and line.startswith("molt: ") and (" disagree " in line + " " or " demoted " in line))):
             self.restart_taken(t, standin=True)
+        if self.final_t is not None and self.final_line(t, line):
+            return
         if self.boot_by is not None and not self.restarting and STATE_RE.match(line):
             self.boot_by = None                 # the next boot shows the disk part's state: the boot limit ends
         if line == "S7: alive":
@@ -948,7 +995,7 @@ class DiskDay(Day):
             if slot == DISK and self.restart_by is not None:   # the restart's count note, after the part's last turn
                 self.restart_times.append(round(t - self.restart_at, 3))
                 self.restart_by = None
-                if self.sitting == 2 and not self.reset_failed:
+                if self.sitting == 2 and not self.reset_failed and not self.final:     # item 21f: no boot is due
                     self.boot_by, self.boot_from = t + BOOT_LIMIT_S, "the restart's 'molt: disk count' line"
             if self.mark_note_t is not None and not self.healthy and not self.restarting:
                 self.mark_counts.add(slot)              # review 3: the health mark's count notes
@@ -965,6 +1012,8 @@ class DiskDay(Day):
         elif re.match(r"molt: boot \d+( |$)", line):
             self.boot_note(t, line)
         elif line == "order: reset failed":
+            if self.final:              # item 21f: ending (4); never ask to power the HP on again here
+                self.final_reset_failed()
             self.last_answer = t
             self.reset_failed = True
             self.boot_by = None         # the owner is waited for now: no limit
@@ -1017,10 +1066,12 @@ class DiskDay(Day):
         self.restarting = True
         self.armed = False              # L does not apply from order: restart to S7: alive; the restart limit does
         self.restart_t, self.count_seen, self.reset_failed = t, {}, False
+        at = self.restart_asked if standin and self.restart_asked is not None else t
+        if self.final and self.final_t is None:
+            self.final_t = at           # item 21f: the last restart's lines are judged from here (final_line)
         if self.disk_part is not None and self.restart_by is None:
-            at = self.restart_asked if standin and self.restart_asked is not None else t
             self.restart_at, self.restart_by = at, max(at + RESTART_LIMIT_S, t + 1.0)
-        elif self.disk_part is None and self.sitting == 2:
+        elif self.disk_part is None and self.sitting == 2 and not self.final:
             self.boot_by, self.boot_from = t + BOOT_LIMIT_S, "'order: restart' (no disk part on that boot)"
         if standin:
             self.answer = "restart"     # germos restart's ask() ends on it
@@ -1031,6 +1082,121 @@ class DiskDay(Day):
         """Review 3: the health mark from its note, its count notes over (or MARK_COUNTS_S after the note)."""
         if not self.healthy:
             self.healthy = self.mark_standin = True
+
+    # -- item 21f (deviation 28): the last restart of sitting 2, the stick out
+    def final_line(self, t, line):
+        """A line after the last restart's order (or its stand-in), kept for final_judge. order_do_reset
+        (stage8.asm:11366-11398) prints, in this order: the check's findings (with an unrepairable one, the
+        remove line and a halt: handle's first lines), i8042's count note, the disk's only when no finding
+        demoted the part (count_notes), then nothing but "order: reset failed". So each count note seen whole
+        is kept; a finding, or a count note with disagreements, is a finding; and before the last count note
+        any line not read whole is kept as one that may have been a finding, garbled. After both count notes
+        any other line is the firmware's (the twin's OVMF writes to serial), or a new boot's (boot_begun).
+        True when the line is used up here."""
+        if line == "" or line == "S7: alive" or BOOT_RE.match(line) or line == "order: reset failed":
+            return False
+        over = SLOT in self.final_counts and DISK in self.final_counts
+        if line.startswith("order: "):
+            if not FINAL_ORDER_RE.fullmatch(line) and not over:
+                self.final_odd.append((t, line))
+            return False                # an answer: ask() may still wait for it
+        m = FINAL_COUNT_RE.fullmatch(line)
+        if m:
+            if int(m.group(5)):
+                self.final_findings.append((t, line))
+            elif self.boot_n is not None and int(m.group(2)) != self.boot_n:
+                self.final_odd.append((t, line))
+            else:
+                self.final_counts.setdefault(m.group(1), (t, line))
+            return True
+        if line.startswith("molt: ") and (" disagree " in line + " " or " demoted " in line):
+            self.final_findings.append((t, line))
+            return True
+        if not over:
+            self.final_odd.append((t, line))
+        return True
+
+    def final_judge(self, now):
+        """The last restart's endings, judged between lines (watch). A finding: ending (2) once a count note
+        shows the check went on past it, else a stop at R. No count note within R: ending (4). Both count
+        notes, no finding and no line unread before them: ending (1), once 25 s have passed since the order
+        and 5 s since the last count note with no new GermOS (boot_begun stops on one: ending (5))."""
+        i8, dk = self.final_counts.get(SLOT), self.final_counts.get(DISK)
+        late = now > self.final_t + RESTART_LIMIT_S
+        if self.final_findings:
+            if i8 or dk:
+                self.stop("the HP's last check found a fault, and the restart went on to its count lines after it: "
+                          "the disk was put back where it had changed, and the disk part is set aside")
+            if late:
+                self.stop("the HP reported a fault during its last restart, and neither a count line nor the remove "
+                          "line came within %.1f s of the restart order: whether the fault was put back, or the HP "
+                          "halted on it, cannot be told from here" % RESTART_LIMIT_S)
+            return
+        if dk and not i8:
+            self.stop("the restart's 'molt: i8042 count' line was lost on the line, so this program cannot call the "
+                      "last restart clean")
+        if not dk:
+            if late:
+                self.stop("%s within %.1f s of 'order: restart', the restart limit: the HP may be hung in its last "
+                          "check, and a watchdog restart may follow" % (
+                              "the restart's 'molt: disk count' line did not come" if i8 else "no count line came",
+                              RESTART_LIMIT_S))
+            return
+        if dk[0] - self.final_t > RESTART_LIMIT_S:
+            self.stop("the restart's count lines came %.1f s after 'order: restart', later than the restart limit of "
+                      "%.1f s" % (dk[0] - self.final_t, RESTART_LIMIT_S))
+        if self.final_odd:
+            self.stop("a line came during the last check that this program could not read, so that check cannot be "
+                      "called clean")
+        if now >= max(self.final_t + S1_STAY_S, max(i8[0], dk[0]) + SETTLE_S):
+            self.final_done = True
+
+    def final_reset_failed(self):
+        """Ending (4), "order: reset failed": the seed says it after the count notes and the flush, and runs on
+        with the old driver alone. Never a request to power the HP on again."""
+        i8, dk = self.final_counts.get(SLOT), self.final_counts.get(DISK)
+        clean = i8 and dk and not self.final_findings and not self.final_odd
+        self.stop("the restart did not take: the HP said 'order: reset failed', and runs on with the old driver "
+                  "alone", after=["Only the reset failed: the last check ran first." if clean else
+                                  "So this program cannot say what the last check found."])
+
+    def final_summary(self):
+        """For a stop from the word pulled's question on: what is known of the last check, by the lines seen."""
+        if self.final_t is None:
+            if not self.final_sent:
+                return ["The restart for the last check had not been sent: that check did not run, and the closing "
+                        "check judges everything this boot wrote."]
+            return ["Neither the answer to the restart for the last check nor any of its count lines came: the last "
+                    "check may not have run, or its lines were lost."]
+        ft = self.final_t
+        i8, dk = self.final_counts.get(SLOT), self.final_counts.get(DISK)
+        out = ["During the restart the HP said: %s (%.1f s after the restart order)." % (ln, t - ft)
+               for t, ln in self.final_findings]
+        if i8 and dk:
+            out.append("Both of the restart's count lines came: '%s' %.1f s and '%s' %.1f s after the restart order."
+                       % (i8[1], i8[0] - ft, dk[1], dk[0] - ft))
+            if not self.final_findings and not self.final_odd:
+                out.append("So the last check ran and found nothing wrong: the HP writes its disk count line only "
+                           "after that check, and only when no finding set the disk part aside.")
+        elif dk:
+            out.append("The restart's 'molt: disk count' line came (%.1f s after the restart order), which the HP "
+                       "writes only after its last check and only when no finding set the disk part aside; but its "
+                       "'molt: i8042 count' line, just before it, was lost." % (dk[0] - ft))
+        elif i8:
+            out.append("The restart's 'molt: i8042 count' line came (%.1f s after the restart order), but its 'molt: "
+                       "disk count' line did not: the HP leaves that line out when a finding set the disk part aside, "
+                       "so either a finding's line was lost, or that count line itself was." % (i8[0] - ft))
+        elif self.final_removed:
+            out.append("No count line came: the HP halted in its last check, as its remove line says.")
+        elif self.final_findings:
+            out.append("No count line came after the finding: the HP may have halted on it with its remove line lost, "
+                       "or its lines were lost.")
+        else:
+            out.append("None of the restart's count lines came: the last check may not have run, or its lines were "
+                       "lost.")
+        out += ["A line came during the last check that this program could not read: %r. It may have been a "
+                "finding." % ln for _, ln in self.final_odd]
+        return out
 
     def boot_note(self, t, line):
         """The molt: boot note (loader.asm:3870-3888, written once a boot, after every S8: part line): this
@@ -1064,8 +1230,14 @@ class DiskDay(Day):
         it is a stop at S7: alive, whose reason names that line (an S8: recovery line says why the HP restarted).
         While germos restart waits for its answer, the new boot is that restart, its order: restart lost."""
         seen = (" (its 'S7: alive' line was lost; a later line of the new boot came: %s)" % lost) if lost else ""
+        standin = False
         if not self.restarting and self.restart_asked is not None:
             self.restart_taken(t, standin=True)
+            standin = True
+        if self.final_t is not None:
+            # Item 21f, ending (5): GermOS started again after the last restart, so the stick is still in.
+            self.stop("GermOS started again after the restart for the last check, %.1f s after the restart order: the "
+                      "GermOS stick is still in the HP%s" % (t - self.final_t, seen), after=[FINAL_NEW_BOOT], alive=True)
         if self.restart_by is not None:
             self.stop("the HP started again %.1f s after the restart order, before its 'molt: disk count' line, "
                       "the line that follows the disk part's last write%s" % (t - self.restart_at, seen), alive=True)
@@ -1079,6 +1251,8 @@ class DiskDay(Day):
         self.restarting = False
         self.armed = False
         self.new_boot()
+        if standin:
+            self.answer = "restart"     # item 21f (review 7): new_boot() wiped it; ask() ends on it, sending no more
 
     def watch(self):
         """Between lines: the silence limit, the restart limit, and every service still running.
@@ -1090,7 +1264,9 @@ class DiskDay(Day):
             if self.armed and self.last_answer is not None and now - self.last_answer > SILENCE_S:
                 self.stop("the HP gave no answer for %.0f s, the silence limit, while its disk part could take a turn: "
                           "it may be hung, and a watchdog restart may follow" % SILENCE_S)
-            if self.restart_by is not None and now > self.restart_by:
+            if self.final_t is not None:
+                self.final_judge(now)           # item 21f: the last restart has its own endings, R among them
+            elif self.restart_by is not None and now > self.restart_by:
                 self.stop("the HP did not finish its restart: no 'molt: disk count' line within %.1f s of 'order: "
                           "restart', the restart limit: it may be hung, and a watchdog restart may follow"
                           % RESTART_LIMIT_S)
@@ -1119,9 +1295,11 @@ class DiskDay(Day):
             if self.word_phase is not None and not self.asking:
                 self.early_words()
 
-    def early_words(self):
+    def early_words(self, said=None):
         """Item 21e: in the live boots, a line typed before its word is asked for is answered with what is
-        still awaited, and is not kept for later. A closed terminal is kept: the question then stops on it."""
+        still awaited, and is not kept for later. A closed terminal is kept: the question then stops on it.
+        Item 21f: word_phase gives the whole answer; said, when given, is used instead (a word typed just
+        before a question)."""
         while True:
             try:
                 w = self.stdin_q.get_nowait()
@@ -1130,8 +1308,23 @@ class DiskDay(Day):
             if w is None:
                 self.stdin_closed = True
                 continue
-            self.say("Not yet: this program is waiting for %s. It asks for the word %s after that; what you typed "
-                     "was not kept." % (self.word_phase(), FINISH_WORD if self.live_n == LIVE_BOOTS + 4 else NEXT_WORD))
+            self.say(said or self.word_phase())
+
+    def live_line(self):
+        """Item 21e's answer to a word typed before a live boot's question."""
+        return ("Not yet: this program is waiting for %s. It asks for the word %s after that; what you typed was not "
+                "kept." % (self.live_awaits(), FINISH_WORD if self.live_n == LIVE_BOOTS + 4 else NEXT_WORD))
+
+    @staticmethod
+    def table_line():
+        """Item 21f: the answer to a word typed while the table is read."""
+        return ("Not yet: this program is reading the disk's table from the log. Then it asks you to pull the GermOS "
+                "stick out and type the word %s; what you typed was not kept." % PULL_WORD)
+
+    @staticmethod
+    def final_word_line():
+        """Item 21f: the answer to a word typed once the word pulled is taken."""
+        return FINAL_NO_WORD
 
     def live_awaits(self):
         """What a live boot still waits for before its word is asked for, in the owner's words."""
@@ -1356,6 +1549,12 @@ class DiskDay(Day):
             self.poll_until(lambda: self.healthy, index, "the health mark",
                             "It usually comes %.0f s after it." % HEALTH_MARK_S, need)
         if self.mark_standin and not self.s8_healthy:
+            # Item 21f (review 10): a poll can end between the last count note and S8: healthy, which the seed
+            # prints straight after them; it is called lost only if it has not come 1 s later.
+            end = mono() + 1.0
+            while not self.s8_healthy and mono() < end:
+                self.pump(0.1)
+        if self.mark_standin and not self.s8_healthy:
             self.say("(The health mark's own line was lost on the line: its molt healthy note, with this boot's "
                      "number, stands for it.)")
 
@@ -1413,7 +1612,9 @@ class DiskDay(Day):
                 self.stdin_closed = True
 
     def wait_word(self, wanted, index=None, polling=True):
-        """The owner's word, typed here; polls go on meanwhile when polling."""
+        """The owner's word, typed here; polls go on meanwhile when polling. Item 21f (review 10): every 60 s
+        it says that it waits, and that there is no hurry, as the live boots' word does."""
+        start = said = mono()
         while True:
             if self.stdin_closed:
                 self.stop("the terminal closed before the word %s" % wanted)
@@ -1424,6 +1625,10 @@ class DiskDay(Day):
                     self.poll(index)
                 else:
                     self.pump(0.2)
+                if mono() - said >= WORD_REMIND_S:
+                    self.say("Still waiting for the word %s: %.0f s since it was asked. There is no hurry; the HP still "
+                             "answers every %.0f s." % (wanted, mono() - start, DISK_POLL_S))
+                    said = mono()
                 continue
             if w is None:
                 self.stdin_closed = True
@@ -1588,6 +1793,8 @@ class DiskDay(Day):
         if self.word_mode:              # item 21e: which way the live boots end, said once
             self.say("Each live boot ends when you type a word here: %s after boots 5 and 6, %s after boot 7. This "
                      "program asks for it." % (NEXT_WORD, FINISH_WORD))
+            self.say("After boot 7 you pull the GermOS stick out and type %s here; then the HP restarts once more, "
+                     "for its last check." % PULL_WORD)
         else:
             self.say("In the twin each live boot ends by itself, %.0f s after its keyboard ready line: no word is "
                      "asked for it." % LIVE_DWELL_S)
@@ -1700,7 +1907,7 @@ class DiskDay(Day):
         # Item 21e: from here a word typed before its question is told what is still awaited (early_words).
         self.live_n = 5
         if self.word_mode:
-            self.word_phase = self.live_awaits
+            self.word_phase = self.live_line
         self.restart()
 
         notes = "Keep typing notes, and launch the calculator once if not yet done; nothing else is needed from you."
@@ -1726,7 +1933,7 @@ class DiskDay(Day):
             if self.word_mode:
                 self.live_word(n, 1000 + i, last)
                 if last:
-                    self.word_phase = None
+                    self.word_phase = self.table_line   # item 21f: the table, then the stick and pulled
                 else:
                     self.live_n, self.live_started = n + 1, False
             else:
@@ -1734,7 +1941,8 @@ class DiskDay(Day):
             self.poll(1000 + i)
             if not last:
                 self.restart()
-        self.word_phase = None
+        if not self.word_mode:
+            self.word_phase = None
 
     def part_is(self, state, expect):
         """This boot's disk part is the expected one in state: by its S8: part line, or (review 11) by its molt
@@ -1748,9 +1956,12 @@ class DiskDay(Day):
         the ready line is told once that the notes may be too few, and taken all the same. Nothing is typed
         for the owner."""
         w, other = (FINISH_WORD, NEXT_WORD) if last else (NEXT_WORD, FINISH_WORD)
+        # Item 21f (review 8): a word typed since the last line came, before this question, is not its answer.
+        self.early_words("Not yet: that came before this program asked for the word %s, and was not kept." % w)
         self.say("When you have typed %d notes on this boot, type the word %s here and press Enter." % (NOTES_PER_BOOT, w))
         self.say("Then %s. There is no hurry: this program asks the HP every %.0f s meanwhile." % (
-            "the day ends" if last else "the HP restarts", DISK_POLL_S))
+            "this program reads the disk's table, and asks you to pull the GermOS stick out for one more restart"
+            if last else "the HP restarts", DISK_POLL_S))
         self.asking = True
         start = said = mono()
         try:
@@ -1828,6 +2039,9 @@ class DiskDay(Day):
         ok = di and any("probation %d/%d" % (LIVE_BOOTS, LIVE_BOOTS) in ln for ln in table[di[-1]:])
         if proc.returncode or not ok:
             self.stop("the chart's table does not say probation %d/%d for the disk" % (LIVE_BOOTS, LIVE_BOOTS))
+        if self.word_mode:
+            self.final_end()            # item 21f: on a port or a rehearsal, the stick out and one more restart
+            return
         self.halted = True
         self.say("Stop typing.")
         self.say("Power the HP off.")
@@ -1836,6 +2050,46 @@ class DiskDay(Day):
         self.say("Next, by HP-8d.md: the closing check on the live USB.")
         self.say("The ring's closing word comes after that check.")
         self.say("Sitting 2 is done: all seven boots, and the disk's table says probation %d/%d." % (LIVE_BOOTS, LIVE_BOOTS))
+
+    def final_end(self):
+        """Item 21f (deviation 28): sitting 2's end on a port or a rehearsal, as sitting 1's: stop typing, the
+        stick out, the word pulled typed here (the polls and L going on, no clock), germos restart, and
+        nothing sent after its order: restart. Then final_judge decides: ending (1) here, a stop otherwise."""
+        self.say("Stop typing on the HP.")
+        self.early_words(self.table_line())     # words typed while the table was read: answered, not kept
+        self.word_phase = None
+        self.final = True
+        self.say("Pull the GermOS stick out of the HP now. Leave the HP on.")
+        self.say("Then type the word %s here and press Enter." % PULL_WORD)
+        self.wait_word(PULL_WORD, 1000 + LIVE_BOOTS)
+        self.word_phase = self.final_word_line      # a word typed from here, pulled twice among them
+        self.say("Asking the HP to restart once more, for its last check: it reads again every sector fingerprinted "
+                 "on this boot. Do not touch the HP; nothing is needed from you.")
+        self.final_sent = True
+        self.restart()
+        self.halted = True              # nothing is sent after the restart's order
+        self.say("Waiting %.0f s for the restart: its last check, then the reset. If GermOS starts again, the stick "
+                 "is still in." % S1_STAY_S)
+        while not self.final_done:
+            self.pump(0.1)
+        ft = self.final_t
+        i8, dk = self.final_counts[SLOT], self.final_counts[DISK]
+        self.word_phase = None
+        self.say("The last check found nothing wrong.")
+        self.say("The restart's count lines came with no finding before them: '%s' %.1f s and '%s' %.1f s after the "
+                 "restart order. The HP writes its disk count line only after that check, and only when no finding "
+                 "set the disk part aside." % (i8[1], i8[0] - ft, dk[1], dk[0] - ft))
+        self.say("That check read again every sector fingerprinted on this boot, after the disk part's last turn, "
+                 "and each matched its fingerprint.")
+        self.say("GermOS did not start again within %.0f s of the restart order: the GermOS stick is out, as it should "
+                 "be." % S1_STAY_S)
+        self.say("This check does not replace the closing check on the live USB, which still comes next.")
+        self.say("Sitting 2 is done: all seven boots, the disk's table says probation %d/%d, and the last check found "
+                 "nothing wrong." % (LIVE_BOOTS, LIVE_BOOTS))
+        self.say("The services stop now.")
+        self.say(FINAL_POWER)
+        self.say("Next, by HP-8d.md: the closing check on the live USB. The ring's closing word comes after that "
+                 "check.")
 
     def take_gate(self):
         """WITNESS.md's take gate for the disk, just before each send of the take: the record read again.
@@ -2059,6 +2313,13 @@ class DiskDay(Day):
         # stop (silence, Ctrl-C, a closed line), the part may be live at the next boot.
         if self.sitting == 2 and self.take_maybe and self.taken != self.sha and TAKE_MAY_LIVE[0] not in after:
             after += list(TAKE_MAY_LIVE)
+        if self.final:                  # item 21f: what is known of the last check, and the stick
+            try:
+                after += self.final_summary()
+            except Exception:           # the stop's lines must still come
+                after.append("What is known of the last check could not be said: tell the orchestrator.")
+            after.append(FINAL_STICK_IN if getattr(exc, "alive", False) and self.final_t is not None
+                         else FINAL_STICK_OUT)
         for line in after:
             self.say(line)
         if self.sitting == 1:
@@ -2068,6 +2329,9 @@ class DiskDay(Day):
         else:
             for line in AFTER_LINES_NO_UNDO:
                 self.say(line)
+        if self.final:                  # item 21f: the last words, whatever the HP's screen shows
+            self.say(FINAL_POWER)
+            self.say(FINAL_CLOSING)
         self.trace(exc)
 
     def stop_now(self, exc):
