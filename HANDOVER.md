@@ -3,6 +3,16 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, evening, orchestrator — **Item 22d is merged (fa1ec38), and the practice on the real HP
+PASSED, by the owner's hand; no GermOS was started.** Ubuntu 26.04.1 from the owner's Ventoy drive. `--prepare` with no other
+stick stopped and knew the Ventoy drive as the live USB; with the old GermOS stick it refused an EFI system partition; with
+the SD card in its reader it made GMCOPY8D. `--opening` made opening-8d-20261226-174549.gmc; `--closing` said compare: SAME and
+PASSED. The card is kept as it is, so HP day starts at `--opening`. **For HP-8d.md:** fetch the files with one line each (a
+one-line fetch with curly brackets brought two of three); before `--opening` and `--closing` open the card's window in the
+file manager, then list its folder, and give `--closing` the full file name (a star stopped with "is not the opening copy's
+file", most likely because the card was not mounted yet). Next: the owner's word on freezing hp-copy.sh and copy8d.py
+(item 22d's `freeze-proposal.txt`), then item 21h, item 23. Before that, the same day:
+
 **Last updated:** 26 December 2026, builder — **Ring 8d item 22, fourth run (item 22d), is DONE, in three sessions:
 `stage8/hp-copy.sh` (`565732e8…01a9`) takes the owner's SD card and Ubuntu 26.04's mount folder; `stage8/copy8d.py`
 unchanged (`7e4f977b…5a6a`); fake roots only, inside checkhp8d.py's frozen contract.** A stick whose sysfs `ro`, or its
