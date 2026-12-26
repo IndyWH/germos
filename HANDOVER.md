@@ -3,6 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, builder — **Ring 8d item 22 is DONE: `stage8/copy8d.py` (`237f1f11…8485`) and
+`stage8/hp-copy.sh` (`079ee042…6cd0`), the copy logic with the backup-header check and the copy script (`--prepare`,
+`--opening`, `--closing`), written new on the drafts' frame and judged on fake roots only.** Neither ever ran as root or
+on a device. Probe 85 checks, 0 failed (each wall taken out of a copy shown to do harm); checkhp8d.py 134 checks, 0
+failed; 8d tests 1 and 3 on the new draft folder `item22` (hp-flash8d.sh and dup8d.py only) PASS; 8c test 1, 8b test 1
+and 8a's whole gate PASS; the build `718f54c9…fcee` before and after. **STOP: the reviewer, then the freeze (the
+owner's word) and the watched list.** Everything is in `stage8/out/probe8d/item22/`. Before that, the same day:
+
 **Last updated:** 26 December 2026, orchestrator — **Items 21f (c396400) and 20c (64b2604) are reviewed and merged; item 22
 is next, then 21g, both before item 25.** 21f's review: CONCERNS, nothing blocks; its words after a finding and "the stick is
 out" said from silence go to item 21g. 20c's review: CONCERNS, nothing blocks. **Item 28's steps by hand, from it:** (1) after
@@ -8380,8 +8388,61 @@ owner's reading, every run and gate).
 - **Slips:** a `python3 -` heredoc edited my own rehearse21f.py; one command named a script path through a shell
   variable; logs read with grep/tail/sed in Bash. All on my own unfrozen files (README, "For the orchestrator").
 
+**Item 22 (26 December 2026): `stage8/copy8d.py` and `stage8/hp-copy.sh`. DONE, waiting for the reviewer and the
+freeze.**
+
+From main at `7bd7d71`. `stage8/copy8d.py` **`237f1f1104663654d98c5a6c41c4211689e3ea12582bf60cbc82903cbf6b8485`** (357
+lines) and `stage8/hp-copy.sh` **`079ee042a8a0bc63eeec1a22d3a3c7076a25a26cf9aaaa67f54c0b3b1b7b6cd0`** (725 lines, mode
+644: the owner runs `sudo bash hp-copy.sh`). The contract is checkhp8d.py's docstring; no disagreement with plan-8d.md
+or the brief was found. Everything is in `stage8/out/probe8d/item22/` (README: what was kept and changed from the
+drafts, the seven points, the live-USB table, the tools, the probe's walls, the gates, the owner's six screens word for
+word; diffs from the drafts; `freeze-proposal.txt`; SHA256SUMS).
+- **copy8d.py:** the HP's N pinned; nothing opened before it is known to be a regular file (not a link) of a
+  container's exact size, stdin only a pipe or a file; every length and offset bounded first (a home build outside the
+  home is refused, not skipped); `--pack` reads all input first, writes a `.part` with the header last, renames, and
+  prints the data's and the whole file's hashes; no exception text ever printed.
+- **hp-copy.sh:** `set -Eeuo pipefail`, an ERR trap, a check on every step, one output stream; every stop says done,
+  not done, the HP's disk's state and what to do next; the HP's disk set read-only with each partition and read back
+  twice before anything opens it; the device list and flags checked again before every later step; the live USB traced
+  through `/cdrom` and the other live mount points, loop files and device-mapper, with iso9660, Ventoy and
+  outside-`/media/` marks as backstops; `--prepare` shows size, model and the serial's last four, takes one `y`, then
+  every wall and the identity again, and once more just before `mkfs.vfat -F 32 -n GMCOPY8D`; `--opening` and
+  `--closing` write one new, never-overwriting file on a checked `GMCOPY8D` mount with room for it, read the HP's area
+  twice, `sync`, read back with `iflag=direct`, `--check`, then unmount and power off; `--closing`'s last line is
+  PASSED, FAILED or "did NOT pass" with what not to do. It checks itself and copy8d.py against `SHA256SUMS` beside it.
+- **Two rounds.** The first files passed every probe part and checkhp8d.py, 8d tests 1 and 3; a last read-through
+  fixed four things (a wrong byte count in a comment, a zero-byte write loop, a stop's words while the flags were being
+  set, an unchecked number). Every gate ran again on the final files.
+- **The gates**, each alone, ports free and the build `718f54c9…fcee` before and after each: the probe (5 parts at
+  once) 85 checks, 0 failed; `DISK_8D_DRAFT=stage8/out/probe8d/draft/item22 python3 stage8/checkhp8d.py` `134 checks, 0
+  failed`; with the same draft, `8d test 1: PASS (18 s)` and `8d test 3: PASS (2123 s)`, each `... on a draft` (the
+  draft gives only hp-flash8d.sh and dup8d.py; the logs' "the draft:" lines say so); `8c test 1: PASS (71 s)`; `8b test
+  1: PASS (6 s)`; `./stage8/test-8a.sh` whole (it takes no test number): `PASS  test 1: PE32+ ...`, `All automated
+  tests passed.`, exit 0.
+- **One refusal**, by this repo's bodyguard: my log's name held `/dev` (`logs/dev-checkhp-1.log`); renamed once, as it
+  said. No refusal from Kiln. **Slips:** one `2>/dev/null` in a waiting command; my own logs read with grep/tail/cat in
+  Bash. No real call, the records untouched, the environment never read, the HP, the serial port, broker/probe.py's
+  socket and 9995 never used.
+
 ## Next action
 
+**Ring 8d item 22 is DONE (26 December 2026).** `stage8/copy8d.py` and `stage8/hp-copy.sh` are written and judged on
+fake roots (`stage8/out/probe8d/item22/`). **STOP (plan item 22): the reviewer reads them before they are merged; the
+freeze is the owner's word; then the watched list.** For the orchestrator:
+- `freeze-proposal.txt` holds the two `PROTECTED` lines and the payload rows. Ring 8d test 4's cage wants both paths
+  protected now that they exist, so test 4 is red on that clause until the freeze is applied. Test 4 was not run.
+- For the reviewer: Ubuntu 25.10 and later ship uutils coreutils by default; `dd iflag=direct status=none`, `stat -f -c
+  '%a %S'` and `readlink -f` must behave as GNU's (I believe they do, unverified here); a failure would stop the script
+  at that step with nothing written. shellcheck is not installed here, so it was not run.
+- For HP-8d.md (item 25): run from the fetched folder beside `SHA256SUMS`; after `--prepare` unplug and replug the stick;
+  `--opening /media/ubuntu/GMCOPY8D`; start the live USB the normal way, not `toram`; the read-only flags last until the
+  HP restarts.
+- The one way the live USB is not handled is in the README (point 3): an untraced, unmarked live USB with no copy stick
+  plugged in would be shown to the owner as the stick to prepare, and formatted only on `y`.
+
+Items 23 and 21g wait.
+
+Earlier the same day —
 **Ring 8d item 20c is DONE (26 December 2026).** The review of item 20b is answered in `broker/witness.py`
 (`19b70e0d…a361`; the disk slot only, refusals before anything is made). Everything is in `stage8/out/probe8d/item20c/`.
 It is a watched tool, so the launcher stops. For the orchestrator:
