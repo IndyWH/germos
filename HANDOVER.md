@@ -3,6 +3,15 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, orchestrator — **Item 22b (2f8d5a1) is reviewed and merged, but NOT ready to freeze: item
+22c is next, then its diff is reviewed, then the freeze goes to the owner.** The review found no way to write the HP's disk
+and all 13 points in the code. Five fixes: `--opening` must stop, not warn, when valid notes lie past the notes' end, because
+GermOS appends at the first sector that is not a valid record (loader.asm:2380-2393) and would write over the older ones;
+`--closing` must not say PASSED after that warning; a whole copy must not be called bad because its count is 0; `die` must
+turn errexit off; two texts. By Ubuntu's own package lists `gnudd` is in the 25.10, 26.04 and 26.10 live images. After the
+freeze the orchestrator, not the builder, copies the two files into release-8d/ (item 26). Item 21h follows 22c. Before
+that, the same day:
+
 **Last updated:** 26 December 2026, builder — **Ring 8d item 22, second run (item 22b), is DONE: the review of item 22
 (e3f9869), points 1 to 13, answered in `stage8/hp-copy.sh` (`ca17398f…5994`) and `stage8/copy8d.py` (`0cb80c4a…0330`),
 on fake roots only; every wall e3f9869 had is kept.** `--closing` takes only an `opening-8d*.gmc`, names the one used
