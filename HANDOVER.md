@@ -3,6 +3,15 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, orchestrator — **Item 21g (5088f75) is reviewed and merged; item 22 (e3f9869) is reviewed
+and is NOT ready to freeze.** 21g's review: CONCERNS, nothing blocks; its points (`S7: link up` is a boot's own start line, not
+a running boot's; the new-boot words after a watchdog reset; a count line sooner than the seed's notice can come only from
+`! molt` typed on the HP; sitting 1's end said from silence) are item 21h, before item 25. Item 22 was merged by the launcher
+before its review, because its files were on no watched list; they are on it now. Its review found no path to a write on the
+HP's disk, but `--closing` can pass on the wrong file, a failed copy keeps its good name, 0 notes passes, and the Rust `dd`
+0.8.0 of Ubuntu 26.04 is reported to fail direct reads. **Item 22b answers it and is next; then its diff is reviewed; then
+the freeze goes to the owner. Nothing is served to the HP from e3f9869.** Before that, the same day:
+
 **Last updated:** 26 December 2026, builder — **Ring 8d item 21, seventh run (item 21g), is DONE: the review of item
 21f (c396400), points 1 to 6, in `stage8/hp-day.py` (`d92fb3ed…c23c`), the last restart's code only; the i8042 day and
 `--twin`'s end of sitting 2 unchanged to the byte.** Ending (1) now says only that no new GermOS was heard, that silence
