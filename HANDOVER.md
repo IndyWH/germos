@@ -3,6 +3,18 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, builder — **Ring 8d item 21, seventh run (item 21g), is DONE: the review of item
+21f (c396400), points 1 to 6, in `stage8/hp-day.py` (`d92fb3ed…c23c`), the last restart's code only; the i8042 day and
+`--twin`'s end of sitting 2 unchanged to the byte.** Ending (1) now says only that no new GermOS was heard, that silence
+cannot show the stick is out, and asks for it out if it is in; after a finding the words say the finding is why the disk
+count line is missing; i8042's count line seen means the check had ended (no "hung in its last check"); an `order:` line
+not read whole after both count lines is a stop; `S7: mouse ready` and `S7: link up` are not findings; a line typed with
+Enter on the HP cannot be told apart from a garbled finding and stays a stop (for HP-8d.md: type nothing from `pulled`
+on); a restart by itself in the wait for `pulled` says the new boot may have written; the power words pass by
+themselves. Final file 180 case runs, 0 failed; c396400's 20 cases, 17 failed (the 3 others said why). 8d tests 3, 1, 2
+on the draft, the take, 8c tests 1 to 3, 8b test 1 and ring 8a's gate whole (its test 1 among them) PASS; the build still `718f54c9…fcee`. Everything is in
+`stage8/out/probe8d/item21g/`. Before that, the same day:
+
 **Last updated:** 26 December 2026, builder — **Ring 8d item 22 is DONE: `stage8/copy8d.py` (`237f1f11…8485`) and
 `stage8/hp-copy.sh` (`079ee042…6cd0`), the copy logic with the backup-header check and the copy script (`--prepare`,
 `--opening`, `--closing`), written new on the drafts' frame and judged on fake roots only.** Neither ever ran as root or
@@ -8424,8 +8436,69 @@ word; diffs from the drafts; `freeze-proposal.txt`; SHA256SUMS).
   Bash. No real call, the records untouched, the environment never read, the HP, the serial port, broker/probe.py's
   socket and 9995 never used.
 
+**Item 21g (26 December 2026): the review of item 21f, points 1 to 6. DONE.**
+
+From main at `e3f9869`. `stage8/hp-day.py` is now **`d92fb3ed7fecccfff5d7ceec65ad86a17585cd9511fde64019612bd334d0c23c`**
+(2,676 lines; c396400's `f79ac55d…47cd` kept as `stage8/out/probe8d/item21g/old/hp-day-c396400.py`). The changes lie
+only in the last restart's code (`final_line`, `final_judge`, `final_summary`, `final_end`, one guarded line of
+`boot_begun`, two constants, the docstring; `same21g.py`). Everything is in `stage8/out/probe8d/item21g/` (README:
+each point, the runs, the cases on the old files, the gates).
+- **1.** After a finding, i8042's count line alone is told as the finding's doing ("as the finding reported above
+  did"), never as a lost line; at R with i8042's line seen, "the check had ended, but this program cannot say what it
+  found" (no "may be hung in its last check", which stays where no count line came).
+- **2.** Ending (1): "No new GermOS was heard on the serial line within 25 s of the restart order." / "That alone cannot
+  show that the GermOS stick is out: a serial line that stopped working after the count lines would look the same
+  from here." / FINAL_STICK_OUT. broker/probe.py's reader ends silently when the adapter goes, so the line's loss is
+  said in (1), not made a stop: the check's result is known from the count lines, the owner's acts are the same. An
+  `order:` line not read whole after both count lines is a stop (it may be `order: reset failed` garbled), what is
+  known of the check still said.
+- **3.** New cases: `order: reset failed` lost ((1), no reset claimed) and garbled (a stop), `S7: alive` garbled ((5)),
+  the 60 s reminder for `take` and sitting 1's `pulled`. item 21f's README corrected by dated lines (its claims at
+  :19-20, :44, the P-twin row, :175-176, :235 and R5's "nothing sent after the order"); its SHA256SUMS made again
+  (README's line only). The probe's reader-thread error mended (no word into a stdin it closed).
+- **4.** In the wait for `pulled`: a finding line, the remove line, and a restart by itself, each a stop sending no
+  restart; the last now says FINAL_NEW_BOOT. The not-sent line ends "the closing check judges everything written to
+  the disk".
+- **5.** "In its last check the HP reported: '…'" replaces "During the restart the HP said"; the power words pass by
+  themselves (176 day logs), no exception.
+- **6.** `S7: mouse ready` and `S7: link up` read whole are not findings. A line typed with Enter on the HP reaches
+  the serial line as its own text with no marker (the raw echo; item 21f's real-seed log shows it), like a finding
+  garbled out of its marker: not told apart, so a stop, whose words now name it. For HP-8d.md: nothing typed on the
+  HP from `pulled` on.
+- **The runs:** R1 to R6 six at once, 68 rehearsal cases 0 failed (item 21f's 58, 33 judged anew openly, and 10 new);
+  the probe's free part 9, 0 failed; its twin part alone `probe21g: 100 cases, 0 failed (3532 s)`, no traceback; item
+  21f's `qemu21f.py` clean and stray alone, 0 failed each (the real seed's (1) and (3) in the new words); the power
+  words ok. **Final file 180 case runs, 0 failed. c396400's file: 20 cases, 17 failed** (`g-alive-garbled` and
+  `g-s1-pulled-wait` pass there, the behaviour already right; `f-nocount` passes, its words rightly kept); **1d2805c's:
+  both reminder cases fail.** A first R1-R6 run (also 0 failed) is kept in `first-run/`: the scripts' sum changed after
+  it; its one odd count (66 orders in the fake's own list for f-garbled-restart, 54 in its whole chart log) did not
+  come back alone or in the counted run.
+- **The gates**, each alone, ports free and the build `718f54c9…fcee` between them: 8d test 3 on the draft `item21t`
+  `8d test 3: PASS (2123 s)`; 8d test 1 `PASS (16 s)`; 8d test 2 `PASS (576 s)`; `checkwitness.py --take` `agree: the
+  take sent once, after the word; all 73 orders answered, 7 boots, exit 0, 353.4 s; …`; 8c test 1 `PASS (71 s)`, test 2
+  `PASS (576 s)`, test 3 `PASS (708 s)`; 8b test 1 `PASS (7 s)`; `./stage8/test-8a.sh` whole (no test number):
+  `PASS  test 1: PE32+ x86-64 EFI application; the stick as 7c; …`, `All automated tests passed.`, exit 0. The image
+  was rebuilt by the gates; BOOTX64.EFI's sum the same before and after.
+- No refusal. No real call; nothing written to the repo's records; the environment never read; the HP, the serial
+  port, broker/probe.py's socket and 9995 never used. **Slips:** one `python3` heredoc in Bash wrote three helper copies
+  of my own; `cd` in two compound commands; my own logs read with grep/tail/cut/sed/awk in Bash. Frozen files only with
+  Read and Grep.
+
 ## Next action
 
+**Ring 8d item 21, seventh run (item 21g), is DONE (26 December 2026).** The review of item 21f is answered in
+`stage8/hp-day.py` (`d92fb3ed…c23c`), the last restart's code only. It is a watched tool, so the launcher stops. For
+the orchestrator:
+- **For HP-8d.md (item 25):** from the word `pulled` on, nothing may be typed on the HP: a line typed with Enter in the
+  last restart cannot be told from a garbled finding, and stops the day. Ending (1) asks for the stick out if it is
+  still in: silence cannot show it is out.
+- **Sitting 1's end says the same thing from silence** ("GermOS did not start again within 25 s: the GermOS stick is
+  out, as it should be", hp-day.py's `sitting1`). The review named only sitting 2's (1), so it is unchanged.
+- Item 21f's README now carries dated corrections, and its SHA256SUMS was made again (README's line only).
+
+Item 23 waits.
+
+Earlier the same day —
 **Ring 8d item 22 is DONE (26 December 2026).** `stage8/copy8d.py` and `stage8/hp-copy.sh` are written and judged on
 fake roots (`stage8/out/probe8d/item22/`). **STOP (plan item 22): the reviewer reads them before they are merged; the
 freeze is the owner's word; then the watched list.** For the orchestrator:

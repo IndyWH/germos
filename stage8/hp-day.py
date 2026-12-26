@@ -69,15 +69,18 @@ fingerprint check runs after the boot's last writes. Nothing is sent after
 its "order: restart". The day is done only when both of the restart's count
 lines ("molt: i8042 count", then "molt: disk count", which the seed writes
 only when no finding demoted the part) came within R, no finding and no
-unreadable line came before the last of them, and no GermOS started again
-within 25 s of the order. Every other ending is a stop, told by what was
-seen: a finding put back (the part set aside); the remove line (the HP
-halted); no count line within R, or "order: reset failed"; GermOS starting
-again (the stick still in). From the word pulled's question on, a stop also
-says what is known of the last check, and its last words are to power the
-HP off whatever its screen shows, then the closing check. With --twin
-sitting 2 ends as before: the frozen test 3 sends orders to the twin after
-the day and wants its last line to say probation 3/3.
+unreadable line came before the last of them, and no new GermOS was heard
+within 25 s of the order. Silence cannot show that the stick is out (the
+chart's reader ends without a word if the adapter goes), so the done words
+say what was heard and ask for the stick out if it is still in. Every other
+ending is a stop, told by what was seen: a finding put back (the part set
+aside); the remove line (the HP halted); no count line within R, or "order:
+reset failed", or after both count lines an "order:" line not read whole;
+GermOS starting again (the stick still in). From the word pulled's question
+on, a stop also says what is known of the last check, and its last words are
+to power the HP off whatever its screen shows, then the closing check (item
+21g). With --twin sitting 2 ends as before: the frozen test 3 sends orders
+to the twin after the day and wants its last line to say probation 3/3.
 
 Item 21e's stand-ins for a line lost on the serial line, each from a line the
 seed prints only there: molt: healthy <this boot> for S8: healthy, once its
@@ -706,6 +709,13 @@ FINAL_NEW_BOOT = ("That new boot can have written to the disk: it writes its boo
                   "and its disk part is live from then on. The closing check judges what it wrote.")   # loader.asm:3870
 FINAL_NO_WORD = ("This program asks for no word now: the HP is restarting for its last check. What you typed was not "
                  "kept.")
+# Item 21g (review 6): a running boot's own lines, read whole, are never a finding: the mouse's first packet
+# (stage8.asm:992-997, 10233-10238) and the link (12527). Any other line not read whole stays unread.
+FINAL_ORDINARY = ("S7: mouse ready", "S7: link up")
+# Item 21g (review 6): a line typed with Enter on the HP reaches the serial line as its own text, no marker
+# (the raw echo, stage8.asm:963-964, 12488-12489), as a finding line garbled out of its marker does: not told apart.
+FINAL_UNREAD = ("A line came during the last check that this program could not read: %r. It may have been a finding "
+                "garbled on the line, or a line typed on the HP.")
 BENCH_DISK = os.path.join(HERE, "bench-disk.py")
 DISK_PLAN = os.path.join(REPO, "plans", "parts", "disk.md")
 QUIET = (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP)
@@ -1091,13 +1101,22 @@ class DiskDay(Day):
         demoted the part (count_notes), then nothing but "order: reset failed". So each count note seen whole
         is kept; a finding, or a count note with disagreements, is a finding; and before the last count note
         any line not read whole is kept as one that may have been a finding, garbled. After both count notes
-        any other line is the firmware's (the twin's OVMF writes to serial), or a new boot's (boot_begun).
+        any other line is the firmware's (the twin's OVMF writes to serial), or a new boot's (boot_begun);
+        but an "order:" line not read whole there may be "order: reset failed" garbled: a stop (item 21g).
+        A running boot's own lines, read whole (FINAL_ORDINARY), are never a finding (item 21g).
         True when the line is used up here."""
         if line == "" or line == "S7: alive" or BOOT_RE.match(line) or line == "order: reset failed":
             return False
+        if line in FINAL_ORDINARY:
+            return True
         over = SLOT in self.final_counts and DISK in self.final_counts
         if line.startswith("order: "):
-            if not FINAL_ORDER_RE.fullmatch(line) and not over:
+            if not FINAL_ORDER_RE.fullmatch(line):
+                if over:
+                    self.stop("after the restart's count lines a line beginning 'order:' came that this program could "
+                              "not read: %r. There the HP writes only 'order: reset failed', so it may have been that "
+                              "line, garbled: then the restart did not take, and the HP runs on with the old driver "
+                              "alone" % line)
                 self.final_odd.append((t, line))
             return False                # an answer: ask() may still wait for it
         m = FINAL_COUNT_RE.fullmatch(line)
@@ -1136,11 +1155,14 @@ class DiskDay(Day):
             self.stop("the restart's 'molt: i8042 count' line was lost on the line, so this program cannot call the "
                       "last restart clean")
         if not dk:
+            if late and i8:
+                # Item 21g (review 1): the HP writes its count lines after the check (stage8.asm:11372-11377).
+                self.stop("the restart's 'molt: disk count' line did not come within %.1f s of 'order: restart', though "
+                          "its 'molt: i8042 count' line did: the HP writes its count lines after the last check, so "
+                          "that check had ended, but this program cannot say what it found" % RESTART_LIMIT_S)
             if late:
-                self.stop("%s within %.1f s of 'order: restart', the restart limit: the HP may be hung in its last "
-                          "check, and a watchdog restart may follow" % (
-                              "the restart's 'molt: disk count' line did not come" if i8 else "no count line came",
-                              RESTART_LIMIT_S))
+                self.stop("no count line came within %.1f s of 'order: restart', the restart limit: the HP may be hung "
+                          "in its last check, and a watchdog restart may follow" % RESTART_LIMIT_S)
             return
         if dk[0] - self.final_t > RESTART_LIMIT_S:
             self.stop("the restart's count lines came %.1f s after 'order: restart', later than the restart limit of "
@@ -1165,12 +1187,12 @@ class DiskDay(Day):
         if self.final_t is None:
             if not self.final_sent:
                 return ["The restart for the last check had not been sent: that check did not run, and the closing "
-                        "check judges everything this boot wrote."]
+                        "check judges everything written to the disk."]     # item 21g: a new boot may have written too
             return ["Neither the answer to the restart for the last check nor any of its count lines came: the last "
                     "check may not have run, or its lines were lost."]
         ft = self.final_t
         i8, dk = self.final_counts.get(SLOT), self.final_counts.get(DISK)
-        out = ["During the restart the HP said: %s (%.1f s after the restart order)." % (ln, t - ft)
+        out = ["In its last check the HP reported: '%s', %.1f s after the restart order." % (ln, t - ft)
                for t, ln in self.final_findings]
         if i8 and dk:
             out.append("Both of the restart's count lines came: '%s' %.1f s and '%s' %.1f s after the restart order."
@@ -1182,6 +1204,12 @@ class DiskDay(Day):
             out.append("The restart's 'molt: disk count' line came (%.1f s after the restart order), which the HP "
                        "writes only after its last check and only when no finding set the disk part aside; but its "
                        "'molt: i8042 count' line, just before it, was lost." % (dk[0] - ft))
+        elif i8 and self.final_findings:
+            # Item 21g (review 1): count_notes leaves the disk's line out on purpose after a finding (stage8.asm:
+            # 10766-10771); nothing was lost.
+            out.append("The restart's 'molt: i8042 count' line came (%.1f s after the restart order), and no 'molt: "
+                       "disk count' line after it: the HP leaves that line out when a finding has set the disk part "
+                       "aside, as the finding reported above did." % (i8[0] - ft))
         elif i8:
             out.append("The restart's 'molt: i8042 count' line came (%.1f s after the restart order), but its 'molt: "
                        "disk count' line did not: the HP leaves that line out when a finding set the disk part aside, "
@@ -1194,8 +1222,7 @@ class DiskDay(Day):
         else:
             out.append("None of the restart's count lines came: the last check may not have run, or its lines were "
                        "lost.")
-        out += ["A line came during the last check that this program could not read: %r. It may have been a "
-                "finding." % ln for _, ln in self.final_odd]
+        out += [FINAL_UNREAD % ln for _, ln in self.final_odd]
         return out
 
     def boot_note(self, t, line):
@@ -1242,8 +1269,9 @@ class DiskDay(Day):
             self.stop("the HP started again %.1f s after the restart order, before its 'molt: disk count' line, "
                       "the line that follows the disk part's last write%s" % (t - self.restart_at, seen), alive=True)
         if not self.restarting:
+            # Item 21g (review 4): in the wait for the word pulled the new boot is GermOS on a disk whose part is live.
             self.stop("the HP restarted by itself, with no restart order from this program: a watchdog reset, "
-                      "a crash or a power cut%s" % seen, alive=True)
+                      "a crash or a power cut%s" % seen, after=[FINAL_NEW_BOOT] if self.final else [], alive=True)
         if self.sitting == 1 and self.restart_t is not None and not self.s1_alive:
             self.s1_alive = True
             self.say("GermOS has started again: the GermOS stick is still in the HP.")
@@ -2081,8 +2109,12 @@ class DiskDay(Day):
                  "set the disk part aside." % (i8[1], i8[0] - ft, dk[1], dk[0] - ft))
         self.say("That check read again every sector fingerprinted on this boot, after the disk part's last turn, "
                  "and each matched its fingerprint.")
-        self.say("GermOS did not start again within %.0f s of the restart order: the GermOS stick is out, as it should "
-                 "be." % S1_STAY_S)
+        # Item 21g (review 2): only what was heard. broker/probe.py's reader ends silently if the adapter goes
+        # (:60-76), so silence cannot show the stick is out; the owner's acts are the same either way.
+        self.say("No new GermOS was heard on the serial line within %.0f s of the restart order." % S1_STAY_S)
+        self.say("That alone cannot show that the GermOS stick is out: a serial line that stopped working after the "
+                 "count lines would look the same from here.")
+        self.say(FINAL_STICK_OUT)
         self.say("This check does not replace the closing check on the live USB, which still comes next.")
         self.say("Sitting 2 is done: all seven boots, the disk's table says probation %d/%d, and the last check found "
                  "nothing wrong." % (LIVE_BOOTS, LIVE_BOOTS))
