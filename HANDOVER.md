@@ -3,6 +3,33 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, night, builder — **Ring 8d item 21, eighth run (item 21h), is DONE: the review of item
+21g (5088f75), points 1 to 8, in `stage8/hp-day.py` (`a12b3e4f…3d40`, 2,752 lines); nothing else in the repo changed.**
+(1) `S7: link up` is a boot's start line (stage8.asm:3817-3819, once a boot after `S7: nic`): out of FINAL_ORDINARY, into
+BOOT_RE; no ordered restart, stop or i8042 day reads a boot differently unless all its earlier start lines are lost; after
+the last restart's count lines it is now ending (5). (2) A restart by itself in the wait for `pulled` says "That new boot
+can have written to the disk, and its disk part may be live." (3) **A false done was possible and is shown on 5088f75 with
+the fake HP:** `! molt` typed before `pulled`, Enter in the 3 s notice, both count notes at once, the check then hung: "The
+last check found nothing wrong.", exit 0. Now a count line sooner than **2.9 s** after the order is a stop; the true count
+lines of the 75 restarts in the real-seed logs came 3.004 s (twin) to 3.086 s, the HP's 3.007 to 3.011 s; the fastest and
+slowest pass. Left:
+an Enter in the notice's last 0.1 s with the check then silent. (4) No "is set aside" then "can be set aside" (after a
+finding, AFTER_LINE_FOUND); a finding "from its last check, or from the disk part's last turns just before it"; "or the HP
+stopped between the two count lines"; a finding with `order: reset failed` no longer says "may have halted on it". (5) The
+four comments' stage8.asm lines, +10. (6) Ending (1) says the serial adapter is not there when its path is gone. (7)
+Sitting 1's end says what was heard, asks for the stick out, and asks the owner to tell the orchestrator of any GermOS boot
+since (plan-8d.md:73-74): **this runs with `--twin` too**; sitting 2's `--twin` end and the i8042 day are unchanged to the
+byte. (8) **The rehearsal's 66 orders: shown.** It closed the pseudo-terminal before the fake's thread ended; judge_done then
+opened the case's own log on the same descriptor and the thread read 4,096 bytes of it: 64 lines, plus 2 true orders, 66;
+the rehearsal now joins the threads first. Probe and rehearsal on the final file 188 case runs, 0 failed (R1-R6 six at
+once; R7, P-twin 100, QEMU clean and stray alone); on 5088f75 19, 16 failed (the other 3 pass by design). 8d tests 3, 1
+and 2 on the draft `item22` (only hp-flash8d.sh and dup8d.py; `item21t` holds older hp-copy.sh and copy8d.py, not used)
+PASS; 8c tests 1, 2, 3 and the take PASS; 8b test 1 PASS; 8a's whole gate PASS; the build `718f54c9…fcee` before and
+after. **For HP-8d.md:** nothing typed on the HP from `pulled` on (a molt word entered in the notice stops the day); a
+GermOS boot after sitting 1's means a new opening copy before sitting 2. **STOP: the reviewer reads the diff since
+5088f75; then item 23.** The launcher will stop on the watched file. Everything is in `stage8/out/probe8d/item21h/`.
+Before that, the same day:
+
 **Last updated:** 26 December 2026, evening, orchestrator — **Item 22d is merged (fa1ec38), and the practice on the real HP
 PASSED, by the owner's hand; no GermOS was started.** Ubuntu 26.04.1 from the owner's Ventoy drive. `--prepare` with no other
 stick stopped and knew the Ventoy drive as the live USB; with the old GermOS stick it refused an EFI system partition; with
