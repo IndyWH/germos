@@ -3,6 +3,28 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, night, orchestrator — **Item 21h (d69e85c) is merged:** hp-day.py `a12b3e4f…4d40`; its whole
+diff read by the orchestrator, 781 sums OK, every gate's PASS line seen; no second review, by the owner's ruling of 26 December
+(one review for each tool). **Item 23 is next.** Two words of the owner's, the same evening:
+
+- **HP day with the bare minimum of typing.** The owner asks for it: no long command, file name or code to type or compare on the
+  HP. The design, for item 25 or an item of its own before it: a helper on mlrig that the owner starts with one paste, as
+  hp-day.py is started. On the live Ubuntu the owner types one short line that opens a login on the HP's serial port; the helper
+  then sends a fixed, reviewed list of commands over the null-modem cable, finds the folder and file names itself, and asks the
+  owner on mlrig for the y before an erase. It takes no free command from anyone, adds no wall and removes none, and runs the
+  frozen hp-copy.sh and the flash script unchanged. To prove first, in a VM with Ubuntu 26.04.1: the live session's login over
+  serial. The fallback is a small starter script fetched under a one-letter name. Codes are read from a photo. HP-8d.md starts
+  with one page of plain steps, and the helper is practised once on the HP.
+- **After HP day and ring 8d's close: Claude as the superuser of GermOS** ("Please add that. You will be faster getting things
+  moving forward when you become the super user of GermOS."). It starts with a brainstorm, a spec and a plan. It needs first: an
+  undo on the HP, tested both ways; a guard for its drives (only its own disk may be written; sticks only on the owner's word for
+  that stick); a reviewed way for the operator to use the serial cable (ORCHESTRATION.md, ruling 3). To settle: which orders
+  Claude may give alone (first idea, as on Kiln: act, then inform; ask for what cannot be undone), what stays the owner's hand, a
+  log the owner can read and a way to stop Claude at once, a restart when nobody is there, and GermOS working with Claude
+  switched off. Nothing changes for ring 8d: its HP day keeps the fixed steps, because the day is the disk part's test.
+
+Before that, the same day:
+
 **Last updated:** 26 December 2026, night, builder — **Ring 8d item 21, eighth run (item 21h), is DONE: the review of item
 21g (5088f75), points 1 to 8, in `stage8/hp-day.py` (`a12b3e4f…3d40`, 2,752 lines); nothing else in the repo changed.**
 (1) `S7: link up` is a boot's start line (stage8.asm:3817-3819, once a boot after `S7: nic`): out of FINAL_ORDINARY, into
