@@ -7,7 +7,9 @@ Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 PASSED, by the owner's hand; no GermOS was started.** Ubuntu 26.04.1 from the owner's Ventoy drive. `--prepare` with no other
 stick stopped and knew the Ventoy drive as the live USB; with the old GermOS stick it refused an EFI system partition; with
 the SD card in its reader it made GMCOPY8D. `--opening` made opening-8d-20261226-174549.gmc; `--closing` said compare: SAME and
-PASSED. The card is kept as it is, so HP day starts at `--opening`. **For HP-8d.md:** fetch the files with one line each (a
+PASSED: **1217 notes (they end at LBA 3266) and 2 home entries**, data SHA-256 `aab9d16e…b6fa` in both copies, read by gnudd
+(the owner's photo). It fits GermOS's own last count on the HP: 1183 notes at the start of its last logged session (9 November,
+ring 8b), which then wrote more. The card is kept as it is, so HP day starts at `--opening`. **For HP-8d.md:** fetch the files with one line each (a
 one-line fetch with curly brackets brought two of three); before `--opening` and `--closing` open the card's window in the
 file manager, then list its folder, and give `--closing` the full file name (a star stopped with "is not the opening copy's
 file", most likely because the card was not mounted yet). Next: the owner's word on freezing hp-copy.sh and copy8d.py
