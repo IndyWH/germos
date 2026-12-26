@@ -3,6 +3,18 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, orchestrator — **Items 21f (c396400) and 20c (64b2604) are reviewed and merged; item 22
+is next, then 21g, both before item 25.** 21f's review: CONCERNS, nothing blocks; its words after a finding and "the stick is
+out" said from silence go to item 21g. 20c's review: CONCERNS, nothing blocks. **Item 28's steps by hand, from it:** (1) after
+item 27's commit and before any paid call, in the builder's unit, from the repo root: `env -u CLAUDECODE
+PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH python3 -B stage8/out/probe8d/item20c/scripts/driver20c.py refusals --
+disk --model claude-opus-5-5 --max-calls 2` must print the claude line and `REFUSALS PASSED` (no model call, no record
+line); (2) before the record line is committed, the log's claude must be `/usr/local/lib/kiln-builder/bin/claude`, its real
+path the one noted before the run, and the `grow: plan` line must give the same version: a fake claude outside the repo still
+passes every refusal; (3) every real run is reported, one with no verdict too; (4) a rehearsal copy made after item 27 holds a
+made-up `agree` for the real build: delete it once read, but a `diverge` from its checks of the brewed part is a real finding.
+item 20c's report says test 4's reader passed with the new claude line in the log; only rehearse28 shows that. Before that:
+
 **Last updated:** 25 December 2026, builder — **Ring 8d item 21, sixth run (item 21f), is DONE: sitting 2 ends with
 the stick out and one more restart (deviation 28), and the review of item 21e answered, in `stage8/hp-day.py`
 (`f79ac55d…47cd`), the disk slot only, the i8042 day unchanged to the byte.** On a port and with `--rehearsal`,
@@ -7685,7 +7697,9 @@ f132454's `db41bb63…3996`, 731). molt.py, claude_backend.py and nasmbox.py are
    - `--max-calls` defaults to disk.md's calls and is refused above 2 or below 1;
    - `--chart` is refused for the disk;
    - with no `--brewed`, history/'s one `*-molt-<hex>-part.bin` for the key is used. **Item 27 should name its history
-     files that way**, or item 28 passes `--brewed` and `--provenance`.
+     files that way**. (Corrected 26 December: item 28 can no longer pass `--brewed` and `--provenance`; item 20c refuses
+     both for the repo's record. So history/ must hold exactly ONE disk part for the key: never commit a regrown one under
+     that name while a witness run may still be needed.)
 3. **The regrow**: tree/'s molt.py with `--max-calls`, `--identity` as given, the live i8042 part from outside tree/, and
    `tree/germline` (refused if it were the repo's). Exit 3 is no verdict. Exit 1 and exit 2 are `unwitnessed disk no
    candidate beats in 2` only when molt.py printed its own ending lines, it asked for candidates 1 and 2, and each was
