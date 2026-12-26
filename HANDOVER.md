@@ -3,6 +3,25 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, builder — **Ring 8d item 22, fourth run (item 22d), is DONE, in three sessions:
+`stage8/hp-copy.sh` (`565732e8…01a9`) takes the owner's SD card and Ubuntu 26.04's mount folder; `stage8/copy8d.py`
+unchanged (`7e4f977b…5a6a`); fake roots only, inside checkhp8d.py's frozen contract.** A stick whose sysfs `ro`, or its
+partition's, is 1 is refused: in `--prepare` before the question and again after the key, in `--opening` and `--closing`
+before "is not mounted for writing". The stop says it is locked against writing and how to move an SD card's slider
+away from LOCK, re-plug the whole reader and run the same command again; after it the only Next line says that, and
+`--closing`'s last line says "did NOT pass: it has not been done yet". A stick mounted under `/run/media/` (udisks2
+2.10.91 on, so Ubuntu 26.04 and 26.10) is taken as well as under `/media/`, nothing wider; the header and the printed
+`--opening` lines give both folders, each with its Ubuntu. "unplug it" says a card reader is unplugged whole; the two
+leftover wordings are fixed. **For HP-8d.md: the reader's other slots must be empty** (a second card in `--opening`
+or `--closing` is no wall, by the orchestrator's ruling). Probe 356 checks, 0 failed (item 22c's 292; the lock, the
+five-slot reader whose power-off takes all five away, `/run/media` and folders beside it, each shown failing on
+983fee4's file or why not; 17 new screens); checkhp8d.py 134, 0 failed; 8d tests 1 and 3 on the draft `item22`
+(hp-flash8d.sh and dup8d.py only) PASS; 8c test 1, 8b test 1 and 8a's whole gate PASS; the build `718f54c9…fcee`
+before and after. The first session was stopped
+by Kiln's rules on an inline-Python edit of the probe; the second by the orchestrator for the `/run/media` fault.
+**STOP: the reviewer reads the diff since 2f8d5a1; the freeze is the owner's word** (`freeze-proposal.txt`). The
+launcher will stop on the watched file. Everything is in `stage8/out/probe8d/item22d/`. Before that, the same day:
+
 **Last updated:** 26 December 2026, orchestrator — **THE OWNER'S WORD: the HP's disk may be wiped and started again.** The
 opening copy and the closing check stay, as the proof that the disk part damaged nothing (spec-8d.md, done-when 5). From now
 on each remaining HP tool gets one review; what could give a false result, erase the wrong stick or disk, or stop the day is

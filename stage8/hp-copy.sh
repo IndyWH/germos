@@ -2,7 +2,8 @@
 # stage8/hp-copy.sh - ring 8d: the copy stick's preparation (W6), the opening copy of the HP's
 # GermOS area, and the closing check (stage8/plan-8d.md, "The HP-day tools and their walls"; the
 # contract is stage8/checkhp8d.py's docstring, frozen at item 16). Item 22b answered item 22's review,
-# and item 22c item 22b's.
+# and item 22c item 22b's; item 22d refuses a stick locked against writing (the owner's SD card),
+# and takes a stick mounted under /run/media as well as under /media.
 #
 # Run by the owner's hand on the HP's live Ubuntu session, from the folder fetched from mlrig,
 # beside copy8d.py and SHA256SUMS:
@@ -10,6 +11,12 @@
 #   sudo bash hp-copy.sh --prepare
 #   sudo bash hp-copy.sh --opening /media/ubuntu/GMCOPY8D
 #   sudo bash hp-copy.sh --closing /media/ubuntu/GMCOPY8D/opening-8d-<date>.gmc
+#
+# Those two folders are Ubuntu 24.04's and 25.10's. From udisks2 2.10.91, so on Ubuntu 26.04 and
+# 26.10, the desktop mounts a stick under /run/media/<user>/ instead:
+#
+#   sudo bash hp-copy.sh --opening /run/media/ubuntu/GMCOPY8D
+#   sudo bash hp-copy.sh --closing /run/media/ubuntu/GMCOPY8D/opening-8d-<date>.gmc
 #
 # The walls, in every mode, before anything else is opened:
 #   - the HP's disk is the one disk that is non-removable, on an ata<k> port under the AHCI
@@ -57,7 +64,8 @@ SYS="$ROOT/sys"
 DEV="$ROOT/dev"
 MOUNTS="$ROOT/proc/mounts"
 SWAPS="$ROOT/proc/swaps"
-MEDIA="$ROOT/media/"
+MEDIA="$ROOT/media/"           # where the desktop mounts sticks on Ubuntu 24.04 and 25.10
+RUN_MEDIA="$ROOT/run/media/"   # and from udisks2 2.10.91, so on Ubuntu 26.04 and 26.10
 HP_N=488397168
 HEAD=67584
 TAIL=33
@@ -91,18 +99,29 @@ P_STRAY=""
 P_SDIFF=""
 FORMATTING=no
 DD=dd
+LOCKED_DEV=""
+LOCKED=no   # yes: the run stopped because the stick is locked against writing
+LOCK_HOW="On an SD card, the small slider on its edge must be moved away from the word LOCK: take the card out, move the slider, put the card back, unplug the whole card reader and plug it in again, and run the same command again"
 
 # ------------------------------------------------------------ stopping ----
 
 say() { printf '%s\n' "$*"; }
 
+opening_lines() {   # the --opening command, with the stick's folder on each Ubuntu
+  say "  sudo bash hp-copy.sh --opening /media/ubuntu/$LABEL        (on Ubuntu 24.04 or 25.10)"
+  say "  sudo bash hp-copy.sh --opening /run/media/ubuntu/$LABEL    (on Ubuntu 26.04 or 26.10)"
+}
+
 next_words() {
   case "$MODE" in
     --prepare)
-      if [ "$FORMATTING" = yes ]; then
+      if [ "$LOCKED" = yes ]; then
+        say "Next: do what the lines above say about the lock, and run the same command again."
+      elif [ "$FORMATTING" = yes ]; then
         say "Next: the stick may be half-formatted. Do not use it for the copy. Unplug it, and tell the orchestrator these lines."
       elif [ "$FORMATTING" = done ] && [ "$HP_RO" != lost ]; then
-        say "Next: the stick was formatted and its label $LABEL was read back, so it is not half-formatted; only a later step failed. If it shows in the file manager, eject it there. Unplug it, plug it back in, wait until it shows as $LABEL, and run:  sudo bash hp-copy.sh --opening /media/ubuntu/$LABEL"
+        say "Next: the stick was formatted and its label $LABEL was read back, so it is not half-formatted; only a later step failed. If it shows in the file manager, eject it there. Unplug it, plug it back in, wait until it shows as $LABEL, and run the one of these two lines that fits the live USB's Ubuntu:"
+        opening_lines
       elif [ "$FORMATTING" = done ]; then
         say "Next: the stick was formatted and its label $LABEL was read back, so it is not half-formatted. But stop here and do not run the opening copy: unplug the stick, and tell the orchestrator these lines."
       elif [ "$HP_RO" = lost ]; then
@@ -110,10 +129,14 @@ next_words() {
       else
         say "Next: nothing needs undoing. If the reason above is about the sticks, unplug every USB stick but the live USB and the one to prepare, and run the same command again. Otherwise stop, and tell the orchestrator these lines. Never format a stick by typing a command."
       fi ;;
-    --opening)
-      say "Next: stop here, as the day's plan says for any stop. Do not flash the GermOS stick and do not boot GermOS. Leave the HP on the live USB, and tell the orchestrator these lines." ;;
-    --closing)
-      say "Next: stop here. Leave the HP on the live USB, and tell the orchestrator these lines." ;;
+    --opening | --closing)
+      if [ "$LOCKED" = yes ]; then
+        say "Next: do what the lines above say about the lock, and run the same command again."
+      elif [ "$MODE" = --closing ]; then
+        say "Next: stop here. Leave the HP on the live USB, and tell the orchestrator these lines."
+      else
+        say "Next: stop here, as the day's plan says for any stop. Do not flash the GermOS stick and do not boot GermOS. Leave the HP on the live USB, and tell the orchestrator these lines."
+      fi ;;
     *)
       say "Next: run it as one of:  sudo bash hp-copy.sh --prepare  |  --opening <the stick's folder>  |  --closing <the opening copy>" ;;
   esac
@@ -122,6 +145,8 @@ next_words() {
 closing_last_line() {
   if [ "$COMPARED" = pass ]; then
     say "The closing check PASSED (the compare above): only a later step failed. Eject the stick in the file manager before you unplug it."
+  elif [ "$LOCKED" = yes ]; then
+    say "The closing check did NOT pass: it has not been done yet. Until it passes, do not boot GermOS on the HP again, do not write anything to its disk, and do not delete or change either copy on the stick."
   else
     say "The closing check did NOT pass: do not boot GermOS on the HP again, do not write anything to its disk, and do not delete or change either copy on the stick."
   fi
@@ -412,7 +437,8 @@ in_family() {   # $1 a device's name: the HP's disk or one of its partitions
   return 1
 }
 
-hp_in_use() {   # the HP's disk or a partition mounted, in use as swap, or held by another device: stop
+hp_in_use() {   # the HP's disk or a partition mounted, in use as swap, held by another device, or
+                # under a loop device set up on it: stop
   local i p h f rest
   read_mounts
   for i in "${!MNT_SRC[@]}"; do
@@ -551,6 +577,15 @@ stick_identity() {   # $1 a stick -> ID_* (its full serial is kept here, never p
   v="${v#"${v%%[![:space:]]*}"}"; ID_SERIAL="${v%"${v##*[![:space:]]}"}"
 }
 
+stick_locked() {   # $@ a stick and its partitions: true, LOCKED_DEV set, when the kernel shows one read-only
+  local d
+  for d in "$@"; do
+    attr "$SYS/class/block/$d/ro"
+    if [ "$ATTR" = 1 ]; then LOCKED_DEV="$d"; return 0; fi
+  done
+  return 1
+}
+
 stick_mounts_ok() {   # $1 a stick: none of it is mounted outside the media folder
   local i
   read_mounts
@@ -560,7 +595,7 @@ stick_mounts_ok() {   # $1 a stick: none of it is mounted outside the media fold
     parent_of "$SRCN"
     [ "$PARENT" = "$1" ] || continue
     case "${MNT_DIR[i]}/" in
-      "$MEDIA"*) ;;
+      "$MEDIA"* | "$RUN_MEDIA"*) ;;
       *) die "the stick $1 has $SRCN mounted at ${MNT_DIR[i]}, not in the media folder: it may be in use by the live system" ;;
     esac
   done
@@ -584,6 +619,10 @@ choose_stick() {   # S, S_PARTS, T: the one stick to prepare, checked, and the d
   S="${CANDS[0]}"
   parts_of "$S"
   S_PARTS=("${PARTS[@]}")
+  if stick_locked "$S" "${S_PARTS[@]}"; then   # before the key, and again after it (same_stick_again)
+    LOCKED=yes
+    die "the stick $S is locked against writing (the kernel shows $LOCKED_DEV as read-only), so it is not formatted. $LOCK_HOW"
+  fi
   if [ "${#S_PARTS[@]}" -gt 1 ]; then
     die "the stick $S has ${#S_PARTS[@]} partitions; use a stick with one partition, or none"
   fi
@@ -713,8 +752,12 @@ copy_stick_at() {   # $1 a mount's index: it is the GMCOPY8D stick -> MP, PART, 
   [ "$ATTR" = 1 ] || die "${MNT_DIR[i]} is on a disk that calls itself fixed, not removable; the copy goes only on a removable USB stick"
   is_usb "$DISK" || die "${MNT_DIR[i]} is not on a USB stick"
   case "${MNT_FS[i]}" in vfat | exfat) ;; *) die "${MNT_DIR[i]} is not FAT32 or exFAT (${MNT_FS[i]})" ;; esac
+  if stick_locked "$DISK" "$PART"; then
+    LOCKED=yes
+    die "${MNT_DIR[i]} is on a stick that is locked against writing (the kernel shows $LOCKED_DEV as read-only), so nothing is copied to it. $LOCK_HOW"
+  fi
   case ",${MNT_OPT[i]}," in *,rw,*) ;; *) die "${MNT_DIR[i]} is not mounted for writing" ;; esac
-  case "${MNT_DIR[i]}/" in "$MEDIA"*) ;; *) die "${MNT_DIR[i]} is not in the media folder where the live session puts sticks" ;; esac
+  case "${MNT_DIR[i]}/" in "$MEDIA"* | "$RUN_MEDIA"*) ;; *) die "${MNT_DIR[i]} is not in the media folder where the live session puts sticks" ;; esac
   blk_tag "$PART" LABEL
   [ "$TAG" = "$LABEL" ] || die "${MNT_DIR[i]} is not on a disk labelled $LABEL"
   MP="${MNT_DIR[i]}"
@@ -904,8 +947,8 @@ do_prepare() {
   STEP=8
   say ""
   say "The stick is ready: FAT32, labelled $LABEL, and powered off. Nothing else was written."
-  say "Next: unplug it, plug it back in, and wait until it shows as $LABEL. Then run, with its folder:"
-  say "  sudo bash hp-copy.sh --opening /media/ubuntu/$LABEL"
+  say "Next: unplug it (a card reader is unplugged whole, with its card in it), plug it back in, and wait until it shows as $LABEL. Then run the one of these two lines that fits the live USB's Ubuntu:"
+  opening_lines
 }
 
 do_opening() {
@@ -942,14 +985,14 @@ do_opening() {
   STEP=8
   finish_stick
   if [ -n "$H_WARN" ]; then
-    FACTS+=("The stick is powered off: unplug it now. The copy $name on it must be kept: do not delete it or change it.")
+    FACTS+=("The stick is powered off: unplug it now (a card reader is unplugged whole, with its card in it). The copy $name on it must be kept: do not delete it or change it.")
     die "valid note records lie past the end of the notes on the HP's disk (the WARNING above): the notes break off at LBA $H_END. GermOS writes its next note on the first sector that is not a valid record, LBA $H_END, without looking further, so new notes would overwrite the older ones behind the break. GermOS must not be started on this disk. The copy $name is whole, and must be kept"
   fi
   say ""
   say "The opening copy is done: $name on the $LABEL stick, read back past the cache."
   say "  it holds $H_NOTES notes (they end at LBA $H_END) and $H_ENTRIES home entries"
   say "  its data's SHA-256: $COPY_DATA"
-  say "The stick is powered off: unplug it now."
+  say "The stick is powered off: unplug it now (a card reader is unplugged whole, with its card in it)."
 }
 
 do_closing() {
@@ -1010,7 +1053,7 @@ do_closing() {
   STEP=8
   finish_stick
   say ""
-  say "The closing copy ${OUT##*/} is beside the opening copy; the stick is powered off: unplug it now."
+  say "The closing copy ${OUT##*/} is beside the opening copy; the stick is powered off: unplug it now (a card reader is unplugged whole, with its card in it)."
   say "The opening copy used: $name"
   say "  its data's SHA-256: $odata"
   if [ -n "$P_NOTES" ] && [ -n "$P_ENTRIES" ]; then
@@ -1026,7 +1069,7 @@ do_closing() {
     exit 0
   fi
   if [ "$crc" -eq 0 ]; then
-    say "The compare found no difference in the notes and home entries it judges, but the opening copy holds valid note records past the end of its notes (the WARNING above), which GermOS would write over and the compare does not judge, so the check cannot pass. Tell the orchestrator these lines."
+    say "The compare found no difference in the notes and home entries, but the opening copy holds valid note records past the end of its notes (the WARNING above), which GermOS would write over. The compare's verdict does not cover those records (it compares them apart, and their counts are in the line above), so the check cannot pass. Tell the orchestrator these lines."
     closing_last_line
     exit 1
   fi
