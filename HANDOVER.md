@@ -3,6 +3,24 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, builder — **Ring 8d item 22, third run (item 22c), is DONE: the review of item 22b
+(2f8d5a1), points 1 to 9, answered in `stage8/hp-copy.sh` (`7fedd8bd…d228`) and `stage8/copy8d.py` (`7e4f977b…5a6a`),
+on fake roots only, inside checkhp8d.py's frozen contract; nothing else changed.** `--opening` now stops when valid note
+records lie past the end of the notes, after every check and the power-off: where the notes break off, GermOS must not
+be started on this disk, the copy is whole and must be kept. `--closing` never says PASSED with such records (exit 1,
+"did NOT pass", also after a later stop); `--compare` keeps the contract's exits, compares them apart and prints how many
+there are and how many differ, by number. A whole copy that cannot serve (0 notes, 0 entries, uncountable) is renamed
+`.bad` but called whole and to be kept. `die` turns errexit off and ignores SIGPIPE, so a closed output cannot skip the
+rename (shown with a closed pipe and a closed terminal). The test read's words name both readings and say to ask first;
+the place is true behind a hub. A loop device on the HP's disk is a stop; on the real root a partition with no type from
+blkid is refused; `finish_stick` checks the stick is still the one and still mounted. Probe 292 checks, 0 failed: item
+22b's 232 again on the new files (its exit-0 case for a record past the end now expects the stop, and four other
+expectations follow the new words), and each new point shown failing on 2f8d5a1's files; checkhp8d.py 134, 0 failed; 8d
+tests 1 and 3 on the draft `item22` (hp-flash8d.sh and dup8d.py only) PASS; 8c test 1, 8b test 1 and 8a's whole gate
+PASS; the build `718f54c9…fcee` before and after. **STOP: the reviewer reads the diff; the freeze is the owner's word**
+(`freeze-proposal.txt`, brought up to date, with the release-8d copy left to the orchestrator). The launcher will stop
+on the watched files. Everything is in `stage8/out/probe8d/item22c/`. Before that, the same day:
+
 **Last updated:** 26 December 2026, orchestrator — **Item 22b (2f8d5a1) is reviewed and merged, but NOT ready to freeze: item
 22c is next, then its diff is reviewed, then the freeze goes to the owner.** The review found no way to write the HP's disk
 and all 13 points in the code. Five fixes: `--opening` must stop, not warn, when valid notes lie past the notes' end, because

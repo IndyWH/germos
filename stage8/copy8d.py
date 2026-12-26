@@ -16,7 +16,9 @@ before it is opened, and standard input for --pack must be a pipe or a regular f
                                   tables unchanged; 1: a difference; 2: either container refused.
                                   It prints the counts, the LBA where OPEN's notes end, and a
                                   WARNING for any valid record past that end: no note by the
-                                  contract's rule, so not compared, and the exit is unchanged.
+                                  contract's rule, so the exit is unchanged; those records are
+                                  compared apart, and it prints how many there are and how many
+                                  differ, by number, never by their text.
                                   OPEN given twice shows what one copy holds (hp-copy.sh --opening).
   copy8d.py --backup-header FILE  0: LBA N-1 holds a valid GPT header; 1: not; 2: refused
 
@@ -276,9 +278,11 @@ def compare(op, cl):
         notes = k
         if b.sector(NOTES + k) != s:
             diffs.append("note %d (LBA %d) differs" % (k, NOTES + k))
-    # A valid record past that end is no note by the contract's rule, so it is not compared and
-    # changes no exit; it is reported, so that nobody takes it as compared.
+    # A valid record past that end is no note by the contract's rule, so it changes no exit. It is
+    # still compared, apart from the notes, and reported by its number: GermOS writes its next note
+    # at the end, so such records are what a later note would overwrite.
     stray = [] if end is None else [k for k in range(end + 1, JOURNAL + 1) if valid_record(a.sector(NOTES + k), k)]
+    stray_diff = [k for k in stray if b.sector(NOTES + k) != a.sector(NOTES + k)]
     entries = 0
     for i in range(ENTRIES):
         lba, off = HOME + 1 + i // 2, (i % 2) * 256
@@ -302,9 +306,13 @@ def compare(op, cl):
         print("notes end: the opening copy's notes end at LBA %d, the first sector after note %d that is not a valid "
               "record" % (NOTES + end, notes))
     if stray:
-        print("WARNING: the opening copy holds %d valid note record%s after LBA %d (the first at LBA %d, numbered %d): "
-              "they lie past the end of its notes, so they were NOT compared"
+        print("WARNING: the opening copy holds %d valid note record%s after LBA %d, past the end of its notes (the first "
+              "at LBA %d, numbered %d): by the rule of this compare they are no notes, so they do not change its verdict"
               % (len(stray), "" if len(stray) == 1 else "s", NOTES + end, NOTES + stray[0], stray[0]))
+        shown = ", ".join("%d" % k for k in stray_diff[:SHOWN]) + (", ..." if len(stray_diff) > SHOWN else "")
+        print("past the end: %d valid record%s, compared apart from the notes: %d of them differ%s"
+              % (len(stray), "" if len(stray) == 1 else "s", len(stray_diff),
+                 " (numbered %s)" % shown if stray_diff else ""))
     for d in diffs[:SHOWN]:
         print("  " + d)
     if len(diffs) > SHOWN:
