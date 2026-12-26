@@ -3,6 +3,15 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, orchestrator — **THE OWNER'S WORD: the HP's disk may be wiped and started again.** The
+opening copy and the closing check stay, as the proof that the disk part damaged nothing (spec-8d.md, done-when 5). From now
+on each remaining HP tool gets one review; what could give a false result, erase the wrong stick or disk, or stop the day is
+fixed, the rest is noted. Item 22c (983fee4) is merged: its diff read by the orchestrator, every gate's PASS line seen; the
+reviewer reads it together with item 22d. **Item 22d is next and is the last run on hp-copy.sh before the freeze:** the
+owner's copy stick is an SD card in a five-slot reader, and the script does not notice a locked card. **HP day needs three
+sticks: the live USB, the GermOS stick and the copy card; HP-8d.md must list them.** Then a short rehearsal on the HP
+(`--prepare`, `--opening`, `--closing`, no GermOS started), the freeze, item 21h, item 23. Before that, the same day:
+
 **Last updated:** 26 December 2026, builder — **Ring 8d item 22, third run (item 22c), is DONE: the review of item 22b
 (2f8d5a1), points 1 to 9, answered in `stage8/hp-copy.sh` (`7fedd8bd…d228`) and `stage8/copy8d.py` (`7e4f977b…5a6a`),
 on fake roots only, inside checkhp8d.py's frozen contract; nothing else changed.** `--opening` now stops when valid note
