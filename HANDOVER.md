@@ -12,8 +12,16 @@ PASSED: **1217 notes (they end at LBA 3266) and 2 home entries**, data SHA-256 `
 ring 8b), which then wrote more. The card is kept as it is, so HP day starts at `--opening`. **For HP-8d.md:** fetch the files with one line each (a
 one-line fetch with curly brackets brought two of three); before `--opening` and `--closing` open the card's window in the
 file manager, then list its folder, and give `--closing` the full file name (a star stopped with "is not the opening copy's
-file", most likely because the card was not mounted yet). Next: the owner's word on freezing hp-copy.sh and copy8d.py
-(item 22d's `freeze-proposal.txt`), then item 21h, item 23. Before that, the same day:
+file", most likely because the card was not mounted yet). **hp-copy.sh and copy8d.py are FROZEN, by the
+owner's word of this evening** ("Yes, lock the copy scripts"), as item 22d's `freeze-proposal.txt` says: the reviewer read the
+freeze and hp-copy.sh's last changes, GO; the owner ran the table by hand: 3531 payloads, 2557 must be denied, 974 must be
+allowed, 0 wrong. From here the 8d tests run on the draft `item22`, which holds only hp-flash8d.sh and dup8d.py, so that the
+frozen files are the ones judged. From the reviewer: item 23 starts from the draft's hp-flash8d.sh, not from a `cp` of
+hp-copy.sh; item 26's copies into release-8d/ (three files by then) are the orchestrator's; HP-8d.md gives the bare command,
+without the printed "(on Ubuntu ...)"; a card that has gone read-only by wear gets the slider's advice every time: after a
+second such stop, call the orchestrator. The hook's later change (plan-8d.md, "Later, not in this ring's freeze") also needs
+`resolve()` to tidy `..` and `//` in a path; until then the launcher's check of changed files catches it.
+Next: item 21h, item 23. Before that, the same day:
 
 **Last updated:** 26 December 2026, builder — **Ring 8d item 22, fourth run (item 22d), is DONE, in three sessions:
 `stage8/hp-copy.sh` (`565732e8…01a9`) takes the owner's SD card and Ubuntu 26.04's mount folder; `stage8/copy8d.py`

@@ -358,9 +358,10 @@ PROTECTED = (
     # nineteen disk fixtures. A bent bench or plugin is a bent verdict. Deliberately NOT
     # frozen here: broker/molt.py, broker/claude_backend.py, broker/witness.py and
     # stage8/hp-day.py (watched tools, items 19 to 21), stage8/dup8d.py (item 24),
-    # stage8/stage8.asm (the seed's half), stage8/copy8d.py, stage8/hp-copy.sh and
-    # stage8/hp-flash8d.sh (frozen after their own review, items 22 and 23), the two
-    # records, stage8/HP-8d.md, stage8/plan-8d.md and stage8/spec-8d.md (paperwork).
+    # stage8/stage8.asm (the seed's half), stage8/hp-flash8d.sh (frozen after its own
+    # review, item 23), the two records, stage8/HP-8d.md, stage8/plan-8d.md and
+    # stage8/spec-8d.md (paperwork). stage8/copy8d.py and stage8/hp-copy.sh are frozen
+    # below, after their review (items 22 to 22d).
     "stage8/test-8d.sh",
     "stage8/checkmolt8d.py",
     "stage8/checkhp8d.py",
@@ -409,6 +410,11 @@ PROTECTED = (
     "stage8/fixtures/disk-zapnb.bin",
     "stage8/fixtures/disk-zapnote.asm",
     "stage8/fixtures/disk-zapnote.bin",
+    # Ring 8d items 22 to 22d, after their review and the practice on the real HP
+    # (26 December 2026): the copy logic and the copy script the owner runs as root on
+    # the HP's live session. stage8/hp-flash8d.sh joins at item 23.
+    "stage8/copy8d.py",
+    "stage8/hp-copy.sh",
     # 29 November 2026, the orchestrator's freeze (ORCHESTRATION.md): the builder
     # runs unattended now, so its own guards, the plan gate and the team's rules
     # are out of its reach. Only the orchestrator, outside this session, edits them.
