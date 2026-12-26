@@ -1,7 +1,7 @@
 #!/bin/bash
 # stage8/hp-copy.sh - ring 8d: the copy stick's preparation (W6), the opening copy of the HP's
 # GermOS area, and the closing check (stage8/plan-8d.md, "The HP-day tools and their walls"; the
-# contract is stage8/checkhp8d.py's docstring, frozen at item 16).
+# contract is stage8/checkhp8d.py's docstring, frozen at item 16). Item 22b answered item 22's review.
 #
 # Run by the owner's hand on the HP's live Ubuntu session, from the folder fetched from mlrig,
 # beside copy8d.py and SHA256SUMS:
@@ -13,19 +13,28 @@
 # The walls, in every mode, before anything else is opened:
 #   - the HP's disk is the one disk that is non-removable, on an ata<k> port under the AHCI
 #     function, with a logical block of 512 bytes and 488,397,168 sectors, and not the live USB;
-#     none or more than one: refuse. No disk is ever named by the caller.
+#     none or more than one: refuse. No disk is ever named by the caller. A loop device is never
+#     chosen for anything.
 #   - the live USB is known from what is mounted at /cdrom (and the other live mount points),
 #     traced through partitions, loop files and device-mapper to its disk; nothing traceable at
 #     /cdrom: refuse.
+#   - the HP's disk, or one of its partitions, that is mounted, in use as swap, or held by another
+#     device: refuse.
 #   - blockdev --setro on that disk and on each of its partitions, read back from blockdev and
 #     from sysfs; where it does not hold: refuse.
-#   - the list of disks and partitions is taken then; before every later step it must be the
-#     same, and the read-only flags must still hold, or the script stops.
+#   - the list of disks and partitions (loop devices aside: snaps add and drop them) is taken
+#     then; before every later step it must be the same, the read-only flags must still hold and
+#     the disk must still be unused, or the script stops, saying the protection can no longer be
+#     relied on.
+# Every read of the HP's disk and the read-back on the stick go past the cache (iflag=direct), by
+# GNU's dd where the live session has it as gnudd, else by dd; one short test read of the HP's
+# disk comes before any file is made, and a read through the cache is never the fallback.
 # The script stops at the first failed command, in a pipe too (set -Eeuo pipefail, an ERR trap,
 # and an explicit check on every step), and every stop says what was and was not done, and what
-# to do next. It never writes the HP's disk: --opening and --closing write only one regular file
-# on the GMCOPY8D stick; --prepare formats only the one stick, after one key. No force option is
-# used anywhere. No serial number is printed or written: the stick's is shown by its last four
+# to do next; a copy that fails any check after it was made is renamed .bad. It never writes the
+# HP's disk: --opening and --closing write only one regular file on the GMCOPY8D stick (and may
+# rename it .bad); --prepare formats only the one stick, after one key. No force option is used
+# anywhere. No serial number is printed or written: the stick's is shown by its last four
 # characters, and the HP's is never read.
 #
 # HP8D_ROOT (stage8/checkhp8d.py): a fake root under stage8/out/ for the checker; every system
@@ -44,13 +53,15 @@ ROOT="${HP8D_ROOT:-}"
 SYS="$ROOT/sys"
 DEV="$ROOT/dev"
 MOUNTS="$ROOT/proc/mounts"
+SWAPS="$ROOT/proc/swaps"
 MEDIA="$ROOT/media/"
 HP_N=488397168
 HEAD=67584
 TAIL=33
 LABEL=GMCOPY8D
-NEED=$(( (1 + HEAD + TAIL) * 512 + 16 * 1048576 ))   # one container and 16 MiB to spare
+ONE=$(( (1 + HEAD + TAIL) * 512 ))   # one container's bytes
 MIN_STICK=$(( 256 * 1048576 ))
+EFI_GUID=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 MAIN_PID=$BASHPID
 SELF="${BASH_SOURCE[0]}"
 
@@ -63,8 +74,10 @@ HP_RO=no
 DEVS_AT_WALLS=""
 FACTS=()
 CREATED=""
+PACKING=""
 COMPARED=""
 FORMATTING=no
+DD=dd
 
 # ------------------------------------------------------------ stopping ----
 
@@ -75,6 +88,12 @@ next_words() {
     --prepare)
       if [ "$FORMATTING" = yes ]; then
         say "Next: the stick may be half-formatted. Do not use it for the copy. Unplug it, and tell the orchestrator these lines."
+      elif [ "$FORMATTING" = done ] && [ "$HP_RO" != lost ]; then
+        say "Next: the stick was formatted and its label $LABEL was read back, so it is not half-formatted; only a later step failed. If it shows in the file manager, eject it there. Unplug it, plug it back in, wait until it shows as $LABEL, and run:  sudo bash hp-copy.sh --opening /media/ubuntu/$LABEL"
+      elif [ "$FORMATTING" = done ]; then
+        say "Next: the stick was formatted and its label $LABEL was read back, so it is not half-formatted. But stop here and do not run the opening copy: unplug the stick, and tell the orchestrator these lines."
+      elif [ "$HP_RO" = lost ]; then
+        say "Next: stop here: nothing was formatted. Tell the orchestrator these lines."
       else
         say "Next: nothing needs undoing. If the reason above is about the sticks, unplug every USB stick but the live USB and the one to prepare, and run the same command again. Otherwise stop, and tell the orchestrator these lines. Never format a stick by typing a command."
       fi ;;
@@ -95,9 +114,48 @@ closing_last_line() {
   fi
 }
 
+hp_words() {   # what became of the HP's disk, as far as it is known at the stop
+  case "$HP_RO" in
+    yes) say "This script wrote nothing to the HP's disk. It and its partitions were set read-only, and were still read-only at the last check; restarting the HP clears the flags." ;;
+    setting) say "This script wrote nothing to the HP's disk. It stopped while setting the disk read-only; restarting the HP clears any flag it set." ;;
+    lost) say "This script wrote nothing to the HP's disk. Its read-only protection can no longer be relied on (the reason is above): write nothing to the HP's disk by any means." ;;
+    *) say "This script wrote nothing to the HP's disk, and did not open it." ;;
+  esac
+}
+
+bad_copy() {   # a copy made in this run that is not known good: renamed .bad, and said whether it was
+  local f="$CREATED" b
+  if [ -z "$f" ] && [ -n "$PACKING" ]; then   # copy8d.py --pack did not finish: a file of that name is not known to be ours
+    b="${PACKING##*/}"
+    if [ -e "$PACKING" ] || [ -L "$PACKING" ]; then
+      say "A file $b is on the stick, but this run's copy did not finish, so it is not known to be this run's: it was left as it is. Do not use it as a copy."
+    else
+      say "The copy $b was not made: no file of that name is on the stick."
+    fi
+    if [ -e "$PACKING.part" ] || [ -L "$PACKING.part" ]; then
+      say "The part-written file $b.part on the stick is NOT a copy: do not use it."
+    fi
+    return 0
+  fi
+  [ -n "$f" ] || return 0
+  b="${f##*/}"
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    if [ -e "$f.bad" ] || [ -L "$f.bad" ]; then
+      say "The file $b on the stick is NOT a good copy. It could NOT be renamed $b.bad, because that name is taken: do not use it."
+    elif mv -- "$f" "$f.bad" && [ -e "$f.bad" ] && [ ! -e "$f" ] && [ ! -L "$f" ]; then
+      say "The file $b on the stick is NOT a good copy: it was renamed $b.bad, so it cannot be taken for one."
+    else
+      say "The file $b on the stick is NOT a good copy, and renaming it $b.bad FAILED (see the line above): do not use it."
+    fi
+  else
+    say "The copy $b, NOT a good copy, can no longer be found on the stick under that name (was the stick unplugged?): do not use any file of that name."
+  fi
+}
+
 die() {
   local why="$1" i
   trap - ERR
+  trap '' INT TERM HUP   # the stop's own words and its rename are not cut short
   say ""
   say "=================================================================="
   say "hp-copy.sh ${MODE:-} STOPPED: $why"
@@ -111,14 +169,8 @@ die() {
     say "Not done:"
     for ((i = STEP; i < ${#STEPS[@]}; i++)); do say "  - ${STEPS[i]}"; done
   fi
-  case "$HP_RO" in
-    yes) say "The HP's disk was not written. It and its partitions stay read-only until the HP restarts." ;;
-    setting) say "The HP's disk was not written. The script stopped while setting it read-only; restarting the HP clears any flag it set." ;;
-    *) say "The HP's disk was not opened by this script." ;;
-  esac
-  if [ -n "$CREATED" ] && { [ -e "$CREATED" ] || [ -e "$CREATED.part" ]; }; then
-    say "The file ${CREATED##*/} (or ${CREATED##*/}.part) on the stick is NOT a good copy: do not use it."
-  fi
+  hp_words
+  bad_copy
   for i in "${FACTS[@]}"; do say "$i"; done
   next_words
   if [ "$MODE" = --closing ]; then closing_last_line; fi
@@ -207,6 +259,8 @@ resolve() {   # $1 a block device's name, $2 the depth -> the disks under it, ad
 
 in_live() { case "$LIVE" in *" $1 "*) return 0 ;; esac; return 1; }
 
+is_loop() { case "$1" in loop[0-9]*) return 0 ;; esac; return 1; }
+
 is_usb() { case "$(readlink -f -- "$SYS/block/$1")" in */usb[0-9]*/*) return 0 ;; esac; return 1; }
 
 is_ahci_ata() {   # $1 a disk: below an ata<k> folder under a PCI function of class 0x0106 bound to ahci
@@ -227,20 +281,40 @@ parts_of() {   # $1 a disk -> PARTS, its partitions' names
   for p in "$SYS/block/$1"/*/partition; do q="${p%/partition}"; PARTS+=("${q##*/}"); done
 }
 
-list_devices() {   # DEVLIST: every disk and partition the kernel shows
-  local d
+list_devices() {   # DEVLIST: every disk and partition the kernel shows, loop devices aside
+  local d n
   DEVLIST=""
-  for d in "$SYS/class/block"/*; do DEVLIST="$DEVLIST ${d##*/}"; done
+  for d in "$SYS/class/block"/*; do
+    n="${d##*/}"
+    if is_loop "$n"; then continue; fi
+    DEVLIST="$DEVLIST $n"
+  done
 }
 
-blk_tag() {   # $1 a device's name, $2 LABEL or TYPE -> TAG, read from the device itself, or empty
+readable() {   # $1 a device's name: its first 512 bytes can be read (only to tell blkid's two exits 2 apart)
+  local n
+  if n="$(head -c 512 -- "$DEV/$1" | wc -c)"; then :; else return 1; fi
+  n="${n//[[:space:]]/}"
+  [ "$n" = 512 ]
+}
+
+blk_tag() {   # $1 a device's name, $2 a tag -> TAG, read from the device itself; empty when it holds none
   local rc
   if TAG="$(blkid -p -o value -s "$2" "$DEV/$1")"; then
     :
   else
     rc=$?
-    [ "$rc" -eq 2 ] || die "blkid could not read $1 (exit $rc)"
-    TAG=""
+    case "$rc" in
+      2)
+        # blkid's 2 is "nothing found" and also "could not open it": a read of the device tells them apart.
+        if readable "$1"; then
+          TAG=""
+        else
+          die "blkid found nothing on $1, and $1 cannot be read either, so what it holds is not known (it may have no medium, or a fault): this script will not use it"
+        fi ;;
+      8) die "blkid found more than one kind of signature on $1 (exit 8), so what it holds is not certain: this script will not use it" ;;
+      *) die "blkid could not read $1 (exit $rc): this script will not use it" ;;
+    esac
   fi
 }
 
@@ -282,6 +356,7 @@ find_hp() {   # HP: the one disk of the HP's kind
   local d n hits=() busy=()
   for d in "$SYS/block"/*; do
     n="${d##*/}"
+    if is_loop "$n"; then continue; fi
     attr "$d/removable"; [ "$ATTR" = 0 ] || continue
     attr "$d/size"; [ "$ATTR" = "$HP_N" ] || continue
     attr "$d/queue/logical_block_size"; [ "$ATTR" = 512 ] || continue
@@ -301,12 +376,48 @@ find_hp() {   # HP: the one disk of the HP's kind
   HP="${hits[0]}"
 }
 
+in_family() {   # $1 a device's name: the HP's disk or one of its partitions
+  local p
+  for p in "${HP_FAMILY[@]}"; do
+    if [ "$1" = "$p" ]; then return 0; fi
+  done
+  return 1
+}
+
+hp_in_use() {   # the HP's disk or a partition mounted, in use as swap, or held by another device: stop
+  local i p h f rest
+  read_mounts
+  for i in "${!MNT_SRC[@]}"; do
+    src_name "${MNT_SRC[i]}"
+    if [ -n "$SRCN" ] && in_family "$SRCN"; then
+      die "the HP's $SRCN is mounted at ${MNT_DIR[i]}: it is in use, so this script does not go on (if you opened it in the file manager, say so to the orchestrator)"
+    fi
+  done
+  # A swap file lies on a mounted file system, which the loop above has judged.
+  if [ -r "$SWAPS" ]; then
+    while read -r f rest; do
+      src_name "$f"
+      if [ -n "$SRCN" ] && in_family "$SRCN"; then
+        die "the HP's $SRCN is in use as swap (the live session may have switched it on by itself), so this script does not go on"
+      fi
+    done < "$SWAPS"
+  elif [ -z "$ROOT" ]; then
+    die "the swap table ($SWAPS) cannot be read, so it is not known whether the HP's disk is in use as swap"
+  fi
+  for p in "${HP_FAMILY[@]}"; do
+    for h in "$SYS/class/block/$p/holders"/*; do
+      die "the HP's $p is held by another device (${h##*/}: a mapping, a RAID or a cache built on it), so this script does not go on"
+    done
+  done
+}
+
 walls() {
   local p got
   find_live
   find_hp
   parts_of "$HP"
   HP_FAMILY=("$HP" "${PARTS[@]}")
+  hp_in_use
   HP_RO=setting
   for p in "${HP_FAMILY[@]}"; do
     blockdev --setro "$DEV/$p" || die "blockdev --setro on the HP's $p failed"
@@ -323,16 +434,21 @@ walls() {
   say "The HP's disk: $HP, with ${#PARTS[@]} partitions; all set read-only and read back as read-only."
 }
 
-recheck() {   # before every later step: no disk or partition has come or gone; the flags hold
+recheck() {   # before every later step: no disk or partition has come or gone; the flags hold; unused
   local p
   list_devices
   if [ "$DEVLIST" != "$DEVS_AT_WALLS" ]; then
+    HP_RO=lost
     die "a disk or partition appeared or vanished after the read-only flags were set (then:$DEVS_AT_WALLS; now:$DEVLIST), so nothing more is done"
   fi
   for p in "${HP_FAMILY[@]}"; do
     attr "$SYS/class/block/$p/ro"
-    [ "$ATTR" = 1 ] || die "the HP's $p is no longer read-only"
+    if [ "$ATTR" != 1 ]; then
+      HP_RO=lost
+      die "the HP's $p is no longer read-only, so nothing more is done"
+    fi
   done
+  hp_in_use
 }
 
 check_files() {   # this script and copy8d.py are the reviewed ones listed in SHA256SUMS beside them
@@ -357,30 +473,39 @@ check_files() {   # this script and copy8d.py are the reviewed ones listed in SH
 
 # ---------------------------------------------------------- the stick ----
 
-stick_candidates() {   # CANDS: removable USB disks with a medium, neither the live USB nor the HP's
+stick_candidates() {   # CANDS: removable USB disks with a medium, neither the live USB nor the HP's;
+                       # FIXED: USB disks that call themselves fixed, named in a stop, never chosen
   local d n
   CANDS=()
+  FIXED=()
   for d in "$SYS/block"/*; do
     n="${d##*/}"
-    attr "$d/removable"; [ "$ATTR" = 1 ] || continue
-    is_usb "$n" || continue
+    if is_loop "$n"; then continue; fi
     case "$n" in sr[0-9]*) continue ;; esac
+    is_usb "$n" || continue
     attr "$d/size"
     if [ -z "$ATTR" ] || [ "$ATTR" = 0 ]; then continue; fi
     if in_live "$n"; then continue; fi
     if [ "$n" = "$HP" ]; then continue; fi
-    CANDS+=("$n")
+    attr "$d/removable"
+    if [ "$ATTR" = 1 ]; then CANDS+=("$n"); else FIXED+=("$n"); fi
   done
 }
 
 stick_identity() {   # $1 a stick -> ID_* (its full serial is kept here, never printed)
-  local v
+  local v rc p
   attr "$SYS/block/$1/size"; ID_SIZE="$ATTR"
   attr "$SYS/block/$1/dev"; ID_DEV="$ATTR"
   ID_PATH="$(readlink -f -- "$SYS/block/$1")"
-  if v="$(lsblk -d -n -o MODEL "$DEV/$1")"; then :; else v=""; fi
+  p="${ID_PATH#*/usb[0-9]*/}"; ID_PLACE="${p%%/*}"
+  ID_LSBLK=""
+  if v="$(lsblk -d -n -o MODEL "$DEV/$1")"; then :; else
+    rc=$?; v=""; ID_LSBLK="lsblk could not read the model (exit $rc)"
+  fi
   v="${v#"${v%%[![:space:]]*}"}"; ID_MODEL="${v%"${v##*[![:space:]]}"}"
-  if v="$(lsblk -d -n -o SERIAL "$DEV/$1")"; then :; else v=""; fi
+  if v="$(lsblk -d -n -o SERIAL "$DEV/$1")"; then :; else
+    rc=$?; v=""; ID_LSBLK="${ID_LSBLK:+$ID_LSBLK; }lsblk could not read the serial number (exit $rc)"
+  fi
   v="${v#"${v%%[![:space:]]*}"}"; ID_SERIAL="${v%"${v##*[![:space:]]}"}"
 }
 
@@ -400,9 +525,15 @@ stick_mounts_ok() {   # $1 a stick: none of it is mounted outside the media fold
 }
 
 choose_stick() {   # S, S_PARTS, T: the one stick to prepare, checked, and the device to format
-  local p
+  local p t_size
   stick_candidates
   if [ "${#CANDS[@]}" -eq 0 ]; then
+    if [ "${#FIXED[@]}" -eq 1 ]; then
+      die "the only USB disk besides the live USB, ${FIXED[0]}, calls itself fixed, not removable (removable 0), as USB hard disks and some sticks do; this script never chooses such a disk. Use an ordinary USB stick"
+    fi
+    if [ "${#FIXED[@]}" -gt 1 ]; then
+      die "the USB disks besides the live USB (${FIXED[*]}) call themselves fixed, not removable (removable 0); this script never chooses such a disk. Use an ordinary USB stick"
+    fi
     die "there is no USB stick besides the live USB. Plug in the stick to prepare"
   fi
   if [ "${#CANDS[@]}" -ne 1 ]; then
@@ -433,11 +564,24 @@ choose_stick() {   # S, S_PARTS, T: the one stick to prepare, checked, and the d
   stick_mounts_ok "$S"
   stick_identity "$S"
   case "$ID_SIZE" in "" | *[!0-9]*) die "the stick $S's size cannot be read" ;; esac
-  if [ "$ID_SIZE" -lt $((MIN_STICK / 512)) ]; then
-    die "the stick $S is smaller than 256 MiB"
-  fi
   T="$S"
   if [ "${#S_PARTS[@]}" -eq 1 ]; then T="${S_PARTS[0]}"; fi
+  attr "$SYS/class/block/$T/size"; t_size="$ATTR"
+  case "$t_size" in "" | *[!0-9]*) die "the size of $T on the stick cannot be read" ;; esac
+  if [ "$T" != "$S" ]; then
+    blk_tag "$T" PART_ENTRY_TYPE
+    case "${TAG,,}" in
+      "$EFI_GUID" | 0xef)
+        die "the stick $S's one partition, $T, is marked as an EFI system partition, as on a boot stick or a computer's own disk, so it is not formatted. Use another stick, one that holds nothing you need" ;;
+    esac
+    if [ "$t_size" -lt $((MIN_STICK / 512)) ]; then
+      die "the stick $S's one partition, $T, is only $((t_size / 2048)) MiB; this script formats that partition, never the whole stick, and the copies need at least 256 MiB. Use another stick, one that holds nothing you need"
+    fi
+  elif [ "$t_size" -lt $((MIN_STICK / 512)) ]; then
+    die "the stick $S is only $((t_size / 2048)) MiB; the copies need at least 256 MiB. Use a bigger stick"
+  fi
+  blk_tag "$T" LABEL
+  ID_LABEL="$TAG"
 }
 
 show_stick() {
@@ -448,23 +592,36 @@ show_stick() {
   say ""
   say "The stick to prepare. Everything on it will be ERASED:"
   say "  size:    $((bytes / 1000000000)).$(( (bytes % 1000000000) / 100000000 )) GB ($bytes bytes)"
+  say "  label:   ${ID_LABEL:-(none)}"
   say "  model:   ${ID_MODEL:-(not reported)}"
   if [ -n "$tail4" ]; then say "  serial:  ends in $tail4"; else say "  serial:  (not reported)"; fi
+  say "  place:   USB port $ID_PLACE (the kernel's name for the socket it is in)"
   say "  device:  $S (removable, USB); it will be formatted on $T"
+  if [ -n "$ID_LSBLK" ]; then say "  ($ID_LSBLK)"; fi
+  if [ -z "$ID_MODEL" ] && [ -z "$tail4" ]; then
+    say "With no model and no serial number, this stick is known by its size and its place only."
+  fi
   say "If this is not the stick you plugged in for the copy, type anything but y."
-  say "Type y and press Enter to erase it and format it as FAT32 labelled $LABEL:"
+}
+
+flush_typed() {   # anything typed before the question is thrown away, when the answer comes from a terminal
+  local junk k
+  [ -t 0 ] || return 0
+  for ((k = 0; k < 65536; k++)); do
+    IFS= read -r -s -n 1 -t 0.05 junk || break
+  done
 }
 
 identity_kept() {   # CHOSEN_*: the stick as shown before the key
   CHOSEN_S="$S"; CHOSEN_T="$T"; CHOSEN_SIZE="$ID_SIZE"; CHOSEN_DEV="$ID_DEV"; CHOSEN_PATH="$ID_PATH"
-  CHOSEN_MODEL="$ID_MODEL"; CHOSEN_SERIAL="$ID_SERIAL"
+  CHOSEN_MODEL="$ID_MODEL"; CHOSEN_SERIAL="$ID_SERIAL"; CHOSEN_LABEL="$ID_LABEL"
 }
 
 identity_same() {   # the stick now is the one shown before the key, or stop
   if [ "$S" != "$CHOSEN_S" ] || [ "$T" != "$CHOSEN_T" ] || [ "$ID_SIZE" != "$CHOSEN_SIZE" ] \
       || [ "$ID_DEV" != "$CHOSEN_DEV" ] || [ "$ID_PATH" != "$CHOSEN_PATH" ] || [ "$ID_MODEL" != "$CHOSEN_MODEL" ] \
-      || [ "$ID_SERIAL" != "$CHOSEN_SERIAL" ]; then
-    die "the stick is not the same as the one shown before your key (its name, size, model, serial or place changed), so it is not formatted"
+      || [ "$ID_SERIAL" != "$CHOSEN_SERIAL" ] || [ "$ID_LABEL" != "$CHOSEN_LABEL" ]; then
+    die "the stick is not the same as the one shown before your key (its name, size, label, model, serial or place changed), so it is not formatted"
   fi
 }
 
@@ -493,6 +650,10 @@ unmount_stick() {   # $1 a stick: every mounted part of it unmounted, and checke
 
 # ------------------------------------------------------------ the copy ----
 
+pick_dd() {   # DD: GNU's dd where the live session has it as gnudd (Ubuntu 26.04's own dd is the Rust one)
+  if command -v gnudd > /dev/null; then DD=gnudd; else DD=dd; fi
+}
+
 copy_stick_at() {   # $1 a mount's index: it is the GMCOPY8D stick -> MP, PART, DISK
   local i="$1"
   src_name "${MNT_SRC[i]}"
@@ -500,10 +661,11 @@ copy_stick_at() {   # $1 a mount's index: it is the GMCOPY8D stick -> MP, PART, 
   PART="$SRCN"
   parent_of "$PART"
   DISK="$PARENT"
+  if is_loop "$DISK"; then die "${MNT_DIR[i]} is on a loop device, not a USB stick"; fi
   [ "$DISK" != "$HP" ] || die "${MNT_DIR[i]} is on the HP's disk"
   if in_live "$DISK"; then die "${MNT_DIR[i]} is on the live USB"; fi
   attr "$SYS/block/$DISK/removable"
-  [ "$ATTR" = 1 ] || die "${MNT_DIR[i]} is on a disk that is not removable"
+  [ "$ATTR" = 1 ] || die "${MNT_DIR[i]} is on a disk that calls itself fixed, not removable; the copy goes only on a removable USB stick"
   is_usb "$DISK" || die "${MNT_DIR[i]} is not on a USB stick"
   case "${MNT_FS[i]}" in vfat | exfat) ;; *) die "${MNT_DIR[i]} is not FAT32 or exFAT (${MNT_FS[i]})" ;; esac
   case ",${MNT_OPT[i]}," in *,rw,*) ;; *) die "${MNT_DIR[i]} is not mounted for writing" ;; esac
@@ -513,12 +675,13 @@ copy_stick_at() {   # $1 a mount's index: it is the GMCOPY8D stick -> MP, PART, 
   MP="${MNT_DIR[i]}"
 }
 
-room_for_one() {   # $1 a folder on the stick: room for one container
-  local fs a b
+room_for() {   # $1 a folder on the stick, $2 how many containers, $3 their words: room, and 16 MiB more
+  local fs a b need
+  need=$(( $2 * ONE + 16 * 1048576 ))
   fs="$(stat -f -c '%a %S' -- "$1")" || die "the free space on the stick cannot be read"
   a="${fs%% *}"; b="${fs##* }"
   case "$a$b" in *[!0-9]*| "") die "the free space on the stick cannot be read" ;; esac
-  [ $((a * b)) -ge "$NEED" ] || die "the stick has $((a * b)) bytes free; the copy needs $NEED"
+  [ $((a * b)) -ge "$need" ] || die "the stick has $((a * b)) bytes free; $3 need $need"
 }
 
 new_name() {   # $1 a folder, $2 a stem -> OUT, a name nothing on the stick has
@@ -531,18 +694,32 @@ new_name() {   # $1 a folder, $2 a stem -> OUT, a name nothing on the stick has
   done
 }
 
-read_area() {   # the HP's GermOS area to standard output: LBA 0 to 67,583, then the last 33
-  dd if="$DEV/$HP" bs=1M count=33 iflag=direct status=none \
-    && dd if="$DEV/$HP" bs=512 skip=$((HP_N - TAIL)) count=$TAIL iflag=direct status=none
+direct_test() {   # one short read of the HP's disk past the cache, by the tool every later read uses
+  local n
+  recheck
+  if n="$("$DD" if="$DEV/$HP" bs=1M count=1 iflag=direct status=none | wc -c)"; then :; else n=""; fi
+  n="${n//[[:space:]]/}"
+  if [ "$n" != 1048576 ]; then
+    die "a test read of the HP's disk past the cache, by $DD, failed (its words, if any, are above). This may be the live USB's own copy tool and need not be the disk: Ubuntu 26.04's own dd is reported to refuse such reads ('Invalid input'). Nothing was read through the cache instead, and no file was made"
+  fi
+  say "A test read of the HP's disk past the cache, by $DD, worked."
 }
 
-make_copy() {   # $1 the new file: copied, read a second time, written out, read back past the cache
+read_area() {   # the HP's GermOS area to standard output: LBA 0 to 67,583, then the last 33
+  "$DD" if="$DEV/$HP" bs=1M count=33 iflag=direct status=none \
+    && "$DD" if="$DEV/$HP" bs=512 skip=$((HP_N - TAIL)) count=$TAIL iflag=direct status=none
+}
+
+make_copy() {   # $1 the new file: copied, read a second time, written out, read back past the cache.
+                # CREATED stays set: the caller clears it once its own checks of the copy pass.
   local out="$1" o line data="" file="" again rb
   recheck
-  CREATED="$out"
+  PACKING="$out"
   if o="$(read_area | python3 -I "$HERE/copy8d.py" --pack "$HP_N" "$out")"; then :; else
     die "the copy failed while the HP's disk was read or the file was written (see the lines above)"
   fi
+  CREATED="$out"   # copy8d.py made it, under a name nothing had: from here a stop renames it .bad
+  PACKING=""
   while IFS= read -r line; do
     case "$line" in
       "data-sha256 "*) data="${line#data-sha256 }" ;;
@@ -553,26 +730,58 @@ make_copy() {   # $1 the new file: copied, read a second time, written out, read
   [ -f "$out" ] && [ ! -L "$out" ] || die "the copy is not on the stick as a file"
   STEP=$((STEP + 1))
   recheck
-  if again="$(read_area | sha256sum)"; then :; else die "the HP's disk could not be read a second time"; fi
+  if again="$(read_area | sha256sum)"; then :; else
+    die "the HP's disk could not be read a second time past the cache (see the lines above), so the copy cannot be trusted"
+  fi
   [ "${again%% *}" = "$data" ] || die "the HP's disk gave different bytes when read a second time, so the copy cannot be trusted"
   STEP=$((STEP + 1))
+  sync -d "$out" "${out%/*}" || die "sync reported an error (above) while the copy was written out to the stick, so the copy cannot be trusted to be on it"
   sync || die "sync failed"
-  if rb="$(dd if="$out" bs=1M iflag=direct status=none | sha256sum)"; then :; else
-    die "the copy could not be read back past the cache"
+  if rb="$("$DD" if="$out" bs=1M iflag=direct status=none | sha256sum)"; then :; else
+    die "the copy could not be read back past the cache by $DD (its words, if any, are above). The cause may be the copy tool or the stick; which one is not known"
   fi
   if [ "${rb%% *}" != "$file" ]; then
-    if mv -- "$out" "$out.bad"; then
-      FACTS+=("The file ${out##*/} was renamed ${out##*/}.bad: it is NOT a good copy.")
-    fi
-    die "the copy read back past the cache does not match what was written: the stick may be failing"
+    die "the copy read back past the cache does not match what was written, so it cannot be trusted (the stick may be failing)"
   fi
   python3 -I "$HERE/copy8d.py" --check "$out" || die "the copy on the stick is not whole"
-  CREATED=""
-  FACTS+=("The copy ${out##*/} on the stick was written and read back past the cache correctly (file SHA-256 $file).")
   STEP=$((STEP + 1))
+  COPY_DATA="$data"
+  COPY_FILE="$file"
   say "Copied and read back: ${out##*/}"
   say "  its data's SHA-256: $data"
   say "  the file's SHA-256: $file"
+}
+
+parse_compare() {   # $1 copy8d.py --compare's output -> P_NOTES, P_ENTRIES, P_END, P_WARN
+  local line re='; ([0-9]+) notes from before; ([0-9]+) home entries from before$' re2='LBA ([0-9]+)'
+  P_NOTES=""; P_ENTRIES=""; P_END=""; P_WARN=""
+  while IFS= read -r line; do
+    case "$line" in
+      "compared: "*)
+        if [[ $line =~ $re ]]; then P_NOTES="${BASH_REMATCH[1]}"; P_ENTRIES="${BASH_REMATCH[2]}"; fi ;;
+      "notes end: "*)
+        if [[ $line =~ $re2 ]]; then P_END="${BASH_REMATCH[1]}"; fi ;;
+      "WARNING: "*)
+        P_WARN="$line" ;;
+    esac
+  done <<< "$1"
+}
+
+holds() {   # $1 a copy, $2 its words: its notes and home entries counted; 0 of either is a stop
+  local o
+  if o="$(python3 -I "$HERE/copy8d.py" --compare "$1" "$1")"; then :; else
+    die "copy8d.py could not count the notes and home entries in $2 (its reason is above), so it cannot serve as an opening copy"
+  fi
+  parse_compare "$o"
+  if [ -z "$P_NOTES" ] || [ -z "$P_ENTRIES" ] || [ -z "$P_END" ]; then
+    die "copy8d.py did not report what $2 holds"
+  fi
+  H_NOTES="$P_NOTES"; H_ENTRIES="$P_ENTRIES"; H_END="$P_END"; H_WARN="$P_WARN"
+  say "$2 holds $H_NOTES notes (they end at LBA $H_END) and $H_ENTRIES home entries."
+  if [ -n "$H_WARN" ]; then say "$H_WARN"; fi
+  if [ "$H_NOTES" -eq 0 ] || [ "$H_ENTRIES" -eq 0 ]; then
+    die "$2 holds $H_NOTES notes and $H_ENTRIES home entries: this may not be a GermOS disk, and a closing check against it would compare nothing there"
+  fi
 }
 
 finish_stick() {   # write everything out, unmount the stick and power it off
@@ -592,16 +801,18 @@ do_prepare() {
          "ask for your key"
          "check again that it is the same stick"
          "unmount the stick"
-         "format it as FAT32 labelled $LABEL"
-         "power the stick off")
+         "format it as FAT32 labelled $LABEL, and read the label back"
+         "unmount it again if the desktop mounted it, and power the stick off")
   local ans
   check_files; STEP=1
   walls; STEP=2
   choose_stick
   identity_kept
   show_stick; STEP=3
+  flush_typed
+  say "Type y and press Enter to erase it and format it as FAT32 labelled $LABEL:"
   if IFS= read -r ans; then :; else ans=""; fi
-  [ "$ans" = y ] || die "you did not type y, so nothing was written"
+  [ "$ans" = y ] || die "you did not type y, so nothing was formatted or written"
   STEP=4
   same_stick_again; STEP=5
   recheck
@@ -611,10 +822,14 @@ do_prepare() {
   identity_same
   FORMATTING=yes
   mkfs.vfat -F 32 -n "$LABEL" "$DEV/$T" || die "formatting the stick failed"
+  sync -d "$DEV/$T" || die "sync reported an error (above) while the format was written out to the stick"
   sync || die "sync failed"
   blk_tag "$T" LABEL
   [ "$TAG" = "$LABEL" ] || die "the stick does not show the label $LABEL after the format"
+  FORMATTING=done
   STEP=7
+  recheck
+  unmount_stick "$S"
   recheck
   udisksctl power-off -b "$DEV/$S" || die "the stick could not be powered off"
   STEP=8
@@ -625,14 +840,17 @@ do_prepare() {
 }
 
 do_opening() {
+  pick_dd
   STEPS=("check copy8d.py and this script against SHA256SUMS"
          "find the HP's disk, and set it and each of its partitions read-only"
-         "check that the folder given is the $LABEL copy stick, with room for one copy"
+         "check that the folder given is the $LABEL copy stick, with room for two copies"
+         "test one read of the HP's disk past the cache, by $DD"
          "copy the HP's GermOS area (sectors 0 to 67,583 and the last 33) into a new file on the stick"
          "read the HP's disk a second time and compare"
          "write the file out to the stick and read it back past the cache"
+         "count the notes and home entries in the copy"
          "unmount the stick and power it off")
-  local want i hits=0 at=-1
+  local want i hits=0 at=-1 name
   check_files; STEP=1
   walls; STEP=2
   want="$(readlink -f -- "$ARG")" || die "$ARG cannot be found"
@@ -643,48 +861,93 @@ do_opening() {
   done
   [ "$hits" -eq 1 ] || die "$ARG is not the folder of a mounted stick (or more than one thing is mounted there)"
   copy_stick_at "$at"
-  room_for_one "$MP"
-  new_name "$MP" opening-8d
+  room_for "$MP" 2 "the opening copy and, later, the closing copy beside it"
   STEP=3
+  direct_test; STEP=4
+  new_name "$MP" opening-8d
+  name="${OUT##*/}"
   make_copy "$OUT"
+  holds "$OUT" "The copy"
+  CREATED=""
+  FACTS+=("The copy $name on the stick was written, read back past the cache and checked (its data's SHA-256 $COPY_DATA).")
+  STEP=8
   finish_stick
   say ""
-  say "The opening copy is done: ${OUT##*/} on the $LABEL stick, read back past the cache. The stick is powered off: unplug it now."
+  say "The opening copy is done: $name on the $LABEL stick, read back past the cache."
+  say "  it holds $H_NOTES notes (they end at LBA $H_END) and $H_ENTRIES home entries"
+  say "  its data's SHA-256: $COPY_DATA"
+  if [ -n "$H_WARN" ]; then
+    say "  $H_WARN"
+    say "  Tell the orchestrator the WARNING line before the day goes on; the copy itself is whole."
+  fi
+  say "The stick is powered off: unplug it now."
 }
 
 do_closing() {
+  pick_dd
   STEPS=("check copy8d.py and this script against SHA256SUMS"
          "find the HP's disk, and set it and each of its partitions read-only"
          "check the opening copy, and that it is on the $LABEL copy stick, with room for one more copy"
+         "test one read of the HP's disk past the cache, by $DD"
          "copy the HP's GermOS area into a new closing copy beside it"
          "read the HP's disk a second time and compare"
          "write the file out to the stick and read it back past the cache"
          "compare the closing copy with the opening copy"
          "unmount the stick and power it off")
-  local open dir before after crc
+  local open dir before after crc o name line odata="" f others=() re='data SHA-256 ([0-9a-f]{64})'
   check_files; STEP=1
   walls; STEP=2
   [ -f "$ARG" ] && [ ! -L "$ARG" ] || die "$ARG is not the opening copy's file"
   open="$(readlink -f -- "$ARG")" || die "$ARG cannot be found"
+  name="${open##*/}"
+  case "$name" in
+    opening-8d*.gmc) ;;
+    *) die "$name is not an opening copy: its name must begin with opening-8d and end with .gmc, as --opening named it. A closing copy, or a file renamed .bad, is never compared as the opening copy" ;;
+  esac
   before="$(sha256sum < "$open")" || die "the opening copy cannot be read"
-  python3 -I "$HERE/copy8d.py" --check "$ARG" || die "the opening copy is refused: it is not whole, or its hash does not match its header"
+  if o="$(python3 -I "$HERE/copy8d.py" --check "$ARG")"; then :; else
+    die "the opening copy is refused: it is not whole, or its hash does not match its header (copy8d.py's reason is above)"
+  fi
+  say "$o"
+  if [[ $o =~ $re ]]; then odata="${BASH_REMATCH[1]}"; fi
+  [ -n "$odata" ] || die "copy8d.py did not report the opening copy's data SHA-256"
   read_mounts
   mount_of_path "$open"
   [ "$MOF" -ge 0 ] || die "the opening copy is on no mounted disk"
   copy_stick_at "$MOF"
   dir="${open%/*}"
-  room_for_one "$dir"
-  new_name "$dir" closing-8d
+  others=("$dir"/opening-8d*.gmc)
+  if [ "${#others[@]}" -gt 1 ]; then
+    say "The folder holds ${#others[@]} opening copies:"
+    for f in "${others[@]}"; do say "  ${f##*/}"; done
+    say "The one used is $name, the one you gave."
+  fi
+  holds "$open" "The opening copy"
+  room_for "$dir" 1 "the closing copy"
   STEP=3
+  direct_test; STEP=4
+  new_name "$dir" closing-8d
   make_copy "$OUT"
-  if python3 -I "$HERE/copy8d.py" --compare "$ARG" "$OUT"; then crc=0; else crc=$?; fi
+  CREATED=""
+  FACTS+=("The closing copy ${OUT##*/} on the stick was written, read back past the cache and checked (its data's SHA-256 $COPY_DATA).")
+  if o="$(python3 -I "$HERE/copy8d.py" --compare "$ARG" "$OUT")"; then crc=0; else crc=$?; fi
+  if [ -n "$o" ]; then say "$o"; fi
+  parse_compare "$o"
   after="$(sha256sum < "$open")" || die "the opening copy cannot be read after the compare"
   [ "$after" = "$before" ] || die "the opening copy changed during the check"
   if [ "$crc" -eq 0 ]; then COMPARED=pass; else COMPARED=fail; fi
-  STEP=7
+  STEP=8
   finish_stick
   say ""
   say "The closing copy ${OUT##*/} is beside the opening copy; the stick is powered off: unplug it now."
+  say "The opening copy used: $name"
+  say "  its data's SHA-256: $odata"
+  if [ -n "$P_NOTES" ] && [ -n "$P_ENTRIES" ]; then
+    say "Compared with it: $P_NOTES notes and $P_ENTRIES home entries from before the ring, and the tables at both ends of the disk."
+  else
+    say "Compared with it: nothing (the compare could not judge the two copies)."
+  fi
+  if [ -n "$P_WARN" ]; then say "Not compared: $P_WARN"; fi
   if [ "$crc" -eq 0 ]; then
     say "The closing check PASSED: every note and home entry from before the ring is unchanged, and so are the tables at both ends of the disk."
     exit 0

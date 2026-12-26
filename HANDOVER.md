@@ -3,6 +3,22 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 26 December 2026, builder — **Ring 8d item 22, second run (item 22b), is DONE: the review of item 22
+(e3f9869), points 1 to 13, answered in `stage8/hp-copy.sh` (`ca17398f…5994`) and `stage8/copy8d.py` (`0cb80c4a…0330`),
+on fake roots only; every wall e3f9869 had is kept.** `--closing` takes only an `opening-8d*.gmc`, names the one used
+among several, and ends with its name, data SHA-256 and counts; a copy that fails a check after it was made is renamed
+`.bad` (and only a file this run made: a first draft renamed an older copy, caught by item 22's own case); `--opening`
+shows the notes, where they end and the entries, and stops at 0; `--compare` prints where the notes end and warns of a
+valid record past it (exit unchanged, by the contract); reads past the cache by `gnudd` where found, one test read
+first, never a cached fallback; the words say the protection can no longer be relied on after a failed recheck; the
+256 MiB floor on the device formatted, EFI partitions refused, room for two copies; typed-ahead input thrown away; the
+HP's disk mounted, swapped on or held refused; an automount after the format unmounted; loop devices no stop and never
+chosen; blkid's exits 2 and 8 told apart, a failed lsblk said; a fixed USB disk named; `sync -d` on the file and folder.
+Probe 232 checks, 0 failed (each point shown failing on e3f9869's files, or why not); checkhp8d.py 134, 0 failed; 8d
+tests 1 and 3 on the draft `item22` PASS; 8c test 1, 8b test 1 and 8a's whole gate PASS; the build `718f54c9…fcee`
+before and after. **STOP: the reviewer reads the diff; the freeze is the owner's word** (`freeze-proposal.txt`, no
+hashes). Everything is in `stage8/out/probe8d/item22b/`. Before that, the same day:
+
 **Last updated:** 26 December 2026, orchestrator — **Item 21g (5088f75) is reviewed and merged; item 22 (e3f9869) is reviewed
 and is NOT ready to freeze.** 21g's review: CONCERNS, nothing blocks; its points (`S7: link up` is a boot's own start line, not
 a running boot's; the new-boot words after a watchdog reset; a count line sooner than the seed's notice can come only from
@@ -8493,7 +8509,65 @@ each point, the runs, the cases on the old files, the gates).
   of my own; `cd` in two compound commands; my own logs read with grep/tail/cut/sed/awk in Bash. Frozen files only with
   Read and Grep.
 
+**Item 22b (26 December 2026): the review of item 22 (e3f9869), points 1 to 13. DONE, waiting for the reviewer and
+the freeze.**
+
+From main at `38cb044`. `stage8/hp-copy.sh` is now **`ca17398f55c3e7bc676c29939c38fa2b1ca624b548c29dca69858d68e2fa5994`**
+(988 lines) and `stage8/copy8d.py` **`0cb80c4a8b6b80f495f16d86f875ca2a063f02f398b3f3428281e670ca780330`** (374 lines);
+e3f9869's two files are kept as `stage8/out/probe8d/item22b/old/`. No point needed bending the frozen contract. Everything
+is in `stage8/out/probe8d/item22b/` (README: a line for each point, the contract's four shaping notes, the probe, the
+gates, the owner's 40 screens word for word in the day's order; diffs from e3f9869; `freeze-proposal.txt`; SHA256SUMS).
+- **1.** `--closing` refuses any name but `opening-8d*.gmc` (a closing copy, a `.bad`); several opening copies listed,
+  the one used named; the last screen: the opening file, its data SHA-256, the notes and entries compared, the verdict last.
+- **2.** A stop after the copy was made renames it `.bad` and says whether that worked. `CREATED` is set only after
+  `--pack` succeeded: item 22's fixed-name case caught a first draft renaming an older copy when `--pack` refused it.
+- **3.** `--opening` counts (`--compare` of the copy with itself) and stops at 0 notes or 0 entries, the copy `.bad`;
+  `--closing` refuses such an opening copy first. `--compare` prints `notes end: ... at LBA L` and a WARNING for a valid
+  record past it; by the contract's rule that record is no note, so the exit stays 0 (1 with a difference).
+- **4.** `gnudd` when `command -v` finds it, else `dd`; one 1 MiB direct read of the HP's disk before any file ("may be
+  the live USB's own copy tool and need not be the disk"); never a read through the cache; a failed read-back on the
+  stick names the tool or the stick, not a failing stick.
+- **5.** "This script wrote nothing to the HP's disk", then the state known; after a failed recheck "Its read-only
+  protection can no longer be relied on". **6.** The floor on `$T`; an EFI partition refused; room for two copies.
+  **7.** Typed-ahead input thrown away on a terminal. **8.** The HP's disk mounted, swap or held: refused, before the
+  flags and at each recheck (`proc/swaps` required on the real root only). **9.** Unmounted again after the format;
+  after the label is read back a stop says "not half-formatted" and what to do. **10.** Loop devices out of the
+  device list and never chosen. **11.** blkid exit 2 told apart by a 512-byte read, exit 8 named; lsblk's failure said.
+  **12.** A fixed USB disk named; the label shown before the key. **13.** `sync -d FILE FOLDER`, checked.
+- **The probe**, 7 parts (6 at once, then the screens): **232 checks, 0 failed**; each point on e3f9869's files too,
+  failing there as the review said or saying why not. Parts 3, 5, 6, whose cases had failed in development runs
+  (probe bugs, and the finding under 2), ran again alone: the same. item 22's README corrected by dated lines (the
+  uutils dd and sync); its SHA256SUMS made again (README's line only).
+- **The gates**, each alone, ports free and the build `718f54c9…fcee` between them and after: `checkhp8d.py` `134
+  checks, 0 failed`; with the draft `item22`, `8d test 1: PASS (19 s)` and `8d test 3: PASS (2123 s)`, each `... on a
+  draft` (the logs' "the draft:" lines name only hp-flash8d.sh and dup8d.py); `8c test 1: PASS (71 s)`; `8b test 1: PASS
+  (6 s)`; `./stage8/test-8a.sh` whole: `PASS  test 1: PE32+ ...`, `All automated tests passed.`, exit 0.
+- No refusal from this repo's hooks or Kiln; one harness block of a `sleep` (it said how to comply). No real call; the
+  records untouched; the environment never read; the HP, the serial port, broker/probe.py's socket and 9995 never used.
+  **Slips:** one `python3 -` heredoc edited copy8d.py; a `py_compile` made `stage8/__pycache__/` (removed); my own logs
+  read with grep/tail in Bash; two waits for 8a ended at once (a line the nested gates print too).
+
 ## Next action
+
+**Ring 8d item 22, second run (item 22b), is DONE (26 December 2026).** The review of item 22 is answered in
+`stage8/hp-copy.sh` (`ca17398f…5994`) and `stage8/copy8d.py` (`0cb80c4a…0330`). **STOP: the reviewer reads the diff from
+e3f9869; the freeze is the owner's word; nothing is served to the HP before both.** For the orchestrator:
+- `stage8/out/probe8d/item22b/freeze-proposal.txt` replaces item 22's: the turn of protect-tests.py's ring 8d "NOT
+  frozen here" comment, the `PROTECTED` lines, the payload rows; no hashes (the reviewed ones are frozen).
+- For the reviewer, unverified on the 26.04 image: `gnudd` is GNU's dd; `blkid -p -s PART_ENTRY_TYPE` prints a
+  partition's type (if it printed nothing, the EFI check would pass silently); uutils `sync -d` reports an fdatasync
+  failure, and uutils `sync` with names and no flag does not. One look on the live session: `command -v gnudd; dd
+  --version; sync --version`.
+- A decision for the reviewer: `--opening` with a valid record past the end of the notes does not stop (the copy is
+  whole; the screen says to tell the orchestrator the WARNING line before the day goes on).
+- For HP-8d.md (item 25): type nothing before a question appears; after `--prepare`, a stop saying "not half-formatted"
+  means eject, replug and run `--opening`; a WARNING line goes to the orchestrator.
+- Ring 8d test 4 waits for the freeze (its cage wants both paths protected).
+
+Item 23 waits.
+
+Earlier the same day —
+
 
 **Ring 8d item 21, seventh run (item 21g), is DONE (26 December 2026).** The review of item 21f is answered in
 `stage8/hp-day.py` (`d92fb3ed…c23c`), the last restart's code only. It is a watched tool, so the launcher stops. For

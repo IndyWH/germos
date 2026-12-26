@@ -13,7 +13,11 @@ before it is opened, and standard input for --pack must be a pipe or a regular f
                                   (0; 2 refused: OUT exists, short or long input, N not the HP's)
   copy8d.py --check FILE          0: a whole container whose data hashes to its header; 2: refused
   copy8d.py --compare OPEN CLOSE  0: every note and home entry of OPEN unchanged in CLOSE, and the
-                                  tables unchanged; 1: a difference; 2: either container refused
+                                  tables unchanged; 1: a difference; 2: either container refused.
+                                  It prints the counts, the LBA where OPEN's notes end, and a
+                                  WARNING for any valid record past that end: no note by the
+                                  contract's rule, so not compared, and the exit is unchanged.
+                                  OPEN given twice shows what one copy holds (hp-copy.sh --opening).
   copy8d.py --backup-header FILE  0: LBA N-1 holds a valid GPT header; 1: not; 2: refused
 
 The container: sector 0 is b"GMCOPY8D", u32 version 1, u32 sector size 512, u64 N, u64 67,584,
@@ -263,14 +267,18 @@ def compare(op, cl):
     for lba in KEYS + tuple(range(n - TAIL, n)):
         if a.sector(lba) != b.sector(lba):
             diffs.append("sector %d differs" % lba)
-    notes = 0
+    notes, end = 0, None
     for k in range(1, JOURNAL + 1):
         s = a.sector(NOTES + k)
         if not valid_record(s, k):
+            end = k                              # the journal ends here (NOTEBOOK.md)
             break
         notes = k
         if b.sector(NOTES + k) != s:
             diffs.append("note %d (LBA %d) differs" % (k, NOTES + k))
+    # A valid record past that end is no note by the contract's rule, so it is not compared and
+    # changes no exit; it is reported, so that nobody takes it as compared.
+    stray = [] if end is None else [k for k in range(end + 1, JOURNAL + 1) if valid_record(a.sector(NOTES + k), k)]
     entries = 0
     for i in range(ENTRIES):
         lba, off = HOME + 1 + i // 2, (i % 2) * 256
@@ -288,6 +296,15 @@ def compare(op, cl):
                     diffs.append("home entry %d: a build's sector at LBA %d differs" % (i, at))
     print("compared: sectors 0 to 33, %d, %d and the last %d; %d notes from before; %d home entries from before"
           % (NOTES, HOME, TAIL, notes, entries))
+    if end is None:
+        print("notes end: the opening copy's notes fill its whole journal, to LBA %d" % (NOTES + JOURNAL))
+    else:
+        print("notes end: the opening copy's notes end at LBA %d, the first sector after note %d that is not a valid "
+              "record" % (NOTES + end, notes))
+    if stray:
+        print("WARNING: the opening copy holds %d valid note record%s after LBA %d (the first at LBA %d, numbered %d): "
+              "they lie past the end of its notes, so they were NOT compared"
+              % (len(stray), "" if len(stray) == 1 else "s", NOTES + end, NOTES + stray[0], stray[0]))
     for d in diffs[:SHOWN]:
         print("  " + d)
     if len(diffs) > SHOWN:
