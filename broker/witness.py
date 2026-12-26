@@ -108,6 +108,26 @@ Item 20b (the review of item 20, 8b23897, and the orchestrator's ruling), the di
   not judged (SPENT_DISK_RE, a whitelist).
 - A5: --model is compared with the provenance's model before anything is made
   (model_check_disk); a nasm that failed with no message spends nothing.
+
+Item 20c (the review of item 20b, 86edaf2, points 1 to 5), the disk slot only, every refusal
+before anything is made:
+- The claude a real run's regrow would start (claude_for_regrow): found as the regrow would find
+  it, through PATH, or through --backend-cmd's words as molt.py's could_reach_claude reads them,
+  and never run here. Refused: a claude whose real path, links followed, lies inside the repo or
+  inside the run's folder (tree/ and everything else the run makes); PATH entries ahead of it
+  that are relative or empty (the regrow and its backend run in folders the run makes), or that
+  lie inside the run's folder; and no claude at all. A run that passes names the claude in a
+  line of its own: `disk: the regrow's claude: ...`.
+- The repo's own record (A1's list, now as long as its comment): also refused with --brewed,
+  --provenance, or --max-calls below disk.md's calls. Neither WITNESS.md nor stage8/plan-8d.md
+  gives --brewed or --provenance a use with that record: item 28's command names neither.
+- Another copy's own record (a file that is <root>/stage8/witness-record.md, links followed, of
+  another tree holding broker/witness.py) is refused whatever the flags: a witness writes its
+  own repo's record or a scratch one, never another copy's. A hard link under another name is
+  not seen.
+- The files of history/ a run writing the repo's record reads (the brewed part, its provenance,
+  and the live i8042 part the regrow's rehearsal reads) must lie in the repo and be in HEAD:
+  an untracked file, or one .gitignore's *.bin keeps out, is named and refused.
 """
 
 import argparse
@@ -120,6 +140,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -359,6 +380,24 @@ def same_file(a, b):
         return os.path.samefile(a, b)
     except OSError:
         return False
+
+
+def inside(path, root):
+    """path is root or lies within it, both by their real paths, links followed (item 20c)."""
+    p, r = os.path.realpath(path), os.path.realpath(root)
+    return p == r or os.path.commonpath([p, r]) == r
+
+
+def tree_of_record(path):
+    """The root of the tree whose own record the file at path is (<root>/stage8/witness-record.md,
+    links followed, with <root>/broker/witness.py there), or None (item 20c)."""
+    rp = os.path.realpath(path)
+    d = os.path.dirname(rp)
+    root = os.path.dirname(d)
+    if (os.path.basename(rp) == "witness-record.md" and os.path.basename(d) == "stage8"
+            and os.path.isfile(os.path.join(root, "broker", "witness.py"))):
+        return root
+    return None
 
 
 # The tree's own door and disk bench, loaded by path in a process of its own (a step). The
@@ -625,23 +664,41 @@ class Run:
             raise NoVerdict("--chart is i8042's: a disk part is witnessed before it is live anywhere, so no chart names it")
         twin = self.molt.G8["TWIN_DISK_IDENTITY"]
         real = self.molt.could_reach_claude(argparse.Namespace(canned=[], backend_cmd=a.backend_cmd))
-        # Item 20b, ruling A1 (the review's finding 1): the repo's own record, by its real path with
-        # links followed (or the same file), is written only by a real run that names none of the
-        # seams that change what is witnessed. WITNESS.md's rule 4: the gate writes only a scratch
-        # record of its own. A real run with a scratch --witness-record stays allowed (item 28's
-        # rehearsal). Before anything is made.
-        if same_file(a.witness_record, RECORD):
-            seams = [flag for flag, given in (("--tree-tar", a.tree_tar is not None),
-                                              ("--seed-record", getattr(a, "seed_record_given", True)),
-                                              ("--backend-cmd", a.backend_cmd is not None),
-                                              ("--held-out-seed", a.held_out_seed is not None)) if given]
+        # Item 20b, ruling A1 (the review's finding 1), and item 20c (the review of item 20b, point
+        # 4): the repo's own record, by its real path with links followed (or the same file), is
+        # written only by a real run that names none of the seams that change what is witnessed:
+        # --tree-tar, --seed-record, --backend-cmd, --held-out-seed, --brewed, --provenance, and
+        # --max-calls below disk.md's calls. WITNESS.md's rule 4: the gate writes only a scratch
+        # record of its own. Neither WITNESS.md nor stage8/plan-8d.md gives --brewed or
+        # --provenance a use with the repo's record (item 28's command names neither). A real run
+        # with a scratch --witness-record stays allowed (item 28's rehearsal). Before anything is
+        # made.
+        self.writes_repo_record = same_file(a.witness_record, RECORD)
+        if self.writes_repo_record:
+            seams = [flag for flag, given in (
+                ("--tree-tar", a.tree_tar is not None),
+                ("--seed-record", getattr(a, "seed_record_given", True)),
+                ("--backend-cmd", a.backend_cmd is not None),
+                ("--held-out-seed", a.held_out_seed is not None),
+                ("--brewed", a.brewed is not None),
+                ("--provenance", a.provenance is not None),
+                ("--max-calls %s, below disk.md's %d calls" % (a.max_calls, self.plan["calls"]),
+                 a.max_calls is not None and a.max_calls < self.plan["calls"])) if given]
             if not real or seams:
                 raise NoVerdict("the witness record %s is the repo's stage8/witness-record.md, which only a run that "
                                 "could reach the real backend and names none of --tree-tar, --seed-record, "
-                                "--backend-cmd or --held-out-seed writes (WITNESS.md's record rule 4); this run %s: "
-                                "give it a scratch --witness-record"
+                                "--backend-cmd, --held-out-seed, --brewed or --provenance, nor --max-calls below "
+                                "disk.md's calls, writes (WITNESS.md's record rule 4); this run %s: give it a scratch "
+                                "--witness-record"
                                 % (a.witness_record, "; ".join((["is a stub run"] if not real else [])
                                                                + ["names %s" % f for f in seams])))
+        else:
+            # Item 20c (point 4): another copy's own record, given by path, whatever the flags.
+            other = tree_of_record(a.witness_record)
+            if other is not None:
+                raise NoVerdict("the witness record %s is the own stage8/witness-record.md of another tree, %s: this "
+                                "witness (%s) writes its own repo's record or a scratch one, never another copy's"
+                                % (a.witness_record, other, REPO))
         if real and self.plan["placeholder"]:
             raise NoVerdict("plans/parts/disk.md's Identity is still the placeholder (%r): a run that could reach the "
                             "real backend needs the HP's identity, filled in after sitting 1; --identity does not "
@@ -673,6 +730,96 @@ class Run:
             raise NoVerdict("--brewed and --provenance go together for the disk slot")
         if a.brewed is None:
             a.brewed, a.provenance = self.history_entry()
+        if self.writes_repo_record:
+            self.history_committed([a.brewed, a.provenance, LIVE_PART])
+        if real:
+            self.claude_for_regrow()
+
+    def history_committed(self, paths):
+        """Item 20c (the review of item 20b, point 5): a run that writes the repo's record reads only
+        committed files from history/. Each path must lie inside the repo and be in HEAD's tree; an
+        untracked file, or one an ignore rule keeps out (history/*-part.bin matches .gitignore's
+        *.bin, so it goes in with git add -f), is named and refused. Before anything is made."""
+        bad = []
+        for p in paths:
+            rel = os.path.relpath(os.path.realpath(p), os.path.realpath(REPO))
+            if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+                bad.append("%s (outside the repo)" % p)
+                continue
+            rc, out = parts.git("ls-tree", "--name-only", "HEAD", "--", rel)
+            if rc or out.strip() != rel:
+                ignored = parts.git("check-ignore", "-q", "--", rel)[0] == 0
+                bad.append("%s (%s)" % (rel, "not in HEAD, and an ignore rule matches it: a .bin goes in with git add "
+                                        "-f" if ignored else "not in HEAD: untracked, or added and not committed"))
+        if bad:
+            raise NoVerdict("a run that writes the repo's stage8/witness-record.md reads only files committed at HEAD, "
+                            "and these are not: %s" % "; ".join(bad))
+
+    def claude_for_regrow(self):
+        """Item 20c (the review of item 20b, point 1): the claude a real run's regrow would start,
+        found as the regrow finds it and never run here. With no --backend-cmd, the word claude
+        through PATH; with one, each word molt.py's could_reach_claude would take for claude (named
+        claude, or the same file as PATH's claude), a word with a slash as it stands. PATH is
+        walked entry by entry up to the first that holds an executable of that name. Refused: an
+        empty or relative entry on the way (the regrow runs in tree/ and its backend in a scratch
+        folder of its own, both made by the run, where such an entry would point), an entry on the
+        way inside the run's folder, a word with a slash that is relative, no claude at all, and a
+        claude whose real path, links followed, lies inside the repo or the run's folder. The one
+        that would run is logged in a line of its own, with its real path; its version is not asked
+        (that would run it)."""
+        a = self.a
+        entries = os.environ.get("PATH", "").split(os.pathsep)
+
+        def on_path(name):
+            for e in entries:
+                if not e or not os.path.isabs(e):
+                    raise NoVerdict("PATH holds the relative entry %r ahead of any %s: the regrow and its backend run "
+                                    "in folders the run makes, where it would point; a run that could reach the real "
+                                    "backend takes absolute PATH entries only" % (e, name))
+                if inside(e, self.run):
+                    raise NoVerdict("PATH holds %s, inside the run's folder, ahead of any %s: the run makes that "
+                                    "folder's files" % (e, name))
+                c = os.path.join(e, name)
+                if os.path.isfile(c) and os.access(c, os.X_OK):
+                    return c
+            return None
+
+        if a.backend_cmd:
+            try:
+                words = shlex.split(a.backend_cmd)
+            except ValueError:
+                words = []
+            claude = on_path("claude")
+            found = []
+            for w in words:
+                if os.sep in w:
+                    if not os.path.isabs(w):
+                        raise NoVerdict("--backend-cmd names %r, a relative path: the backend runs in a scratch folder "
+                                        "the run makes" % w)
+                    p = w
+                else:
+                    p = on_path(w)
+                if (os.path.basename(w) == "claude" or (p and os.path.basename(p) == "claude")
+                        or (p and claude and os.path.realpath(p) == os.path.realpath(claude))):
+                    found.append(p or w)
+            if not found:
+                found = [claude] if claude else []
+        else:
+            c = on_path("claude")
+            found = [c] if c else []
+        if not found or not all(f and os.path.isfile(f) for f in found):
+            raise NoVerdict("no claude for the regrow: PATH holds none%s; a run that could reach the real backend needs "
+                            "the real claude" % (" (--backend-cmd names %r)" % found if found else ""))
+        for f in found:
+            for root, what in ((REPO, "the repo"), (self.run, "the run's folder")):
+                if inside(f, root):
+                    raise NoVerdict("the regrow's claude %s (its real path %s) lies inside %s, %s: a run that could "
+                                    "reach the real backend runs a claude from outside it"
+                                    % (f, os.path.realpath(f), what, os.path.realpath(root)))
+        self.log("disk: the regrow's claude: %s (its real path %s); not run here, so its version is not asked: compare "
+                 "both with the real claude's, and with the regrow's `grow: plan ... model claude -p <version> --model "
+                 "%s` line, before the record line is committed"
+                 % (", ".join(found), ", ".join(os.path.realpath(f) for f in found), a.model))
 
     def model_check_disk(self):
         """Item 20b, ruling A5 (the review's finding 6): the regrow uses "the same model" as the

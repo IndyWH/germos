@@ -7766,11 +7766,11 @@ the diffs against main and `SHA256SUMS`. The files:
    message spends nothing.
 6. **A6, item 28 rehearsed** (`scripts/rehearse28.py`): item 28's exact command ran whole in a scratch copy at HEAD,
    with this item's files, the twin's identity in its disk.md, a canned disk-fast history entry named as item 27 will
-   name it, and a fake `claude` first on PATH. The result: `witness: agree disk 1262f4f0fdc56814`, exit 0, about 11.3
-   min, two fake calls. First, the canned provenance as it stands was refused by A5, before anything was made.
+   name it, and a fake `claude` first on PATH. The result: `witness: agree disk 1262f4f0fdc56814`, exit 0, about 11.5
+   min (689 s; corrected at item 20c), two fake calls. First, the canned provenance as it stands was refused by A5, before anything was made.
 7. **B1.** NASM 3.02 reads `%{name}` in any case, `%{!VAR}` and an unclosed `%{!VAR` as the directive, with both nasms;
    a blank inside the braces stops it. `FILE_DIRECTIVES` takes an optional `{`: of 44 spellings nasm reads, 0 are
-   missed now; item 20's file missed 28.
+   missed now; item 20's file missed 29 (corrected at item 20c, by `item20c/scripts/missed20c.py`).
 8. **B2.** The folder walk is shown by a case: one source `%require`s two exactly named folders, one there and one not,
    built out of the first filter's sight, through `assemble()`. It ends `walk: 1 0` in nasm's `%error` text, with both
    nasms. As blob bytes the host refuses it. 2,000 missing names took 0.05 s. The words are in nasmbox.py, in
@@ -7816,8 +7816,40 @@ instead of the Edit tool. It changed only that script under `stage8/out/`, and e
 No real call was made, and nothing was written to the repo's records. The environment was never read. The HP, the
 serial port, broker/probe.py and 9995 were never used. Item 21 is not started.
 
-**Items 21 and 21b (22 December 2026): `stage8/hp-day.py --slot disk`, both sittings, and the review of item 21
-answered. DONE.**
+**Item 20c (25 and 26 December 2026): the review of item 20b (86edaf2), points 1 to 5 and 7, answered before the
+Identity is filled. DONE.** Everything is in `stage8/out/probe8d/item20c/` (README, logs, gates, diffs, SHA256SUMS).
+`broker/witness.py` is now `19b70e0d…a361` (1554 lines), changed for the disk slot only. Every new refusal comes before
+anything is made:
+1. **The claude a real run would start** is found as the regrow finds it (PATH, or `--backend-cmd`'s words), and never
+   run. Refused: a claude whose real path lies inside the repo or the run's folder; an empty, relative or run-folder
+   PATH entry ahead of it; a relative `--backend-cmd` path; no claude. A run that passes logs `disk: the regrow's
+   claude: <path> (its real path …)`. Item 28's steps (the README) compare that line, and the grow's `model claude -p
+   <version>` line, with the real claude's path and version written down by hand before the run.
+2. **rehearse28.py** (item20b/scripts, `a2e0d0af…49b5`): `--allow-empty`; a canned entry committed before the A5 run;
+   plan-8d.md:749's PATH prefix `$PWD/stage8/out/toolchain/nasm-3.02/bin`, `$PWD` the copy's root (its
+   `stage8/out/toolchain` a link to the repo's), ahead of the fake claude; `--out DIR`. item 20b's README:154 and
+   "missed 28" corrected by dated lines; item 20b's SHA256SUMS remade.
+3. **Probe cases 112 and 119** (the real runs only the placeholder stops) are skipped, with the reason printed, once
+   disk.md's Identity is filled. This was shown both ways on scratch copies.
+4. **The repo's record** is also refused with `--brewed`, `--provenance`, or `--max-calls` below disk.md's 2. Neither
+   WITNESS.md nor the plan gives either flag a use with it. **Another copy's own record** given by path is refused
+   whatever the flags.
+5. **history/:** a run writing the repo's record refuses a brewed part, provenance or live i8042 part that is not in
+   HEAD, and names it.
+6. HANDOVER's 11.3 min is now 11.5, and "missed 28" is now 29 (recounted).
+
+**For item 27:** `git ls-files history/` must list both new files (the `-part.bin` and the `-provenance.json`), and the
+`.bin` needs `git add -f` (`*.bin` is ignored). Otherwise item 28's witness refuses, naming the file.
+
+**Gates**, on the final file, each alone: the probe in six parts at once, `tally20c: … in all 167 cases, 0 failed, 0
+skipped` (probe20b's 138 with their numbers, plus 29 new; each new refusal refused on the new file and `REFUSALS PASSED` on
+86edaf2's); `checkmolt8d.py --witness`: `the witness: as the plan says (1051 s)`; rehearse28 whole, with the fake:
+`rehearse28: item 28's command ran whole: agree` (687 s); ring 8c test 2 `8c gate: PASS (tests 2)`; ring 8c test 1
+`8c gate: PASS (tests 1)`; 8d test 1 on item21t `8d gate: PASS (tests 1) on a draft`; 8b test 1 `8b gate: PASS (tests
+1)`; ring 8a test 1's two halves, 0 problems and exit 0. The build was `718f54c9…fcee` before and after.
+
+**Refusal:** the first run was ended by Kiln's rules on a command that used `cd` followed by `..` (my slip; the README
+quotes it). The empty-commit side check it held was dropped and is not shown.
 
 **Item 21** (builder commit fc88b51, **not merged**: the review's point 1) wrote the disk slot's day. Its README and
 evidence are in `stage8/out/probe8d/item21/`, and its file is kept at `stage8/out/probe8d/item21-wip/stage8/hp-day.py`
@@ -8336,6 +8368,20 @@ owner's reading, every run and gate).
 
 ## Next action
 
+**Ring 8d item 20c is DONE (26 December 2026).** The review of item 20b is answered in `broker/witness.py`
+(`19b70e0d…a361`; the disk slot only, refusals before anything is made). Everything is in `stage8/out/probe8d/item20c/`.
+It is a watched tool, so the launcher stops. For the orchestrator:
+- **Item 27:** `git ls-files history/` must list both new files, and the `.bin` needs `git add -f`.
+- **Item 28:** before the run, write down the real claude's path and version by hand. Compare them with the log's
+  `disk: the regrow's claude: …` line and the grow's `model claude -p <version>` line before committing the record line
+  (README, "Item 28's steps"). A rehearsal copy made after item 27 holds a mock `agree`: delete it after reading it.
+- The first run was stopped by Kiln's rules (a `cd` followed by `..`, my slip); the side check was dropped.
+- item 20b's evidence (`stage8/out/`) is ignored by git, so its corrected README, rehearse28.py and SHA256SUMS live
+  only in this copy's folder, as before.
+
+Item 22 waits.
+
+Earlier — 
 **Ring 8d item 21, sixth run (item 21f), is DONE (25 December 2026).** Sitting 2's new end and the review of item
 21e are in `stage8/hp-day.py` (`f79ac55d…47cd`), the disk slot only. It is a watched tool, so the launcher stops.
 For the orchestrator:
@@ -8480,7 +8526,9 @@ ruling's parts A and B, in `broker/witness.py`, `broker/claude_backend.py` and `
 unchanged. Everything is in `stage8/out/probe8d/item20b/`. The probe gives 138 cases, 0 failed; item 19i's probe gives
 304, 0 failed; test 4's witness cases are `as the plan says`; and every gate named passed. Item 28's exact command was
 rehearsed whole with a fake `claude`: `witness: agree disk 1262f4f0fdc56814`. To repeat it after item 27:
-`python3 -B stage8/out/probe8d/item20b/scripts/rehearse28.py`. It touches watched tools (`broker/`), so the launcher
+`python3 -B stage8/out/probe8d/item20b/scripts/rehearse28.py` (as item 20b left it, it would have stopped there: its
+commit had nothing to commit; item 20c added `--allow-empty`, commits a canned entry before the A5 run, and runs with
+plan-8d.md:749's PATH prefix `$PWD/stage8/out/toolchain/nasm-3.02/bin`, `$PWD` the copy's root). It touches watched tools (`broker/`), so the launcher
 stops. For the orchestrator:
 - A5 allows a canned or stub provenance for a stub run, because test 4's frozen agree run needs it;
 - A6's one commit sits on the repo's HEAD, borrowing its objects read-only, so that seed 3 resolves;
