@@ -3,6 +3,22 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 27 December 2026, builder — **Ring 8d item 24 is DONE: `stage8/dup8d.py` (`f7d39a0b…acc8a`, new), the
+duplicate check of HP day's step 2; nothing else in the repo changed.** Seed 3 (its EFI checked against seed-record.md) and the
+seed being flashed each boot a fresh full-size sparse duplicate of the opening container in ring 7c's twin (disk on port 0, a
+cage with no door). PASS needs keyboard ready within 90 s, no ERR:/remove/gpt-written line, exactly `S7: disk port 0 488397168
+notes 2048 home 34816`, the notebook and home counts equal to the copy's by the boot's own rules, each part held by the copy's
+home, the copied area read back and `copy8d.py --compare` SAME, nothing written beyond it, and the two readings the same. No note
+text printed; workdir 0700, files 0600, all removed on every exit and on SIGTERM/SIGINT/SIGHUP. `--make-seed3-stick DIR` builds
+seed 3's stick. **Against the brief, by the frozen contract:** case (g) wants PASS with a bad backup header, and OVMF alone
+restores that header (UEFI 5.3.2), so that one difference passes, narrowly. Probe 412 checks, 0 failed; real-size copy (1,217
+notes): 5.0 s a boot, 17 s in all. 8d tests 1 and 3 with no draft PASS; checkhp8d.py 134/0; 8c test 1, 8b test 1, 8a whole
+PASS; build `718f54c9…fcee` before and after. **For the orchestrator:** (1) the planned freeze conflicts with test 4's cage,
+which requires Write on dup8d.py allowed (checkmolt8d.py:2815, 3368): `freeze-proposal.txt` recommends the watched list only;
+(2) a passing checkhp8d.py removes `stage8/out/hp8d/` whole (checkhp8d.py:1857), the plan's home for the day's container; (3)
+after seed 4's line, case (g)'s "seed 3 stick" holds seed 4 and dup8d.py refuses it. **STOP: the reviewer reads it; the freeze
+is the owner's word.** Everything is in `stage8/out/probe8d/item24/`. Before that, item 23b:
+
 **Last updated:** 27 December 2026, builder — **Ring 8d item 23, second run (23b), is DONE: `stage8/hp-flash8d.sh` is now
 `03650db7…8561`.** The fault both readers of cde61c2 found: `copy_card_check` did not skip optical drives, so the HP's empty
 DVD drive (sr0: size 2097151, removable 1, ata; blkid exit 2, unreadable) stopped every run. The fix is `stick_candidates`'s
