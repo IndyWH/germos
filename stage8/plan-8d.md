@@ -152,7 +152,7 @@ text below; line 364's "from the issuing write" is superseded by A.
 - **Later, not in this ring's freeze:** the old hole in `.claude/hooks/protect-tests.py` (a `;`, `|` or `&` inside
   quotes, and `perl -pi`, `ruby -pi`, `awk -i inplace`) is its own reviewed change, with the owner running the whole
   table. `stage8/dup8d.py` joins the watched list only after item 24, never the frozen list: test 4's frozen cage
-  requires a Write on it to stay allowed (checkmolt8d.py:2815, 3368; item 24, 27 December 2026). Item 21's review checks hp-day.py's stops
+  requires a Write on it to stay allowed (checkmolt8d.py:2820, 3373; item 24, 27 December 2026). Item 21's review checks hp-day.py's stops
   on a wrong cpu, the LPC triple or a wrong S7 line, which test 3 does not drive. Items 21 and 25 check HP-8d.md's L
   against hp-day.py's stated L. Item 17 changes nothing in the span bench-disk.py cuts from loader.asm, nor the
   `%define` lines it takes from stage8.asm.

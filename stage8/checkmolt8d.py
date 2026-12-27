@@ -2675,7 +2675,12 @@ def run_twin(which):
     if "f" in which or "g" in which:
         import checkwitness
         os.makedirs(os.path.join(T3, "seed3"))
-        _, seed3_stick, probs = checkwitness.build_seed_and_stick(os.path.join(T3, "seed3"))
+        # seed 3 by its own line, never the record's last line; undone after (item 24b)
+        saved, checkwitness.current_seed = checkwitness.current_seed, lambda: checkwitness.SEED3
+        try:
+            _, seed3_stick, probs = checkwitness.build_seed_and_stick(os.path.join(T3, "seed3"))
+        finally:
+            checkwitness.current_seed = saved
         ok &= report(probs, "seed 3 rebuilt from a6f78c3 and packed on a stick of its own")
     day_why = hp_day_ready() if set(which) & {"a", "b", "c"} else None
     for c in which:

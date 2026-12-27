@@ -3,6 +3,11 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 27 December 2026, 10:55, orchestrator: **hp-flash8d.sh is FROZEN and checkmolt8d.py's one opening is in,**
+both applied by the owner's hand; the owner's run of the payload table: 3533 payloads, 2560 must be denied, 973 must be allowed,
+0 wrong. checkmolt8d.py is `8438be02...0e40`, hp-flash8d.sh `03650db7...8561`. The three files are byte for byte the reviewed ones.
+Next: the serial helper, tried first in a VM on the real Ubuntu 26.04.1 image, then item 25.
+
 **Last updated:** 27 December 2026, 06:30, orchestrator: **item 24b is merged; items 21 to 24 are done.** The names of the
 commits since d69e85c changed at 06:25 (a wording in HANDOVER was corrected before any push; the files are the same): 23 is 52729b7
 (was cde61c2), 23b 808b512 (28bd140), 24 bceda20 (e8ecf98), 24b 138cd94 (0852f74); the evidence folders and the builder's reports
@@ -48,7 +53,7 @@ seed 3's stick. **Against the brief, by the frozen contract:** case (g) wants PA
 restores that header (UEFI 5.3.2), so that one difference passes, narrowly. Probe 412 checks, 0 failed; real-size copy (1,217
 notes): 5.0 s a boot, 17 s in all. 8d tests 1 and 3 with no draft PASS; checkhp8d.py 134/0; 8c test 1, 8b test 1, 8a whole
 PASS; build `718f54c9…fcee` before and after. **For the orchestrator:** (1) the planned freeze conflicts with test 4's cage,
-which requires Write on dup8d.py allowed (checkmolt8d.py:2815, 3368): `freeze-proposal.txt` recommends the watched list only;
+which requires Write on dup8d.py allowed (checkmolt8d.py:2820, 3373): `freeze-proposal.txt` recommends the watched list only;
 (2) a passing checkhp8d.py removes `stage8/out/hp8d/` whole (checkhp8d.py:1857), the plan's home for the day's container; (3)
 after seed 4's line, case (g)'s "seed 3 stick" holds seed 4 and dup8d.py refuses it. **STOP: the reviewer reads it; the freeze
 is the owner's word.** Everything is in `stage8/out/probe8d/item24/`. Before that, item 23b:
