@@ -3,6 +3,19 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 27 December 2026, 06:20, builder — **Ring 8d item 24b is DONE: the proof of the one opening of
+checkmolt8d.py, and paperwork; dup8d.py and every frozen file unchanged.** In a throwaway clone (removed) with a stand-in
+`seed 4 718f54c9…fcee 73728 527e67d 2026-12-27 nasm 3.02` (rebuilt by SEED.md's recipe, committed there): test 3's (g) red
+(dup8d.py refuses the "seed 3" stick, which holds seed 4), and (f) green while testing seed 4 against itself, a silent loss.
+With the change, both green on a stick whose EFI is seed 3's `0032884e…d651`. The reviewer's one line leaks (`current_seed`
+still seed 3 after `run_twin`, same process; harmless today); **the diff for the owner, `CHECKMOLT8D-24b.diff`, puts it back
+in a `finally`**: +6 −1, `9c3c82fb…bcd6` → `8438be02…0e40`. In the clone: 8d test 1 PASS; 8d test 3 FAIL on (g) alone
+((a)–(f) as above); 8c test 1 PASS; 8b test 1 PASS (after the clone's missing `stage7/out/metal/`); `parts.py --seed` five
+agree. Every other reader of the record is right with seed 4 (README's table): this change is the only one needed. plan-8d.md:
+line 154 (watched list only, and why), the test 5 row (`stage8/out/hp8d-day/`). item24's README (git-ignored): `hp8d-day/` in
+the day's commands; the HP's backup header NOT known (item 4's "valid" was the twin's). Repo: 8d test 1 PASS; build
+`718f54c9…fcee` before and after. Everything is in `stage8/out/probe8d/item24b/`.
+
 **Last updated:** 27 December 2026, 05:26, orchestrator: **items 23 and 24 are merged.** hp-flash8d.sh `03650db7...8561`
 (two readers of cde61c2 found the DVD drive fault; 23b is that one line, no second review needed) and dup8d.py
 `f7d39a0b...acc8a` (reviewer GO, nothing to fix). Settled, or waiting for the owner:

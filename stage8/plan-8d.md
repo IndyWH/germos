@@ -151,7 +151,8 @@ text below; line 364's "from the issuing write" is superseded by A.
   the draft.
 - **Later, not in this ring's freeze:** the old hole in `.claude/hooks/protect-tests.py` (a `;`, `|` or `&` inside
   quotes, and `perl -pi`, `ruby -pi`, `awk -i inplace`) is its own reviewed change, with the owner running the whole
-  table. `stage8/dup8d.py` joins the frozen and watched lists after item 24. Item 21's review checks hp-day.py's stops
+  table. `stage8/dup8d.py` joins the watched list only after item 24, never the frozen list: test 4's frozen cage
+  requires a Write on it to stay allowed (checkmolt8d.py:2815, 3368; item 24, 27 December 2026). Item 21's review checks hp-day.py's stops
   on a wrong cpu, the LPC triple or a wrong S7 line, which test 3 does not drive. Items 21 and 25 check HP-8d.md's L
   against hp-day.py's stated L. Item 17 changes nothing in the span bench-disk.py cuts from loader.asm, nor the
   `%define` lines it takes from stage8.asm.
@@ -260,7 +261,7 @@ Ring 8c closed on 30 November with `witness: agree i8042 dd052b56e8cee593`. Ring
 | The spec says | Here | What the plan does |
 |---|---|---|
 | Re-check the toolchain | No sudo, no installs | Item 1 records each tool, and a missing one stops the item |
-| Test 5, step 2: a duplicate on mlrig | Builder code runs only as germos, and only the owner reads the copy stick | The owner copies the container into `/srv/germos/inputs/hp-8d/` with HP-8d.md's command. The orchestrator copies it into `stage8/out/hp8d/` and starts `dup8d.py` as germos. mlrig keeps both until the ring closes, never in git or `history/` |
+| Test 5, step 2: a duplicate on mlrig | Builder code runs only as germos, and only the owner reads the copy stick | The owner copies the container into `/srv/germos/inputs/hp-8d/` with HP-8d.md's command. The orchestrator copies it into `stage8/out/hp8d-day/`, never `stage8/out/hp8d/` (a passing `checkhp8d.py` deletes that folder whole), and starts `dup8d.py` as germos. mlrig keeps both until the ring closes, never in git or `history/` |
 | The copy, the closing check, the flash | Inside the unit, Kiln's guard does not read commands. A refusal would come from this repo's storage bodyguard, which denies any device path in a Bash command | The scripts are written with the Write tool, and the builder never runs them on a device. `stage8/checkhp8d.py` runs as germos against a fake `/sys` and `/dev` root under `stage8/out/`, with fake tools first on PATH. Its command names no device path, and it refuses to run as root |
 | Any stick write | Kiln's guard makes every disk but Kiln's own read-only. **No stick can be written on mlrig** | **Every stick write is the owner's, on the HP's live Ubuntu**, through a reviewed script, after `sha256sum -c` passes there. The orchestrator never flashes, never writes a stick, never clears a read-only flag and never changes the guard |
 | Files for the live session | One route only | The orchestrator serves one folder holding exactly `hp-copy.sh`, `hp-flash8d.sh`, `copy8d.py`, `stick.img` and `SHA256SUMS`. It is read-only, on mlrig's HP-day address `10.0.2.4`, for the fetch alone. The firewall opens for it and closes straight after. No sshd, no cloud. The exact commands are in HP-8d.md, and the reviewer reads them before item 29 |
