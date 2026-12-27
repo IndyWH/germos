@@ -3,6 +3,20 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 27 December 2026, 05:26, orchestrator: **items 23 and 24 are merged.** hp-flash8d.sh `03650db7...8561`
+(two readers of cde61c2 found the DVD drive fault; 23b is that one line, no second review needed) and dup8d.py
+`f7d39a0b...acc8a` (reviewer GO, nothing to fix). Settled, or waiting for the owner:
+- **Freeze (owner's word):** hp-flash8d.sh alone. dup8d.py stays WATCHED, not frozen: test 4 requires the hook to allow writes on it.
+- **One opening of checkmolt8d.py (owner's word), before item 25's whole gate:** once seed 4's line is in seed-record.md, test 3's
+  "seed 3" stick is built from the record's last line, so (g) goes red and (f) tests seed 4 against itself. Proof: item 24b.
+- **The day's container goes into `stage8/out/hp8d-day/`, never `stage8/out/hp8d/`:** a passing checkhp8d.py deletes that folder whole.
+- **Correction:** whether the HP's own backup GPT header is valid is NOT known. Item 4's "valid" was the twin's disk. The opening
+  copy of 26 December can answer it. If the day's check says "not valid": the owner is told before the flash; a closing check that
+  then lists only sectors from LBA 488,397,135 up fits the firmware's own repair, not harm by GermOS.
+- **For HP-8d.md, go on after dup8d.py only if:** the last line says PASS and names seed 3 and seed 4; the stick's sum line says "the
+  same"; both read `i8042 live dd052b56e8cee593`; the container's SHA-256 is the opening copy's; 1 app + 1 part = its 2 home entries.
+  Make the seed 3 stick before the day.
+
 **Last updated:** 27 December 2026, builder — **Ring 8d item 24 is DONE: `stage8/dup8d.py` (`f7d39a0b…acc8a`, new), the
 duplicate check of HP day's step 2; nothing else in the repo changed.** Seed 3 (its EFI checked against seed-record.md) and the
 seed being flashed each boot a fresh full-size sparse duplicate of the opening container in ring 7c's twin (disk on port 0, a
