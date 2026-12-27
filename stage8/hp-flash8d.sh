@@ -613,7 +613,8 @@ stick_mounts_ok() {   # $1 a stick: none of it is mounted outside the media fold
   done
 }
 
-copy_card_check() {   # no disk labelled GMCOPY8D (the copy card) is plugged in, mounted or not
+copy_card_check() {   # no disk labelled GMCOPY8D (the copy card) is plugged in, mounted or not;
+                      # an optical drive is never the copy card (an empty one cannot be read)
   local d n p rc
   if [ -e "$DEV/disk/by-label/$LABEL" ] || [ -L "$DEV/disk/by-label/$LABEL" ]; then
     HINT="unplug the card reader whole, with its card in it, and run the same command again, with this line:"
@@ -622,6 +623,7 @@ copy_card_check() {   # no disk labelled GMCOPY8D (the copy card) is plugged in,
   for d in "$SYS/block"/*; do
     n="${d##*/}"
     if is_loop "$n"; then continue; fi
+    case "$n" in sr[0-9]*) continue ;; esac
     case "$(readlink -f -- "$d")" in */devices/virtual/*) continue ;; esac
     if in_live "$n" || [ "$n" = "$HP" ]; then continue; fi
     attr "$d/size"

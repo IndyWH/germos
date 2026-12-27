@@ -3,6 +3,19 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 27 December 2026, builder — **Ring 8d item 23, second run (23b), is DONE: `stage8/hp-flash8d.sh` is now
+`03650db7…8561`.** The fault both readers of cde61c2 found: `copy_card_check` did not skip optical drives, so the HP's empty
+DVD drive (sr0: size 2097151, removable 1, ata; blkid exit 2, unreadable) stopped every run. The fix is `stick_candidates`'s
+own `sr[0-9]*` line after its `is_loop` line, plus a few words of comment; nothing else in the code. Probe 150 checks, 0
+failed (part 2 failed once in the parallel run on the probe's own check, which matched "sr0" in its case folder's name;
+fixed, rerun alone 46/0): an empty sr0 beside the GermOS stick, the Ventoy live USB and the HP's disk goes to the end; a
+copy without the line stops at sr0; sr0 with the GMCOPY8D card is refused, naming the card. find_live, find_hp,
+list_devices, recheck and hp_in_use with sr0 are shown harmless in the README. Screens 02 and 11 fixed (they showed a boot
+stick and a flash that worked); every screen now judged by one expected line. checkhp8d.py 134/0; 8d tests 1 and 3 on the
+draft PASS; 8c test 1, 8b test 1, 8a whole PASS; build `718f54c9…fcee` before and after. **STOP: the reviewer reads it; the
+freeze is the owner's word** (`freeze-proposal.txt`, the new sum). Everything is in `stage8/out/probe8d/item23/`
+(`b-` logs). The first run, before that:
+
 **Last updated:** 27 December 2026, builder — **Ring 8d item 23 is DONE: `stage8/hp-flash8d.sh` (`8a0b80ce…ab37`, new),
 the flash of GermOS's stick image on the HP's live Ubuntu (`sudo bash hp-flash8d.sh stick.img`); nothing else in the repo
 changed. Fake roots only; never run on a device, never as root.** Its model is the frozen hp-copy.sh: 30 functions word for
