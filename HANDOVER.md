@@ -3,9 +3,16 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 27 December 2026, 06:30, orchestrator: **item 24b is merged; items 21 to 24 are done.** The names of the
+commits since d69e85c changed at 06:25 (a wording in HANDOVER was corrected before any push; the files are the same): 23 is 52729b7
+(was cde61c2), 23b 808b512 (28bd140), 24 bceda20 (e8ecf98), 24b 138cd94 (0852f74); the evidence folders and the builder's reports
+use the old names. **Waits for the owner's word:** one combined change (the freeze of hp-flash8d.sh and the opening of
+checkmolt8d.py, sha256 8438be02...0e40 after it), applied by the owner's hand, then the payload table. Next: the serial helper
+(tried in a VM first), then item 25.
+
 **Last updated:** 27 December 2026, 06:20, builder — **Ring 8d item 24b is DONE: the proof of the one opening of
 checkmolt8d.py, and paperwork; dup8d.py and every frozen file unchanged.** In a throwaway clone (removed) with a stand-in
-`seed 4 718f54c9…fcee 73728 527e67d 2026-12-27 nasm 3.02` (rebuilt by SEED.md's recipe, committed there): test 3's (g) red
+`seed 4 718f54c9…fcee 73728 738472e 2026-12-27 nasm 3.02` (rebuilt by SEED.md's recipe, committed there): test 3's (g) red
 (dup8d.py refuses the "seed 3" stick, which holds seed 4), and (f) green while testing seed 4 against itself, a silent loss.
 With the change, both green on a stick whose EFI is seed 3's `0032884e…d651`. The reviewer's one line leaks (`current_seed`
 still seed 3 after `run_twin`, same process; harmless today); **the diff for the owner, `CHECKMOLT8D-24b.diff`, puts it back
@@ -17,7 +24,7 @@ the day's commands; the HP's backup header NOT known (item 4's "valid" was the t
 `718f54c9…fcee` before and after. Everything is in `stage8/out/probe8d/item24b/`.
 
 **Last updated:** 27 December 2026, 05:26, orchestrator: **items 23 and 24 are merged.** hp-flash8d.sh `03650db7...8561`
-(two readers of cde61c2 found the DVD drive fault; 23b is that one line, no second review needed) and dup8d.py
+(two readers of 52729b7 found the DVD drive fault; 23b is that one line, no second review needed) and dup8d.py
 `f7d39a0b...acc8a` (reviewer GO, nothing to fix). Settled, or waiting for the owner:
 - **Freeze (owner's word):** hp-flash8d.sh alone. dup8d.py stays WATCHED, not frozen: test 4 requires the hook to allow writes on it.
 - **One opening of checkmolt8d.py (owner's word), before item 25's whole gate:** once seed 4's line is in seed-record.md, test 3's
@@ -47,7 +54,7 @@ after seed 4's line, case (g)'s "seed 3 stick" holds seed 4 and dup8d.py refuses
 is the owner's word.** Everything is in `stage8/out/probe8d/item24/`. Before that, item 23b:
 
 **Last updated:** 27 December 2026, builder — **Ring 8d item 23, second run (23b), is DONE: `stage8/hp-flash8d.sh` is now
-`03650db7…8561`.** The fault both readers of cde61c2 found: `copy_card_check` did not skip optical drives, so the HP's empty
+`03650db7…8561`.** The fault both readers of 52729b7 found: `copy_card_check` did not skip optical drives, so the HP's empty
 DVD drive (sr0: size 2097151, removable 1, ata; blkid exit 2, unreadable) stopped every run. The fix is `stick_candidates`'s
 own `sr[0-9]*` line after its `is_loop` line, plus a few words of comment; nothing else in the code. Probe 150 checks, 0
 failed (part 2 failed once in the parallel run on the probe's own check, which matched "sr0" in its case folder's name;
