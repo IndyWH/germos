@@ -3,6 +3,35 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 27 December 2026, builder — **Ring 8d item 23 is DONE: `stage8/hp-flash8d.sh` (`8a0b80ce…ab37`, new),
+the flash of GermOS's stick image on the HP's live Ubuntu (`sudo bash hp-flash8d.sh stick.img`); nothing else in the repo
+changed. Fake roots only; never run on a device, never as root.** Its model is the frozen hp-copy.sh: 30 functions word for
+word, 10 changed, 14 new (README: each, with why; `shared-functions.diff`). hp-copy.sh's walls first (the HP's disk and its
+partitions read-only and read back; the live USB traced, the owner's Ventoy drive included); the HP's words at a stop are
+read again then, so "read-only now" is true. The target: one removable USB stick; **the GermOS stick (one EFI system
+partition) is taken**; shown by size, label, model, serial's last four, place and one line of what is on it now, with
+"It does not look like a boot stick. Look at it" when it is neither one EFI system partition nor empty. Refused: a GMCOPY8D
+card present, mounted or not, before the question and after the key ("unplug the card reader whole, with its card in it");
+a lock, before the question, after the key and before the write; live-USB marks; sectors other than 512 bytes; a mount
+outside `/media/` and `/run/media/`. The image: beside the script, a plain file, checked with the three tools against
+SHA256SUMS; on the HP it must be GermOS's as mkstick.py builds it (size, both tables by SHA-256, the ESP FAT32 GERMOS).
+One test read past the cache (gnudd where present) before the question; the write `oflag=direct conv=fsync`; the desktop's
+mounts after the write and during the check unmounted before the read-back; the read-back's SHA-256 against SHA256SUMS;
+powered off. **Where the brief met the frozen contract:** (1) the checker's stand-in image is 1 MiB of a pattern, so the
+GermOS-shape check is enforced only with `HP8D_ROOT` unset (the HP), and under a fake root only with `HP8D_SHAPE=enforce`;
+(2) `wipefs` (the stale-superblock gotcha) is DENIED by the contract: the unmount-before-read-back order covers its harm;
+(3) one write to the stick only, so (4) **an older GPT stick's backup header stays at its end**: shown on files and with
+OVMF that it is never read while the image's LBA 1 is whole (GermOS boots, nothing written); if LBA 1 is damaged later,
+OVMF takes the old table and writes it over LBA 1 to 33. The script does nothing about it and says nothing. Probe 146
+checks, 0 failed (six parts at once; part 4 had 1 failure there, a case named with a space, which the fake writes into its
+mount table unescaped; renamed, rerun alone: 29, 0 failed); checkhp8d.py 134, 0 failed; 8d tests 1 and 3 on the draft
+`item23` (only dup8d.py) PASS; 8c test 1, 8b test 1 and 8a's whole gate PASS; the build `718f54c9…fcee` before and after.
+**For HP-8d.md:** the copy card's reader is unplugged before the flash; the question is "Type y and press Enter to erase
+it and write GermOS's image on it:"; each stop's command is alone on the line under its Next line. **Against the brief:**
+one probe edit was made with an inline Python heredoc, not the Edit tool (not blocked; reported). **STOP: the reviewer
+reads it; the freeze is the owner's word** (`freeze-proposal.txt`). The launcher will stop on the watched file. Everything
+is in `stage8/out/probe8d/item23/`. Before that, 26 December:
+
 **Last updated:** 26 December 2026, night, orchestrator — **Item 21h (d69e85c) is merged:** hp-day.py `a12b3e4f…4d40`; its whole
 diff read by the orchestrator, 781 sums OK, every gate's PASS line seen; no second review, by the owner's ruling of 26 December
 (one review for each tool). **Item 23 is next.** Two words of the owner's, the same evening:
