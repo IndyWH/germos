@@ -1,7 +1,8 @@
 # HP-8d.md: the HP's two sittings for ring 8d, the disk
 
 **The owner's document. Not frozen, not a criterion.** Part 1 is all the owner needs. Part 2 is the orchestrator's. Part 3 is for
-when something goes otherwise. One step at a time is also given in chat, in the same order.
+when something goes otherwise. **On the day the orchestrator gives Part 1 in chat, one action in each message, a line or two, and
+waits for the owner's word before the next.** The owner never has to read this page while working.
 
 **What it proves.** The disk part grown for the HP drives the HP's own disk, in shadow and then live, and the closing check shows
 that every old note and home entry is still there, byte for byte.
@@ -13,8 +14,10 @@ that every old note and home entry is still there, byte for byte.
 Two sittings, on two days or one. **On the HP you type one line in each Ubuntu session. Everything else is a paste on mlrig, Enter,
 y, or one short word that the screen asks for.** Never type anything before a question is on the screen.
 
-**On the table:** the UBUNTU stick (mlrig calls it the LIVE USB STICK), the GERMOS stick, the COPY card in its reader (its slider
-away from LOCK, the reader's other slots empty). No other USB stick or disk near the HP. The serial cable and the network cable
+**The four pastes** each have one word of their own: **copy**, **first**, **seven**, **check**. They come in that order.
+
+**On the table:** the UBUNTU stick (mlrig calls it the LIVE USB STICK), the GERMOS stick, the COPY card in its reader (the tape on
+its slider stays on, the reader's other slots empty). No other USB stick or disk near the HP. The serial cable and the network cable
 stay in.
 
 ## Sitting 1: about 40 minutes
@@ -31,7 +34,7 @@ stay in.
 5. Paste this on mlrig:
 
    ```
-   cd ~/Projects/germos && python3 stage8/hp-helper.py /dev/ttyUSB0 before
+   bash ~/Projects/germos/stage8/day/copy
    ```
 
 6. On the HP, press **Ctrl + Alt + T**. A black window opens.
@@ -55,7 +58,7 @@ stay in.
 9. Put the GERMOS stick in the HP. Nothing else. Paste this on mlrig:
 
    ```
-   cd ~/Projects/germos && python3 stage8/hp-day.py /dev/ttyUSB0 --slot disk --sitting 1
+   bash ~/Projects/germos/stage8/day/first
    ```
 
 10. When it says so, press the HP's power button. If GermOS does not start, use **F9** and choose the USB stick, and tell Claude
@@ -70,7 +73,7 @@ stay in.
 1. The HP is off. Put the GERMOS stick in the HP. Nothing else. Paste this on mlrig:
 
    ```
-   cd ~/Projects/germos && python3 stage8/hp-day.py /dev/ttyUSB0 --slot disk --sitting 2
+   bash ~/Projects/germos/stage8/day/seven
    ```
 
 2. When it says so, press the HP's power button once. GermOS starts seven times, by itself. mlrig says what each start needs:
@@ -91,10 +94,8 @@ stay in.
 6. Paste this on mlrig:
 
    ```
-   cd ~/Projects/germos && python3 stage8/hp-helper.py /dev/ttyUSB0 after
+   bash ~/Projects/germos/stage8/day/check
    ```
-
-   This line is for here only. The one that ends in `before` is for sitting 1 only.
 
 7. Do steps 6 and 7 of sitting 1 again: the black window, and the one line.
 8. It asks for the COPY card. Its last line says **PASSED**, or what to do. Tell Claude. **The closing word is yours.**
@@ -155,8 +156,9 @@ HP off until Claude says what comes next.
   the terminal's bell once, as a try.
 - No kernel, driver or package update between this list and the end of the sitting. No builder run is on. Ports 9995 and 9997 to
   9999 are free: hp-day.py refuses to start otherwise.
-- The practice with the helper is closed: its `after` said PASSED. If not, the orchestrator moves `stage8/out/hp8d-day/state.json`
-  aside in the owner's copy.
+- The practice's record is out of the way: `stage8/out/hp8d-day/` does not exist in the owner's copy. (The practice of 28 December
+  passed; its folder is now `stage8/out/hp8d-day-practice-1228/`. Its copies stay on the card, beside those of 26 December: the HP's
+  GermOS area was the same byte for byte on both days, and its backup header is valid.)
 - An empty HP disk (if it was ever wiped) needs one note and one home entry first: `hp-copy.sh` refuses a copy with none.
 
 ## The served folder, for the two live sessions
@@ -183,7 +185,7 @@ HP off until Claude says what comes next.
 
 - The server stays until the helper has ended, `before` or `after`: every start of the helper reads `SHA256SUMS` from the folder
   first, from mlrig itself, and stops with "the served folder does not answer" otherwise. The rule may come out once the helper says
-  "The five files are on the HP"; a restart of the HP needs it again, with a fresh look at the address. At the end the server is
+  "The files on the HP are right."; a restart of the HP needs it again, with a fresh look at the address. At the end the server is
   ended with Ctrl-C, the rule is out, and both are read back (`sudo ufw status numbered`, and no listener on 8088 in `ss -ltn`):
 
   ```
@@ -226,8 +228,9 @@ Read back: `sudo ufw status numbered` shows no `germos-hp` rule, and `ip -4 addr
 ## The duplicate check, in sitting 1
 
 - The card is read on mlrig as the owner. Kiln's disk guard holds every card read-only. A click on `GMCOPY8D` in the file manager
-  opens it, and CARD below is the folder it opens as (**to be tried first in the practice; not proven yet**). The opening copy is the
-  name in the helper's state file, with its file's SHA-256 (`file`) and its data's (`data`):
+  opens it read-only (shown on 28 December), and CARD below is the folder it opens as, `/run/media/$USER/GMCOPY8D`. The owner ejects it
+  there before `go`; the card then stays on the table, not in the HP. The opening copy is the name in the helper's state file, with its
+  file's SHA-256 (`file`) and its data's (`data`):
 
   ```
   cd ~/Projects/germos && python3 -c "import json; print(json.load(open('stage8/out/hp8d-day/state.json'))['opening'])"
@@ -320,8 +323,11 @@ Read back: `sudo ufw status numbered` shows no `germos-hp` rule, and `ip -4 addr
     script still runs on the HP. A pulled cable does not stop a write: it goes on by itself.
   - After a script on the HP said STOPPED, a new paste runs that script again. So paste again only if its own words say so, or
     Claude does. **"Do not run this script again" means just that:** tell Claude and leave the HP as it is.
-- **A stick is refused as locked:** the slider on the card, away from LOCK, the whole reader out and in again. A second time: call the
-  orchestrator, the card may be worn out.
+- **The COPY card is locked:** the helper says what to do, waits for the reader to go out and come back, and goes on by itself. The
+  slider slips back to LOCK as the card goes into the reader (twice on 28 December); tape over it holds it. After three times the
+  helper stops: the card may be worn out.
+- **"The HP did not answer. It is most likely off already"** (or "logged out"): nothing is wrong. On the real line the HP's last words
+  can be lost.
 - **The flash says the stick does not match the image:** once more. A second time: another stick.
 - **The flash stops with "the stick could not be powered off":** the stick was written and read back if the line "Read back past
   the cache: it matches the image." is above. Tell the orchestrator.
