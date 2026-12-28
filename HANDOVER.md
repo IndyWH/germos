@@ -3,6 +3,20 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 28 December 2026, 04:45, builder: **Ring 8d item 25a, last round: `stage8/hp-helper.py` fixed** after ten
+rounds against the real Ubuntu 26.04.1 and the reviewer's reading. (1) A second `before` after a finished round asks `new` or
+`stick` before a word to the HP, so the copy that counts is never replaced unseen (at 67ceed0: a false PASSED, shown). (2) An
+open round begun over 3 hours ago asks `new` or `on`; `after` names the copy's day and time. (3) Under sudo-rs the restart's
+look is sent again each minute for 20 minutes (the one thing ever sent again; at 67ceed0: a blind wait, shown); a fresh login
+at a restart is taken over and an ended or lost script is run again in its round; a login seen while a script runs is a stop;
+scripts wait 10 minutes; at the flash's question an end says nothing was written. (4) hp-flash8d.sh's warnings said again
+above the y. (5) "It is out. Put it in now."; the stick out and Enter after the flash. (6) termios EINTR tried again, other
+errors a lost line; the port given back (TIOCNXCL) at the end; and found on the way: options between PORT and the mode were
+refused, and Python 3.14's argparse coloured its message (now intermixed, colour off). (7) The cable in the no-answer stop.
+Probe, run 5: 121 checks passed; **one open**, the wall-out copy "the look first" did not show its harm this time (README:
+not looked into, for time; not known to be a fault of the helper). Gates: checkhp8d.py 134/0; `8d gate: PASS (tests 1)`;
+build `718f54c9…fcee` before and after. Everything in `stage8/out/probe8d/item25a/` (README's "The last round").
+
 **Last updated:** 28 December 2026, 03:45, builder: **Ring 8d item 25a is DONE: `stage8/hp-helper.py` (new), the HP day's
 typist on the serial line**, with the orchestrator's rulings 1 to 5 of the second run in. `PORT before | PORT after`; it
 types on the HP's live Ubuntu and runs the frozen hp-copy.sh and hp-flash8d.sh there, unchanged, so the owner types as little

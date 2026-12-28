@@ -26,7 +26,10 @@ The rules it keeps:
 - Every command ends with a marker carrying its exit code and a number used once, spelled in two pieces so
   that an echo of the command cannot match it, and a third piece that is empty only in this helper's clean
   shell (no prompt): a marker from a shell with a prompt means a fresh login took the line, a stop (or, at a
-  restart, the takeover). No marker in its time: stop, and send nothing more, not even Enter. Nothing is ever sent twice. Every command but the two scripts gets its input from the null device;
+  restart, the takeover). No marker in its time: stop, and send nothing more, not even Enter. Nothing is ever
+  sent again, with one exception: at a restart with a script noted as running, the read-only look `running`
+  is sent again with a new number each minute until an answer comes, 20 minutes at most (sudo-rs takes what
+  comes on the line for the script it runs, so a look sent meanwhile can be lost). Nothing is ever sent twice. Every command but the two scripts gets its input from the null device;
   the scripts' output also goes to a file on the HP, and their own exit code is written to a file beside it
   (TAG.rc, inside the pipe, before tee) and read back; no file or an empty one is a stop, never a 0. (Not
   PIPESTATUS: in bash 5.3.20 it reads empty in a shell that inherited PROMPT_COMMAND from its environment.)
@@ -47,6 +50,7 @@ Standard library only.
 
 import argparse
 import datetime
+import errno
 import fcntl
 import hashlib
 import json
@@ -76,6 +80,17 @@ MOUNT = "/run/media/root/" + LABEL
 LOGIN = "sudo systemd-run agetty -a ubuntu ttyS0"
 QUESTION = "Type y and press Enter to erase it and write GermOS's image on it:"
 BAUD = {9600: termios.B9600, 115200: termios.B115200}
+SCRIPT_LIMIT = 10 * 60      # the opening, the closing, and the flash after its y
+LOOK_EVERY = 60             # at a restart with a script noted: the look sent again, with a new number, each minute
+LOOK_FOR = 20 * 60          # ... for 20 minutes at most
+OLD_ROUND = 3 * 3600        # an open round begun longer ago than this is not carried on without a word
+LOGIN_SEEN = re.compile(r"\(automatic login\)|^Ubuntu [0-9][0-9.]* .*ttyS0\s*$", re.M)
+SAME = ("It does not look like a boot stick", "With no model and no serial number", "lsblk could not read")
+OWN_WORDS = {"It does not look like a boot stick": "The HP says this stick does not look like a boot stick: what is on it "
+                                                   "will be lost.",
+             "With no model and no serial number": "The HP says this stick has no model and no serial number: it is known "
+                                                   "only by its size and the socket it is in.",
+             "lsblk could not read": "The HP could not read this stick's model or serial number."}
 
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 DISK = re.compile(r"sd[a-z]{1,2}\Z")
@@ -139,6 +154,7 @@ ASK_WHAT = {"clean": "to show its line is clean", "sudo": "whether sudo gives ro
             "flash": "to write the GermOS stick"}
 
 TELL = "Stop here and tell Claude what this screen shows. Type nothing on the HP."
+AT_QUESTION = "Nothing was written to the stick: the HP still waits at its question."
 PLAIN = {
     "opening": "Stop here, as the day's plan says for any stop: leave the HP as it is, and tell Claude.",
     "closing": "Stop here: leave the HP and the card as they are, and tell Claude.",
@@ -161,6 +177,21 @@ class Fresh(Stop):
 
 class LineLost(Exception):
     pass
+
+
+class Silent(Exception):
+    """No marker in time for the one look that may be sent again."""
+
+
+def term_call(fn, *a):
+    """termios on the real port: EINTR is tried again; any other error is a lost line."""
+    while True:
+        try:
+            return fn(*a)
+        except termios.error as exc:
+            if exc.args and exc.args[0] == errno.EINTR:
+                continue
+            raise LineLost()
 
 
 def stamp():
@@ -222,7 +253,7 @@ class Line:
                 fh.write("%d\n" % baud)
             os.replace(tmp, self.twin + ".baud")
         else:
-            a = termios.tcgetattr(self.fd)
+            a = term_call(termios.tcgetattr, self.fd)
             a[0] = 0
             a[1] = 0
             a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
@@ -232,7 +263,7 @@ class Line:
             cc[termios.VMIN] = 1
             cc[termios.VTIME] = 0
             a[6] = cc
-            termios.tcsetattr(self.fd, termios.TCSANOW, a)
+            term_call(termios.tcsetattr, self.fd, termios.TCSANOW, a)
         self.speed = baud
         self.h.log("line", "speed %d" % baud)
 
@@ -258,18 +289,25 @@ class Line:
                     self.sock.sendall(part)
                 else:
                     while part:
-                        part = part[os.write(self.fd, part):]
+                        try:
+                            part = part[os.write(self.fd, part):]
+                        except InterruptedError:
+                            continue
             except OSError:
                 raise LineLost()
             time.sleep(0.005)
         if not self.sock:
-            termios.tcdrain(self.fd)
+            term_call(termios.tcdrain, self.fd)
 
     def close(self):
         try:
             if self.sock:
                 self.sock.close()
             else:
+                try:
+                    fcntl.ioctl(self.fd, termios.TIOCNXCL)      # the port given back: the next start may open it
+                except OSError:
+                    pass
                 os.close(self.fd)
         except OSError:
             pass
@@ -288,6 +326,7 @@ class Helper:
         self.inflight = None
         self.sending = False
         self.deferred = False
+        self.at_question = False
         self.final = None
         self.card = None
         self.card_disk = None
@@ -404,7 +443,7 @@ class Helper:
         if self.deferred:
             raise KeyboardInterrupt()
 
-    def run(self, key, limit, stream=False, ask=False, patient=False, **kw):
+    def run(self, key, limit, stream=False, ask=False, silent=False, **kw):
         """One command, sent once; its output (cleaned) and exit code. No marker in time: a stop."""
         c = self.cmd(key, **kw)
         n = self.number()
@@ -419,7 +458,6 @@ class Helper:
         deadline = time.monotonic() + limit
         shown = 0
         asked = False
-        told = False
         while True:
             t = clean(self.inbuf)
             m = end.search(t)
@@ -441,28 +479,39 @@ class Helper:
                                 ["Start this helper again here: it takes the fresh login over by itself. Type nothing "
                                  "more on the HP."])
                 return rc, body
+            if key in SCRIPTS and LOGIN_SEEN.search(body):
+                raise Fresh("a fresh login took the HP's line while %s ran (was the line typed again on the HP?), and "
+                            "the script was ended" % WHAT[key],
+                            ["Start this helper again here: it takes the fresh login over by itself. Type nothing "
+                             "more on the HP."])
             if ask and not asked and any(QUESTION in l for l in body.split("\n")[:-1]):
                 asked = True
-                self.send(self.answer())
-                deadline = time.monotonic() + 45 * 60
-            if patient and not told and time.monotonic() > deadline - limit + 20:
-                told = True
-                self.say("No answer yet: a script seems to be still running on the HP. Waiting for its end; this can "
-                         "take some minutes.")
+                self.send(self.answer(body))
+                deadline = time.monotonic() + SCRIPT_LIMIT
             left = deadline - time.monotonic()
             if left <= 0:
+                if silent:
+                    raise Silent()
+                if key in SCRIPTS:
+                    raise Stop("%s did not end on the HP in time. Nothing more was sent to it, not even Enter" % WHAT[key],
+                               ["Check the SERIAL CABLE at both ends, then start this helper again here."])
                 if not self.state.get("running"):
                     self.state["line"] = "lost"     # the next start asks for the line again
                     self.save()
                 raise Stop("the HP did not answer in time when it was asked %s. Nothing more was sent to it, not even "
-                           "Enter" % ASK_WHAT.get(key, "something"))
+                           "Enter" % ASK_WHAT.get(key, "something"),
+                           ["Check the SERIAL CABLE at both ends, and look at the HP's screen. Then tell Claude what "
+                            "this screen shows. Type nothing on the HP."])
             self.inbuf += self.line.read(min(0.5, left))
 
-    def answer(self):
-        self.say("Look at the stick the HP describes above. If it is the GermOS stick, type y and press Enter here. "
-                 "Anything else stops the write.", bell=True)
+    def answer(self, body=""):
+        warn = [OWN_WORDS[w] for w in SAME if w in body]     # hp-flash8d.sh's show_stick warnings, said again
+        self.at_question = True
+        self.say(*(warn + ["Look at the stick the HP describes above. If it is the GermOS stick, type y and press "
+                           "Enter here. Anything else stops the write."]), bell=True)
         self.flush_keys()
         t = self.read_owner()
+        self.at_question = False
         return b"y\n" if t == "y" else b"n\n"
 
     def quiet(self, t, limit):
@@ -585,21 +634,37 @@ class Helper:
         self.line.set_speed(st["speed"])
         self.say("This helper ran before and left the line in use. It asks the HP what still runs there.")
         self.quiet(0.5, 3)
-        try:
-            rc, out = self.run("running", 30 * 60 if running else 20, patient=running)
-        except Fresh:
-            if not running:
+        if running:
+            # The one thing ever sent again: this read-only look, with a new number each minute, 20 minutes at most.
+            # (sudo-rs takes what comes on the line for the script it runs, so a look sent meanwhile can be lost.)
+            began = time.monotonic()
+            told = False
+            while True:
+                try:
+                    rc, out = self.run("running", LOOK_EVERY, silent=True)
+                    break
+                except Fresh:
+                    self.log("note", "a fresh login answers on the line, with a script noted as running")
+                    return "fresh"
+                except Silent:
+                    self.log("note", "no answer to the look in %d s" % LOOK_EVERY)
+                    if not told:
+                        told = True
+                        self.say("No answer yet: a script may still be running on the HP. The helper asks again each "
+                                 "minute, for 20 minutes at most.", "If the HP was restarted, type this line on it again:",
+                                 "", "    " + LOGIN, bell=True)
+                    if time.monotonic() - began >= LOOK_FOR:
+                        raise Stop("the HP gave no answer for 20 minutes",
+                                   ["Check the SERIAL CABLE at both ends, then start this helper again here."])
+        else:
+            try:
+                rc, out = self.run("running", 20)
+            except Fresh:
                 self.log("note", "a fresh login answers on the line")
                 return "fresh"
-            self.state["line"] = "lost"
-            self.save()
-            raise Stop("a fresh login is on the HP's line, so %s noted as running was ended" % WHAT[st["running"]["what"]],
-                       ["Start this helper again here; it asks for the line, then shows what the HP kept."])
-        except Stop:
-            if not running:
+            except Stop:
                 self.log("note", "no answer on the line, and no script noted as running: back to the login")
                 return "login"
-            raise
         while rc == 0:
             self.say("A script still runs on the HP. Waiting for its end; nothing else is sent meanwhile.")
             for l in out.split("\n"):
@@ -614,19 +679,27 @@ class Helper:
         except Fresh:
             rc = 1
         if rc != 0:
-            if not running:
-                self.log("note", "the line answers, but not from this helper's clean shell: a fresh login")
-                return "fresh"
-            self.state["line"] = "lost"
-            self.save()
-            raise Stop("the HP's line is not the clean one this helper made",
-                       ["On the HP, close the terminal. Then start this helper again here; it asks for the line again."])
+            self.log("note", "the line answers, but not from this helper's clean shell: a fresh login")
+            return "fresh"
         return "ok"
 
+    AGAIN = {"opening": "the opening copy is made again in this round",
+             "closing": "the closing check is made again in this round",
+             "flash": "the GermOS stick is asked for again, and written again"}
+
     def recover(self):
-        """A script started by an earlier run, whose end this helper did not see: its last lines first."""
+        """A script started by an earlier run, whose end this helper did not see: its last lines first. The HP
+        restarted (the folder gone), or the script ended without its exit code: it is simply run again in this round
+        (hp-copy.sh never reuses a copy's name, nor a .part or .bad one, and copy8d.py writes under .part until the
+        copy is whole; hp-flash8d.sh asks its question again)."""
         st = self.state
         r = st["running"]
+        rc, _ = self.run("have", 20, folder=st["folder"])
+        if rc != 0:
+            st["running"] = None
+            self.save()
+            self.say("The HP was restarted, so %s." % self.AGAIN[r["what"]])
+            return
         rc, out = self.run("tail", 120, folder=st["folder"], tag=r["tag"])
         self.say("What the HP kept of the last run of %s, its last lines:" % WHAT[r["what"]])
         for l in out.split("\n"):
@@ -637,8 +710,9 @@ class Helper:
         st["running"] = None
         self.save()
         if rc2 != 0 or not re.fullmatch(r"[0-9]{1,3}", code):
-            raise Stop("%s on the HP did not come to its end: it was ended (for example by typing the line on the "
-                       "HP again)" % WHAT[r["what"]])
+            self.say("%s was ended on the HP before its end (its last lines are above), so %s."
+                     % (WHAT[r["what"]].capitalize(), self.AGAIN[r["what"]]))
+            return
         if int(code) != 0:
             self.script_stop(r["what"], out)
         self.succeeded(r["what"], out)
@@ -713,7 +787,8 @@ class Helper:
         return pairs(out)
 
     def card_in(self):
-        self.say("Put the COPY CARD in the HP, in its card reader. The helper sees it by itself.", bell=True)
+        self.say("Put the COPY CARD in the HP, in its card reader. If it is in already, take the whole reader out and "
+                 "put it back.", bell=True)
         while True:
             ents = self.blocks()
             cards = [e for e in ents if e.get("LABEL") == LABEL]
@@ -766,7 +841,7 @@ class Helper:
         tag = what + "-" + secrets.token_hex(4)
         st["running"] = dict({"what": what, "tag": tag}, **kw)
         self.save()
-        limit = 15 * 60 if what == "flash" else 45 * 60
+        limit = 15 * 60 if what == "flash" else SCRIPT_LIMIT     # the flash: then SCRIPT_LIMIT from its y
         rc, out = self.run(what, limit, stream=True, ask=(what == "flash"), folder=st["folder"], tag=tag, **kw)
         self.log("note", "the pipe's own exit (tee's) %d; the script's is read from its file" % rc)
         rc2, code = self.run("rc", 30, folder=st["folder"], tag=tag)
@@ -847,6 +922,8 @@ class Helper:
         self.say("Put the GERMOS STICK in the HP. If it is in already, take it out and put it back.", bell=True)
         while True:
             cur = self.usb_disks()
+            if base - cur:
+                self.say("It is out. Put it in now.")
             base &= cur
             new = cur - base
             if len(new) > 1:
@@ -870,15 +947,10 @@ class Helper:
         self.say("Starting the write on the HP. Its own words follow, set in.")
 
     def stick_out(self):
-        if not self.stick:
-            self.say("Take the GERMOS STICK out of the HP, then press Enter here.", bell=True)
-            self.flush_keys()
-            self.read_owner()
-            return
-        self.say("Take the GERMOS STICK out of the HP.", bell=True)
-        while self.stick in self.usb_disks():
-            self.wait(3)
-        self.say("The GermOS stick is out.")
+        # The script powered the stick off, so the HP no longer shows it: its going cannot be seen from here.
+        self.say("Take the GERMOS STICK out of the HP, then press Enter here.", bell=True)
+        self.flush_keys()
+        self.read_owner()
 
     def logout(self):
         n = self.number()
@@ -939,6 +1011,53 @@ class Helper:
         if rc != 0 or name not in out.split("\n"):
             raise Stop("the opening copy this helper noted is not on the copy card")
 
+    # -- the rounds
+    @staticmethod
+    def when(at):
+        try:
+            return datetime.datetime.strptime(str(at), "%Y-%m-%dT%H:%M:%S.%f").strftime("%-d %B, %H:%M")
+        except ValueError:
+            return "an unknown time"
+
+    @staticmethod
+    def age(at):
+        try:
+            return (datetime.datetime.now() - datetime.datetime.strptime(str(at), "%Y-%m-%dT%H:%M:%S.%f")).total_seconds()
+        except ValueError:
+            return float("inf")
+
+    def ask_word(self, question, words):
+        while True:
+            self.say(question, bell=True)
+            self.flush_keys()
+            w = self.read_owner().lower()
+            if w in words:
+                return w
+
+    def choose_round(self):
+        st = self.state
+        rd = st.get("round")
+        o = st.get("opening")
+        passed = st.get("passed") or {}
+
+        def new(stick=False):       # stick: the opening and the go count as done; only the stick is written
+            return {"opened": stick, "go": stick, "flash": False, "begun": stamp()}
+        if not rd and o and passed.get("name") != o["name"]:
+            w = self.ask_word("An opening copy from %s is still waiting for its closing check. Ask Claude which word to "
+                              "type here: new or stick." % self.when(o.get("at")), ("new", "stick"))
+            self.log("note", "a closed round's copy %s had no PASSED: %s" % (o["name"], w))
+            rd = new(stick=(w == "stick"))
+        elif not rd:
+            rd = new()
+        elif rd["opened"] and self.age(rd.get("begun")) > OLD_ROUND:
+            w = self.ask_word("An earlier run from %s was not finished. Ask Claude which word to type here: new or on."
+                              % self.when(rd.get("begun")), ("new", "on"))
+            self.log("note", "an open round begun %s: %s" % (rd.get("begun"), w))
+            if w == "new":
+                rd = new()
+        st["round"] = rd
+        self.save()
+
     # -- the two runs
     def before(self):
         st = self.state
@@ -962,6 +1081,8 @@ class Helper:
     def after(self):
         st = self.state
         if self.final is None:
+            if st.get("opening"):
+                self.say("Checking against the opening copy made on %s." % self.when(st["opening"].get("at")))
             self.card_in()
             if st.get("opening"):
                 name = st["opening"]["name"]
@@ -981,9 +1102,8 @@ class Helper:
             self.say("The helper did not start: %s." % problem, "Nothing was sent to the HP. Tell Claude.")
             return 2
         self.state = self.load()
-        if self.mode == "before" and not self.state.get("round"):
-            self.state["round"] = {"opened": False, "go": False, "flash": False}     # a new round
-            self.save()
+        if self.mode == "before":
+            self.choose_round()     # before a word to the HP
         if self.state.get("line") == "taken":
             how = self.resume()
             if how == "login":
@@ -1003,13 +1123,17 @@ class Helper:
 
 
 def parse(argv):
-    p = argparse.ArgumentParser(prog="hp-helper.py", description="The HP day's typist on the serial line.")
+    try:        # Python 3.14's argparse colours its messages: escape codes on the owner's screen
+        p = argparse.ArgumentParser(prog="hp-helper.py", description="The HP day's typist on the serial line.",
+                                    color=False)
+    except TypeError:
+        p = argparse.ArgumentParser(prog="hp-helper.py", description="The HP day's typist on the serial line.")
     p.add_argument("words", nargs="+", help="PORT before | PORT after | (with --twin) before | after")
     p.add_argument("--twin", metavar="SOCK")
     p.add_argument("--sums", default=SUMS_DEFAULT)
     p.add_argument("--from", dest="url", default=FROM_DEFAULT)
     p.add_argument("--product")
-    a = p.parse_args(argv)
+    a = p.parse_intermixed_args(argv)       # PORT and the mode may stand before or after the options
     w = a.words
     if a.twin:
         if len(w) != 1:
@@ -1061,10 +1185,15 @@ def main(argv):
         return 1
     except LineLost:
         h.say("The helper stopped: the line to the HP was cut.",
+              *([AT_QUESTION] if h.at_question else []),
               "Check the SERIAL CABLE at both ends, then start this helper again here. Type nothing on the HP.")
         h.log("stop", "the line was cut")
         return 1
     except KeyboardInterrupt:
+        if h.at_question:
+            h.say("The helper ends. Nothing more will be sent to the HP.", AT_QUESTION, "Start this helper again here.")
+            h.log("stop", "Ctrl-C or the window closed, at the flash's question")
+            return 130
         what = h.inflight if h.inflight in SCRIPTS else (h.state.get("running") or {}).get("what")
         if what in SCRIPTS:
             still = ("%s goes on by itself on the HP, to its own end. Start this helper again to see how it ended."
