@@ -340,6 +340,13 @@ python3 stage8/hp-helper.py <serial port> before|after
 python3 stage8/hp-day.py <serial port> --slot disk --sitting 1|2
                        # the disk's two sittings, started by the owner; --twin
                        # SOCK in test 3 only
+bash ~/Projects/germos/stage8/day/copy    # the day's four pastes, in their order, each
+bash ~/Projects/germos/stage8/day/first   # a plain word unlike the others: hp-helper.py
+bash ~/Projects/germos/stage8/day/seven   # before, hp-day.py --sitting 1, hp-day.py
+bash ~/Projects/germos/stage8/day/check   # --sitting 2, hp-helper.py after. Each finds
+                       # the repo from its own place, names the serial port, passes
+                       # further options on and starts the program with exec; started
+                       # by the owner only, never by a gate or a session
 ```
 
 ## The mock brokers

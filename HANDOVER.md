@@ -3,6 +3,22 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 28 December 2026, 23:50, builder: **Ring 8d item 25b is DONE: `stage8/hp-helper.py` after the practice on the
+real HP, and the day's four pastes.**
+- **The last words on a slow line.** At 9600 baud the HP's tty dropped them when its shell ended. The log-out now sends its
+  marker, sleeps 2 s, then exits. The shut-down is ordered 5 s ahead, in the operator's systemd-run form: reckoned, proven
+  by the operator on the HP after this commit. After either, no answer is no stop. `passed` is written when PASSED is read,
+  and the round closes when the stick is out.
+- **The four pastes** `stage8/day/copy`, `first`, `seven` and `check`, written, never run; GATES.md lists them. The helper's
+  first line names its part.
+- **A locked COPY card** gets plain unlocking words and the script runs again; the third lock is a stop.
+- **Stops** show the script's words once, with what to do alone at the end. Shorter words throughout.
+- **Probe**, on a stand-in that plays the real line, the faults shown with 9806b1d: 132 checks passed, 1 failed, the "look
+  first" wall-out still open from the item before.
+- **Gates:** checkhp8d.py 134/0; `8d gate: PASS (tests 1)`; build `718f54c9…fcee` before and after.
+- **For the orchestrator:** the new pastes go into HP-8d.md (not changed here). Everything is in
+  `stage8/out/probe8d/item25a/` (README, "Item 25b").
+
 **Last updated:** 28 December 2026, 09:00, orchestrator: **item 25 merged; `stage8/HP-8d.md` reviewed and corrected.** The whole
 gate is green on bc1578f (every PASS line read, the evidence's sums OK). The reviewer read HP-8d.md against the programs:
 CONCERNS, no wrong disk, no program to change. Each point was checked in the code and the page corrected: which word (`new`,

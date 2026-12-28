@@ -1,0 +1,5 @@
+#!/bin/bash
+# stage8/day/check - the HP day's last paste: the closing check (hp-helper.py after).
+# Pasted as:  bash ~/Projects/germos/stage8/day/check
+# It finds the repo from its own place, names the serial port, passes further options on, and starts the program.
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." && exec python3 stage8/hp-helper.py /dev/ttyUSB0 after "$@"

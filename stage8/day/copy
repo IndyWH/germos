@@ -1,0 +1,5 @@
+#!/bin/bash
+# stage8/day/copy - the HP day's first paste: the opening copy and the GermOS stick (hp-helper.py before).
+# Pasted as:  bash ~/Projects/germos/stage8/day/copy
+# It finds the repo from its own place, names the serial port, passes further options on, and starts the program.
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." && exec python3 stage8/hp-helper.py /dev/ttyUSB0 before "$@"

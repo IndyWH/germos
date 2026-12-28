@@ -42,6 +42,12 @@ The rules it keeps:
 - Rounds: a before that has come to its very end closes its round; the next before begins a new one and
   makes a new opening copy. The last opening copy made is kept for after until a new one is made.
 - The opening copy's name and sums go to the log and the state file only, never to the owner's screen.
+- The last words (item 25b): at 9600 baud the HP's tty drops what it has not sent when its shell ends. So the
+  log-out sends its marker, sleeps 2 s, then exits; the shut-down is ordered 5 s ahead; and after either, no
+  answer is no stop (the line counts as lost). What is done is written down when it is done: passed when the
+  PASSED line is read, the round closed when the stick is out.
+- A COPY card locked against writing (hp-copy.sh's own words) is no end: the owner unlocks it, the reader goes
+  and comes, and the script runs again; the third lock in one run is a stop.
 - A script's stop is the helper's stop: sync on the HP, the script's own lines from STOPPED on, and one plain
   line of what the owner does now.
 - What comes from the HP is cleaned of escape and control characters before it is printed. Everything, both
@@ -139,7 +145,11 @@ C = {
     "tail": "tail -n 80 ~/{folder}/{tag}.out",
     "rc": "cat ~/{folder}/{tag}.rc",
     "sync": "sudo -n sync",
-    "poweroff": "sudo -n systemctl poweroff --check-inhibitors=no",
+    # Ordered 5 s ahead, so that the answer leaves the line first: at 9600 baud the HP's tty drops what it has not sent
+    # when its shell ends. A timer's accuracy is 1 min unless it is set. (Checked by the operator on systemd 263; to be
+    # proven on the HP. Its two "Running timer ..." lines go to the log only.)
+    "poweroff": ("sudo -n systemd-run --on-active=5 --timer-property=AccuracySec=1s /usr/bin/systemctl poweroff "
+                 "--check-inhibitors=no"),
 }
 SCRIPTS = ("opening", "closing", "flash")
 TAKEOVER = ("exec env TERM=dumb bash --norc --noprofile --noediting",
@@ -156,20 +166,26 @@ ASK_WHAT = {"clean": "to show its line is clean", "sudo": "whether sudo gives ro
 
 TELL = "Stop here and tell Claude what this screen shows. Type nothing on the HP."
 AT_QUESTION = "Nothing was written to the stick: the HP still waits at its question."
+LOCK_WORDS = "is on a stick that is locked against writing"     # hp-copy.sh's copy_stick_at, --opening and --closing
 PLAIN = {
-    "opening": "Stop here, as the day's plan says for any stop: leave the HP as it is, and tell Claude.",
-    "closing": "Stop here: leave the HP and the card as they are, and tell Claude.",
-    "flash": ("Do what the lines above ask, but type nothing on the HP: then start this helper again here, and it "
-              "runs the write again. If they say to tell the orchestrator, tell Claude instead."),
+    "opening": "Leave the HP as it is. Tell Claude.",
+    "closing": "Leave the HP and the card as they are. Tell Claude.",
+    "flash": ("Do what the HP's lines above ask, but type nothing on the HP. Then start this helper again here. If "
+              "they say to tell the orchestrator, tell Claude."),
 }
 
 
 class Stop(Exception):
     """The helper's stop: why, then the lines after it (the last one is what the owner does now)."""
 
-    def __init__(self, why, after=(TELL,)):
+    def __init__(self, why, after=(TELL,), verdict=None):
         super().__init__(why)
         self.after = list(after)
+        self.verdict = verdict      # the closing's own last line, said with the stop
+
+
+class Locked(Exception):
+    """hp-copy.sh stopped because the COPY card is locked against writing: the owner can mend it."""
 
 
 class Fresh(Stop):
@@ -513,8 +529,7 @@ class Helper:
     def answer(self, body=""):
         warn = [OWN_WORDS[w] for w in SAME if w in body]     # hp-flash8d.sh's show_stick warnings, said again
         self.at_question = True
-        self.say(*(warn + ["Look at the stick the HP describes above. If it is the GermOS stick, type y and press "
-                           "Enter here. Anything else stops the write."]), bell=True)
+        self.say(*(warn + ["Is this the GERMOS STICK? Then type y and press Enter. Anything else stops."]), bell=True)
         self.flush_keys()
         t = self.read_owner()
         self.at_question = False
@@ -587,10 +602,9 @@ class Helper:
     # -- step 2: the login, or the shell left from an earlier run
     def login(self):
         self.line.set_speed(9600)
-        self.say("On the HP: press Ctrl+Alt+T to open a terminal. Type this line there, and press Enter:", "",
-                 "    " + LOGIN, "", "Waiting for the HP. Nothing is needed here.", bell=True)
+        self.say("On the HP, press Ctrl+Alt+T. Then type this line, and press Enter:", "", "    " + LOGIN, bell=True)
         self.find_speed()
-        self.say("The HP answered. Taking over the line.")
+        self.say("The HP answered.")
         self.takeover()
 
     def takeover(self):
@@ -638,7 +652,7 @@ class Helper:
         st = self.state
         running = bool(st.get("running"))
         self.line.set_speed(st["speed"])
-        self.say("This helper ran before and left the line in use. It asks the HP what still runs there.")
+        self.say("This helper ran before. Asking the HP what still runs.")
         self.quiet(0.5, 3)
         if running:
             # The one thing ever sent again: this read-only look, with a new number each minute, 20 minutes at most.
@@ -747,7 +761,7 @@ class Helper:
 
     # -- step 3: the walls
     def walls(self):
-        self.say("Checking that this is the HP. Nothing is changed on it.")
+        self.say("Checking that this is the HP.")
         not_hp = ["Nothing was done on this computer. Tell Claude."]
         rc, out = self.run("sudo", 30)
         if rc != 0 or out.strip() != "0":
@@ -775,7 +789,7 @@ class Helper:
         if st.get("folder"):
             rc, _ = self.run("have", 20, folder=st["folder"])
             if rc == 0 and self.files_ok(st["folder"], sums):
-                self.say("The files fetched earlier are still on the HP, and match mlrig's.")
+                self.say("The files on the HP are still right.")
                 return
             if rc == 0:     # an earlier fetch that did not finish (a lost line, a fresh login): fetched again
                 self.log("note", "the files fetched earlier do not all check: they are fetched again, into a new folder")
@@ -785,14 +799,14 @@ class Helper:
             raise Stop("the HP could not make a folder for the files")
         st["folder"] = f
         self.save()
-        self.say("Fetching the five files from mlrig, one by one.")
+        self.say("Fetching the files from mlrig.")
         for name in SERVED + ("SHA256SUMS",):
             rc, _ = self.run("fetch", 330, folder=f, name=name, url=self.a.url)
             if rc != 0:
                 raise Stop("the HP could not fetch a file from mlrig",
                            ["Check the network cable, then start this helper again here. Type nothing on the HP."])
         self.check_files(f, sums)
-        self.say("The five files are on the HP and match mlrig's copies.")
+        self.say("The files on the HP are right.")
 
     def files_ok(self, f, sums):
         """The folder kept from an earlier run: every file checks against the helper's own sums."""
@@ -814,9 +828,10 @@ class Helper:
             raise Stop("the HP could not list its disks")
         return pairs(out)
 
-    def card_in(self):
-        self.say("Put the COPY CARD in the HP, in its card reader. If it is in already, take the whole reader out and "
-                 "put it back.", bell=True)
+    def card_in(self, asked=False):
+        if not asked:
+            self.say("Put the COPY CARD in the HP. If it is in already, take the whole reader out and put it back.",
+                     bell=True)
         while True:
             ents = self.blocks()
             cards = [e for e in ents if e.get("LABEL") == LABEL]
@@ -846,14 +861,14 @@ class Helper:
         now = [e for e in self.blocks() if e.get("NAME") == name]
         if not now or now[0].get("MOUNTPOINT") != MOUNT:
             raise Stop("the copy card did not open where the scripts expect it")
-        self.say("The copy card is in, and open.")
+        self.say("The COPY CARD is in.")
 
     def card_out(self):
         def there(ents):
             return any(e.get("LABEL") == LABEL or (self.card_disk and e.get("NAME") == self.card_disk) for e in ents)
         if not there(self.blocks()):
             return
-        self.say("Take the COPY CARD READER out of the HP, whole, with the card in it.", bell=True)
+        self.say("Take the COPY CARD READER out of the HP, with the card in it.", bell=True)
         while there(self.blocks()):
             self.wait(3)
         self.say("The card reader is out.")
@@ -880,24 +895,20 @@ class Helper:
             raise Stop("%s ended on the HP, but its exit code could not be read back there, so its end is not known"
                        % WHAT[what])
         if int(code) != 0:
+            if what in ("opening", "closing") and LOCK_WORDS in out:
+                self.run("sync", 300)
+                raise Locked()
             self.script_stop(what, out)
         self.succeeded(what, out)
 
     def script_stop(self, what, out):
+        """The script's stop is the helper's: its words were shown as they came, once; then sync, and what to do."""
         ls = [l for l in out.split("\n") if l.strip()]
-        at = next((i for i, l in enumerate(ls) if "STOPPED:" in l), None)
-        if at is None:
-            at = next((i for i, l in enumerate(ls) if l.startswith("The closing copy ")), max(0, len(ls) - 12))
-        try:
-            self.run("sync", 300)
-        finally:
-            self.say("The script on the HP stopped. Its own words, from its stop on:")
-            for l in ls[at:]:
-                self.show(l)
-        after = [PLAIN[what]]
+        self.run("sync", 300)
+        why = "%s stopped on the HP (its words are above)" % WHAT[what]
         if what == "closing" and ls:
-            after.append(ls[-1])
-        raise Stop("%s stopped on the HP (its words are above)" % WHAT[what], after)
+            raise Stop(why, [PLAIN[what]], verdict=ls[-1])
+        raise Stop(why, [PLAIN[what]])
 
     def succeeded(self, what, out):
         st = self.state
@@ -914,7 +925,7 @@ class Helper:
                 st["round"]["opened"] = True
             self.save()
             self.log("note", "the opening copy: %s, its data's SHA-256 %s, the file's SHA-256 %s" % (m1.group(1), d[0], f[0]))
-            self.say("The opening copy is made, and checked on the card.")
+            self.say("The opening copy is made.")
         elif what == "flash":
             if "The GermOS stick is ready" not in out:
                 raise Stop("the write's own last lines were not read")
@@ -924,20 +935,23 @@ class Helper:
             if st.get("round"):
                 st["round"]["flash"] = True
             self.save()
-            self.say("The GermOS stick is written, and read back the same.")
+            self.say("The GERMOS STICK is written and checked.")
         else:
             m = re.search(r"^The closing check PASSED.*$", out, re.M)
             if not m:
                 raise Stop("the closing check's own PASSED line was not read")
             self.final = m.group(0)
+            # written down now, before the card is asked out: an end of the helper after this keeps it
+            st["passed"] = {"name": st["opening"]["name"] if st.get("opening") else None, "at": stamp()}
+            self.save()
 
     # -- the steps after the walls
     def wait_go(self):
-        self.say("Take the COPY CARD READER to mlrig and tell Claude. Then come back here.",
-                 "When Claude says go, type go here and press Enter. Nothing runs on the HP until then.", bell=True)
+        self.say("Take the COPY CARD READER to mlrig. Tell Claude.", "When Claude says go, type go here and press Enter.",
+                 bell=True)
         self.flush_keys()
         while self.read_owner().lower() != "go":
-            self.say("Only the word go goes on. Type it when Claude says so.")
+            self.say("Type go when Claude says so.")
         self.state["round"]["go"] = True
         self.save()
 
@@ -958,7 +972,7 @@ class Helper:
                 raise Stop("%d new USB disks came into the HP; it must be one, the GermOS stick" % len(new),
                            ["Take out every stick but the live USB, then start this helper again here."])
             if len(new) == 1:
-                self.say("A stick came in. Waiting 10 seconds more, to be sure it is the only one.")
+                self.say("A stick is in. Waiting 10 seconds.")
                 self.wait(10)
                 cur2 = self.usb_disks()
                 new2 = cur2 - base
@@ -972,44 +986,62 @@ class Helper:
         if not DISK.fullmatch(name):
             raise Stop("the new stick's name on the HP is not a USB disk's name")
         self.stick = name
-        self.say("Starting the write on the HP. Its own words follow, set in.")
+        self.say("Writing the GERMOS STICK. The HP's words follow.")
 
     def stick_out(self):
         # The script powered the stick off, so the HP no longer shows it: its going cannot be seen from here.
-        self.say("Take the GERMOS STICK out of the HP, then press Enter here.", bell=True)
+        self.say("Take the GERMOS STICK out of the HP. Then press Enter here.", bell=True)
         self.flush_keys()
         self.read_owner()
+
+    def line_gone(self, said):
+        """After the log-out or the shut-down has been sent, no answer is no stop: the line counts as lost (the next
+        start asks for the login), and one plain sentence says so."""
+        self.inflight = None
+        self.state["line"] = "lost"
+        self.save()
+        self.log("note", "no answer after the last command: the line counts as lost")
+        self.say(said)
 
     def logout(self):
         n = self.number()
         end = re.compile(r"@@END-" + n + r" 0\n")
         self.inbuf = b""
         self.inflight = "logout"
-        self.send(("printf '\\n@@%s %s\\n' END-" + n + " 0; exit\n").encode())
-        deadline = time.monotonic() + 20
-        while not end.search(clean(self.inbuf)):
-            if time.monotonic() > deadline:
-                raise Stop("the HP did not answer in time when it was asked to log out. Nothing more was sent to it")
-            self.inbuf += self.line.read(0.5)
+        # The marker first, then 2 s for it to leave the line, then the end of the shell: at 9600 baud the HP's tty
+        # drops what it has not sent yet when its shell ends.
+        try:
+            self.send(("printf '\\n@@%s %s\\n' END-" + n + " 0; sleep 2; exit\n").encode())
+            deadline = time.monotonic() + 20
+            while not end.search(clean(self.inbuf)):
+                if time.monotonic() > deadline:
+                    return self.line_gone("The HP did not answer. It has most likely logged out already.")
+                self.inbuf += self.line.read(0.5)
+        except LineLost:
+            return self.line_gone("The HP did not answer. It has most likely logged out already.")
         self.inflight = None
         self.state["line"] = "free"
         self.save()
+        self.say("The helper has logged out of the HP.")
 
     def give_back(self, offer):
         if offer:
-            self.say("Shut the HP down now? Type y and press Enter for yes. Anything else leaves it on.", bell=True)
+            self.say("Shut the HP down now? Type y and press Enter.", bell=True)
             self.flush_keys()
             if self.read_owner() == "y":
-                rc, _ = self.run("poweroff", 60)
+                try:
+                    rc, _ = self.run("poweroff", 30, silent=True)
+                except (Silent, LineLost):
+                    return self.line_gone("The HP did not answer. It is most likely off already. When it asks, take "
+                                          "the LIVE USB STICK out. Then press Enter on the HP.")
                 if rc != 0:
-                    raise Stop("the HP refused to shut down", ["Shut it down from its own menu, then tell Claude."])
+                    raise Stop("the HP refused to shut down", ["Shut the HP down from its own menu. Then tell Claude."])
                 self.state["line"] = "free"
                 self.save()
-                self.say("The HP is shutting down. In about a minute it asks for the LIVE USB STICK out: take it out, "
-                         "then press Enter on the HP's keyboard.")
+                self.say("The HP shuts down in a few seconds.", "When it asks, take the LIVE USB STICK out. Then press Enter on the "
+                         "HP.")
                 return
         self.logout()
-        self.say("The helper logged out of the HP's line. The terminal on the HP may be closed.")
 
     def choose(self):
         rc, out = self.run("list", 30)
@@ -1092,7 +1124,7 @@ class Helper:
         rd = st["round"]
         if not rd["opened"]:
             self.card_in()
-            self.start("opening")
+            self.card_script("opening")
         self.card_out()
         if not rd["go"]:
             self.wait_go()
@@ -1100,11 +1132,11 @@ class Helper:
             self.stick_in()
             self.start("flash")
         self.stick_out()
-        self.give_back(True)
-        st["round"] = None          # this round is closed: the next before makes a new opening copy
+        st["round"] = None          # closed now, before the shut-down question: the next before makes a new copy
         st["closed"] = stamp()
         self.save()
-        return "Next: tell Claude the GermOS stick is written. The GermOS boots come next, with Claude."
+        self.give_back(True)
+        return "Next: tell Claude the GERMOS STICK is written."
 
     def after(self):
         st = self.state
@@ -1112,19 +1144,41 @@ class Helper:
             if st.get("opening"):
                 self.say("Checking against the opening copy made on %s." % self.when(st["opening"].get("at")))
             self.card_in()
-            if st.get("opening"):
-                name = st["opening"]["name"]
-                self.on_card(name)
-            else:
-                name = self.choose()
-            self.start("closing", name=name)
+            name = st["opening"]["name"] if st.get("opening") else None
+
+            def chosen():
+                if name:
+                    self.on_card(name)
+                    return name
+                return self.choose()
+            self.card_script("closing", pick=chosen)
         self.card_out()
         self.give_back(False)
-        self.state["passed"] = {"name": st["opening"]["name"] if st.get("opening") else None, "at": stamp()}
-        self.save()
         return self.final
 
+    def card_script(self, what, pick=None):
+        """The opening or the closing. A locked COPY card is no end: the owner unlocks it, the reader goes and comes,
+        and the script runs again; the third lock in one run is a stop."""
+        locks = 0
+        while True:
+            kw = {"name": pick()} if pick else {}
+            try:
+                return self.start(what, **kw)
+            except Locked:
+                locks += 1
+                self.log("note", "the copy card was locked (%d)" % locks)
+                if locks >= 3:
+                    raise Stop("the COPY card was locked three times", ["The card may be worn out. Tell Claude."])
+                self.say("The COPY card is locked.", "Take the whole reader out.",
+                         "Push the card's small slider away from the word LOCK, all the way.",
+                         "A piece of tape over the slider keeps it there.", "Then put the reader back in.", bell=True)
+                while any(e.get("LABEL") == LABEL or e.get("NAME") == self.card_disk for e in self.blocks()):
+                    self.wait(3)
+                self.say("The reader is out. Put it back in.")
+                self.card_in(asked=True)
+
     def main(self):
+        self.say("Part: the opening copy and the GermOS stick." if self.mode == "before" else "Part: the closing check.")
         problem = self.mlrig_checks()
         if problem:
             self.say("The helper did not start: %s." % problem, "Nothing was sent to the HP. Tell Claude.")
@@ -1209,13 +1263,14 @@ def main(argv):
     try:
         return h.main()
     except Stop as s:
-        h.say("The helper stopped: %s." % s, *s.after)
+        # why first (with the closing's own last line), then what to do, alone, after a blank line
+        h.say("The helper stopped: %s." % s, *([s.verdict] if s.verdict else []))
+        h.say(*s.after)
         h.log("stop", str(s))
         return 1
     except LineLost:
-        h.say("The helper stopped: the line to the HP was cut.",
-              *([AT_QUESTION] if h.at_question else []),
-              "Check the SERIAL CABLE at both ends, then start this helper again here. Type nothing on the HP.")
+        h.say("The helper stopped: the line to the HP was cut.", *([AT_QUESTION] if h.at_question else []))
+        h.say("Check the SERIAL CABLE at both ends. Then start this helper again here.")
         h.log("stop", "the line was cut")
         return 1
     except KeyboardInterrupt:

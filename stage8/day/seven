@@ -1,0 +1,6 @@
+#!/bin/bash
+# stage8/day/seven - the HP day's third paste: the disk's second sitting, its seven boots (hp-day.py --slot disk
+# --sitting 2).
+# Pasted as:  bash ~/Projects/germos/stage8/day/seven
+# It finds the repo from its own place, names the serial port, passes further options on, and starts the program.
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." && exec python3 stage8/hp-day.py /dev/ttyUSB0 --slot disk --sitting 2 "$@"
