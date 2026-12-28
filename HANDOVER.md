@@ -3,6 +3,17 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 28 December 2026, 09:00, orchestrator: **item 25 merged; `stage8/HP-8d.md` reviewed and corrected.** The whole
+gate is green on bc1578f (every PASS line read, the evidence's sums OK). The reviewer read HP-8d.md against the programs:
+CONCERNS, no wrong disk, no program to change. Each point was checked in the code and the page corrected: which word (`new`,
+`stick`, `on`) in which case, and the first opening copy also compared at the end when there is more than one; the closing copy,
+not the log, says whether the part is live, with the line that reads it; Esc only when the screen asks for it; what an early stop
+in sitting 1 means, and how it is run again; "The HP has already started again" means the button first; a script's STOPPED is
+not simply pasted again; the sticks out before a restart; the closing check after a stop of either sitting; the copy commands for
+the release folder, BOOTX64.EFI and the germline; how the HP's address is found, with a pause for it at the desktop. The page's
+note-reading and compare lines were run on made-up copies. **Not proven yet:** opening the COPY card on mlrig from the file
+manager under the disk guard; the practice tries it. **Next:** the owner's practice of the helper on the HP, then item 26.
+
 **Last updated:** 28 December 2026, 08:40, builder: **Ring 8d item 25: the whole gate is green on bc1578f; green pending the
 oracle.** bc1578f is the paperwork: `stage8/HP-8d.md` from the orchestrator's draft, each fact checked against the repo (the
 helper's real order, BOOTX64.EFI and 10.0.2.4 needed before sitting 1 too, exact serve and copy commands), CLAUDE.md's two
