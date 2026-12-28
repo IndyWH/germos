@@ -3,6 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 28 December 2026, 08:40, builder: **Ring 8d item 25: the whole gate is green on bc1578f; green pending the
+oracle.** bc1578f is the paperwork: `stage8/HP-8d.md` from the orchestrator's draft, each fact checked against the repo (the
+helper's real order, BOOTX64.EFI and 10.0.2.4 needed before sitting 1 too, exact serve and copy commands), CLAUDE.md's two
+ring 8d lines, GATES.md and README. On that commit, tree clean, no draft, nothing between: `./stage8/test-8d.sh 1 2 3` gave
+`8d gate: PASS (tests 1 2 3)` (30 s, 576 s, 2,130 s), then `./stage8/test-8d.sh 4` gave `8d gate: PASS (tests 4)` (8,249 s,
+`8c gate: PASS (tests 1 2 3 4)` inside). Build `718f54c9…fcee` before and after. **STOP:** the reviewer reads HP-8d.md, with
+the sources and what is left to the orchestrator (HP_ADDR, the card's read-only mount), in `stage8/out/probe8d/item25/README.md`.
+
 **Last updated:** 28 December 2026, 05:12, builder: **item 25a, one small fix more, PARTLY PROVEN.** On the real Ubuntu a login
 typed again mid-write left hp-flash8d.sh running, and the restarted helper began a second write beside it. Now, with a script
 noted as running, the helper waits in its own clean shell after any takeover while a script runs (15 minutes, then a stop to
