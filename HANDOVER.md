@@ -3,6 +3,18 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 28 December 2026, 03:45, builder: **Ring 8d item 25a is DONE: `stage8/hp-helper.py` (new), the HP day's
+typist on the serial line**, with the orchestrator's rulings 1 to 5 of the second run in. `PORT before | PORT after`; it
+types on the HP's live Ubuntu and runs the frozen hp-copy.sh and hp-flash8d.sh there, unchanged, so the owner types as little
+as possible. Proven on a stand-in HP (a pty behind a unix socket, the real scripts on checkhp8d.py's fake roots): every case
+of the item and of rulings 3 and 4, each wall also taken out in a copy; the record run, 100 checks, 0 failed. Real findings:
+the empty exit-code file (bash 5.3.20 reads PIPESTATUS empty in a shell that inherited PROMPT_COMMAND; it can happen on the
+HP if the live session exports it); a login typed again mid-run (now seen in the marker); an interrupted fetch's folder
+reused at a restart (now fetched again). Gates: checkhp8d.py 134/0; `8d gate: PASS (tests 1)`; build `718f54c9…fcee`
+before and after. **For the orchestrator:** the run on the real Ubuntu 26.04.1; the README's list of what a stand-in cannot
+show (uutils `ls -1bA` and `stat`, whether PROMPT_COMMAND is exported, the real line); the README recommends the watched
+list. Everything is in `stage8/out/probe8d/item25a/` (README, logs, screens, SHA256SUMS).
+
 **Last updated:** 27 December 2026, 10:55, orchestrator: **hp-flash8d.sh is FROZEN and checkmolt8d.py's one opening is in,**
 both applied by the owner's hand; the owner's run of the payload table: 3533 payloads, 2560 must be denied, 973 must be allowed,
 0 wrong. checkmolt8d.py is `8438be02...0e40`, hp-flash8d.sh `03650db7...8561`. The three files are byte for byte the reviewed ones.
