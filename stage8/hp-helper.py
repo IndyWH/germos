@@ -29,7 +29,8 @@ The rules it keeps:
   restart, the takeover). No marker in its time: stop, and send nothing more, not even Enter. Nothing is ever
   sent again, with one exception: at a restart with a script noted as running, the read-only look `running`
   is sent again with a new number each minute until an answer comes, 20 minutes at most (sudo-rs takes what
-  comes on the line for the script it runs, so a look sent meanwhile can be lost). Nothing is ever sent twice. Every command but the two scripts gets its input from the null device;
+  comes on the line for the script it runs, so a look sent meanwhile can be lost). Every command but the two
+  scripts gets its input from the null device;
   the scripts' output also goes to a file on the HP, and their own exit code is written to a file beside it
   (TAG.rc, inside the pipe, before tee) and read back; no file or an empty one is a stop, never a 0. (Not
   PIPESTATUS: in bash 5.3.20 it reads empty in a shell that inherited PROMPT_COMMAND from its environment.)
@@ -192,6 +193,11 @@ def term_call(fn, *a):
             if exc.args and exc.args[0] == errno.EINTR:
                 continue
             raise LineLost()
+
+
+def first_up(s):
+    """The first letter raised, and nothing else lowered (str.capitalize would write GermOS as germos)."""
+    return s[:1].upper() + s[1:]
 
 
 def stamp():
@@ -683,6 +689,27 @@ class Helper:
             return "fresh"
         return "ok"
 
+    def wait_scripts(self):
+        """A script noted as running: a hung-up line may leave it running for a while. Look in the clean shell, and
+        wait as long as one runs, 15 minutes at most: no script is ever started beside a running one."""
+        began = time.monotonic()
+        told = False
+        while True:
+            rc, out = self.run("running", 30)
+            if rc != 0:
+                return
+            if not told:
+                told = True
+                self.say("A script still runs on the HP. Waiting for its end; nothing else is sent meanwhile.")
+            for l in out.split("\n"):
+                if l.strip():
+                    self.log("note", "still runs: " + l)
+            if time.monotonic() - began >= 15 * 60:
+                raise Stop("a script still runs on the HP after 15 minutes",
+                           ["A script still runs on the HP and does not end. Restart the HP, then start this helper "
+                            "again here."])
+            self.wait(15)
+
     AGAIN = {"opening": "the opening copy is made again in this round",
              "closing": "the closing check is made again in this round",
              "flash": "the GermOS stick is asked for again, and written again"}
@@ -710,8 +737,9 @@ class Helper:
         st["running"] = None
         self.save()
         if rc2 != 0 or not re.fullmatch(r"[0-9]{1,3}", code):
-            self.say("%s was ended on the HP before its end (its last lines are above), so %s."
-                     % (WHAT[r["what"]].capitalize(), self.AGAIN[r["what"]]))
+            # A script whose line was hung up may lose its output's last lines or its exit code though it did its work.
+            self.say("The end of %s was not seen on the HP (its last lines are above), so %s."
+                     % (WHAT[r["what"]], self.AGAIN[r["what"]]))
             return
         if int(code) != 0:
             self.script_stop(r["what"], out)
@@ -1114,6 +1142,7 @@ class Helper:
         else:
             self.login()
         if self.state.get("running"):
+            self.wait_scripts()     # after any takeover: in this helper's own clean shell, no script still runs
             self.recover()
         self.walls()
         self.folder()
@@ -1197,7 +1226,7 @@ def main(argv):
         what = h.inflight if h.inflight in SCRIPTS else (h.state.get("running") or {}).get("what")
         if what in SCRIPTS:
             still = ("%s goes on by itself on the HP, to its own end. Start this helper again to see how it ended."
-                     % WHAT[what].capitalize())
+                     % first_up(WHAT[what]))
         elif h.inflight:
             still = "A short check may still be finishing on the HP; it ends by itself."
         else:

@@ -3,6 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 28 December 2026, 05:12, builder: **item 25a, one small fix more, PARTLY PROVEN.** On the real Ubuntu a login
+typed again mid-write left hp-flash8d.sh running, and the restarted helper began a second write beside it. Now, with a script
+noted as running, the helper waits in its own clean shell after any takeover while a script runs (15 minutes, then a stop to
+restart the HP), before `recover`. Also: "The end of … was not seen" in place of "was ended"; `first_up()` in place of
+`.capitalize()` (GermOS); the head's doubled rule taken out. Part 1 (whole `before` and `after`) 16/0. **Part 11 NOT DONE:** the
+stand-in's new survive mode does not keep the old script running long enough, so the wait and part 10's rewritten check are not
+shown (README, "One small fix more"). Gates: checkhp8d.py 134/0; `8d gate: PASS (tests 1)`; build `718f54c9…fcee`.
+
 **Last updated:** 28 December 2026, 04:45, builder: **Ring 8d item 25a, last round: `stage8/hp-helper.py` fixed** after ten
 rounds against the real Ubuntu 26.04.1 and the reviewer's reading. (1) A second `before` after a finished round asks `new` or
 `stick` before a word to the HP, so the copy that counts is never replaced unseen (at 67ceed0: a false PASSED, shown). (2) An
