@@ -301,6 +301,47 @@ python3 stage8/hp-day.py <serial port>   # the HP's day refuses the take unless 
                        # only with --twin
 ```
 
+## Stage 8 ring 8d
+
+```bash
+# Stage 8 ring 8d - the disk: a grown disk part, shadow to live, the HP's notes kept
+./stage8/test-8d.sh 1 2 3   # the gate's first command
+./stage8/test-8d.sh 4       # its second: on the same commit, the tree clean, no
+                       # DISK_8D_DRAFT, nothing run between. Test 4's pair reads
+                       # the first command's record, stage8/out/gate-8d-first.json.
+                       # Every run appended to stage8/out/gate-8d.log with
+                       # "8d test <n>: PASS|FAIL" lines and a last "8d gate:
+                       # PASS|FAIL". Test 1: PARTS.md's and WITNESS.md's ring 8d
+                       # sections read cold, plans/parts/disk.md, molt.py's
+                       # refusals, then copy8d.py, hp-copy.sh, hp-flash8d.sh and
+                       # hp-day.py's --sitting on fake roots (checkhp8d.py). Test
+                       # 2: the mocked pipeline on ports 0 and 1. Test 3: shadow to
+                       # live in the twin under W7 (c), every planted fault, and
+                       # dup8d.py. Test 4: the witness on a canned disk part, the
+                       # cage and the payload table, then ring 8c's whole gate
+                       # (8b, 8t, 8a, 7d, 7c, 7b and 7a inside it), the private
+                       # NASM 3.02 put first on PATH by the gate itself. Mock,
+                       # stub and fake roots only, no token; never the serial
+                       # port or 9995. Needs 9999, 9998 and 9997 free, and runs
+                       # alone. The real seed-record.md and witness-record.md
+                       # stay byte for byte. A passing test removes its
+                       # workspaces under stage8/out/. About 46 min for tests 1
+                       # to 3 (30 s, 576 s, 2,131 s on 27 December 2026) and
+                       # about 2 h for test 4.
+DISK_8D_DRAFT=stage8/out/probe8d/draft/NAME ./stage8/test-8d.sh 1
+                       # a draft's run: the checkers read its copies, and the
+                       # last line ends " on a draft"; never the closing gate
+python3 stage8/dup8d.py --container C --seed3-stick S3 --stick S4 --workdir W
+                       # the duplicate check of the HP day (stage8/HP-8d.md);
+                       # --make-seed3-stick DIR builds seed 3's stick
+python3 stage8/hp-helper.py <serial port> before|after
+                       # the HP day's typist on the live Ubuntu (stage8/HP-8d.md),
+                       # started by the owner; --twin SOCK is its proof
+python3 stage8/hp-day.py <serial port> --slot disk --sitting 1|2
+                       # the disk's two sittings, started by the owner; --twin
+                       # SOCK in test 3 only
+```
+
 ## The mock brokers
 
 ```bash
