@@ -3,6 +3,12 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 04:20, orchestrator: **item 26 is checked and merged; ring 8d is ready for sitting 1.** Both gate logs
+read: every PASS there, every FAIL word a planted fault. The final helper (d04df6b) held in nine more rounds on the real Ubuntu 26.04.1; the
+sticks were byte for byte the image and the HP's disks unchanged. The owner's copy holds `stage8/out/release-8d/` and seed 4's
+`stage8/out/BOOTX64.EFI`, sums OK; `stage8/out/seed3-stick/` is made in the builder's copy. **Next:** sitting 1 on the owner's day, after
+HP-8d.md Part 2 once more; then items 27 and 28 on the owner's word (real model calls).
+
 **Last updated:** 29 December 2026, 04:15, builder: **Ring 8d item 26, second half, is DONE: the whole gate is green on
 d04df6b with seed 4's line in.** The release folder held six files, with four OK, before. Tree clean, no draft, ports free.
 `./stage8/test-8d.sh 1 2 3`: `8d gate: PASS (tests 1 2 3)` (30 s, 576 s, 2,130 s). Then, nothing run between,
