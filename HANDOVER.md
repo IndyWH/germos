@@ -3,6 +3,19 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 21:30, builder: **Ring 8d item 27 is DONE: the real grow ended `beats`.** Run once,
+on 113b5f9, after every check before a call passed (tree clean, no draft, ports free, `8d gate: PASS (tests 1)` on the
+filled plan, build `718f54c9…fcee`, four no-call refusals, claude 2.1.332 at `/usr/local/lib/kiln-builder/bin/claude`,
+real path `/usr/local/lib/kiln-builder/claude-2.1.332`, no entry at the key). Command, effort high by the environment:
+`timeout 7200 env -u CLAUDECODE CLAUDE_CODE_EFFORT_LEVEL=high python3 broker/molt.py --grow disk --model claude-opus-5-5
+--max-calls 2 --output-format json`, exit 0, 19.6 min. Call 1: out 47,867 tokens, 461 s; its candidate "not exact" on the
+bench (no verdict, spent). Call 2: out 43,688, 418 s; `grown2`, 864 bytes, `6a5086fd…2a16`; differential identical on
+both disks; median work 18 against 133, worst 18 against 135, size 864 against 879, on both; rehearsal PASS, 12 boots ok.
+Stored at `germline/molt-236300c7cce3c405`; copied to `history/2026-12-29-ring8d-molt-236300c7cce3c405-part.bin` and
+`-provenance.json`, the log `history/2026-12-29-ring8d-grow.log`; the entry's two lines in `stage8/HP-8d-mlrig.sha256`, all
+three OK. No record line. Which model answered is not in the output (only `usage` is printed). Everything in
+`stage8/out/item27/` (README). **Next:** item 28, the witness, on the orchestrator's word.
+
 **Last updated:** 29 December 2026, 04:20, orchestrator: **item 26 is checked and merged; ring 8d is ready for sitting 1.** Both gate logs
 read: every PASS there, every FAIL word a planted fault. The final helper (d04df6b) held in nine more rounds on the real Ubuntu 26.04.1; the
 sticks were byte for byte the image and the HP's disks unchanged. The owner's copy holds `stage8/out/release-8d/` and seed 4's

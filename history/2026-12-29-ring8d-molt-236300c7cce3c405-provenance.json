@@ -1,0 +1,72 @@
+{
+  "key": "molt disk|abi3|cpu 000306a9 pci 8086:1e02:04",
+  "slot": "disk",
+  "identity": "cpu 000306a9 pci 8086:1e02:04",
+  "plan": "plans/parts/disk.md",
+  "plan_sha256": "bcfee988a09a6bfabf0fb8a98b7dd981588fe48a278b0700879992ecaa48d316",
+  "load_sha256": {
+    "twin": "8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179",
+    "hp": "06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31"
+  },
+  "model": "claude -p 2.1.332 --model claude-opus-5-5",
+  "date": "2026-12-29T21:17:09Z",
+  "sha256": "6a5086fda07f5c103ce9b54487fc77cfc839da90ef6e85fc19fb32afc50a2a16",
+  "size": 864,
+  "name": "grown2",
+  "threshold": {
+    "boots": 3,
+    "sweeps": 3,
+    "reads": 3
+  },
+  "candidate": 2,
+  "calls": 2,
+  "null": {
+    "twin": 3,
+    "hp": 3
+  },
+  "disks": {
+    "twin": {
+      "generic": {
+        "median": 133,
+        "worst": 135,
+        "size": 879
+      },
+      "part": {
+        "median": 18,
+        "worst": 18,
+        "size": 864
+      }
+    },
+    "hp": {
+      "generic": {
+        "median": 133,
+        "worst": 135,
+        "size": 879
+      },
+      "part": {
+        "median": 18,
+        "worst": 18,
+        "size": 864
+      }
+    }
+  },
+  "generic": {
+    "median": 133,
+    "worst": 135,
+    "size": 879
+  },
+  "part": {
+    "median": 18,
+    "worst": 18,
+    "size": 864
+  },
+  "lines": [
+    "twin: primary: median 18 against 133, at least 5% lower: yes",
+    "twin: secondary worst: 18 against 135, no more than 5% higher: yes",
+    "twin: secondary size: 864 against 879, no more than 5% higher: yes",
+    "hp: primary: median 18 against 133, at least 5% lower: yes",
+    "hp: secondary worst: 18 against 135, no more than 5% higher: yes",
+    "hp: secondary size: 864 against 879, no more than 5% higher: yes"
+  ],
+  "verdict": "beats"
+}

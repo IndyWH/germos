@@ -1,0 +1,49 @@
+grow: slot disk, identity 'cpu 000306a9 pci 8086:1e02:04', key 'molt disk|abi3|cpu 000306a9 pci 8086:1e02:04'
+grow: plan plans/parts/disk.md, sha256 bcfee988a09a6bfabf0fb8a98b7dd981588fe48a278b0700879992ecaa48d316, loads twin 8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179, hp 06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31, at most 2 candidates, at most 2 calls, model claude -p 2.1.332 --model claude-opus-5-5
+candidate 1: asking
+candidate 1 round 1: tokens in 2 out 47867 cache-read 0 cache-write 15966, 461.1 s
+candidate 1: 852 bytes from the backend, 3161 bytes of source, sha256 d7fae3f30e8ecb94f6ac4cec7ad6e34edd68156183d3112bb1f0ebb3a338de79
+candidate 1: the door passed it, name grown1
+candidate 1: the bench: the candidate's blocks gave different work on the twin disk, first at command 185: the bench is not exact
+candidate 2: asking
+candidate 2 round 1: tokens in 2 out 43688 cache-read 7470 cache-write 8557, 417.6 s
+candidate 2: 864 bytes from the backend, 3347 bytes of source, sha256 6a5086fda07f5c103ce9b54487fc77cfc839da90ef6e85fc19fb32afc50a2a16
+candidate 2: the door passed it, name grown2
+bench: twin disk, 131072 sectors on port 1, 186 commands, load sha256 8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179; null harness 3 instructions; generic 879 bytes; 6.8 s
+wait (recorded, not judged): twin disk: generic median 200335 worst 3405695; part median 433 worst 2100241
+bench: hp disk, 488397168 sectors on port 0, 194 commands, load sha256 06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31; null harness 3 instructions; generic 879 bytes; 6.2 s
+wait (recorded, not judged): hp disk: generic median 200335 worst 2604355; part median 721 worst 2235329
+differential: every code, every read and both final images identical
+measure: twin: primary: median 18 against 133, at least 5% lower: yes
+measure: twin: secondary worst: 18 against 135, no more than 5% higher: yes
+measure: twin: secondary size: 864 against 879, no more than 5% higher: yes
+measure: hp: primary: median 18 against 133, at least 5% lower: yes
+measure: hp: secondary worst: 18 against 135, no more than 5% higher: yes
+measure: hp: secondary size: 864 against 879, no more than 5% higher: yes
+rehearsal: starting (the twin; the spec's gates 1 and 3)
+rehearsal: the part grown2, 6a5086fda07f5c10, 864 bytes; the stick stage8/out/stick.img; with dd052b56e8cee593 live
+rehearsal: port 1, the twin's disk, 131072 sectors, sparse
+rehearsal: boot r-blank1, 22.1 s, ok
+rehearsal: boot r-fetch1, 7.2 s, ok
+rehearsal: boot r-take1, 20.1 s, ok
+rehearsal: r-sweep1: the disk as it stands, 8 notes, duplicated sparse (57344 bytes allocated of 67108864)
+rehearsal: r-sweep1: sweep 1024 chunks, the old driver 13327 ms, the part 585 ms; 24 real reads; 18 fingerprints
+rehearsal: boot r-sweep1, 16.0 s, ok
+rehearsal: r-turns1: 17 live commands: 10 reads, 4 writes read back, 3 flushes on the old driver's turn; health 0 after every turn
+rehearsal: boot r-turns1, 0.9 s, ok
+rehearsal: boot r-seed1, 64.6 s, ok
+rehearsal: port 1: the disk held 61440 bytes allocated of 67108864; removed
+rehearsal: port 0, the hp's disk, 488397168 sectors, sparse
+rehearsal: boot r-blank0, 22.1 s, ok
+rehearsal: boot r-fetch0, 7.1 s, ok
+rehearsal: boot r-take0, 20.1 s, ok
+rehearsal: r-sweep0: the disk as it stands, 8 notes, duplicated sparse (57344 bytes allocated of 250059350016)
+rehearsal: r-sweep0: sweep 1024 chunks, the old driver 13302 ms, the part 574 ms; 24 real reads; 18 fingerprints
+rehearsal: boot r-sweep0, 15.9 s, ok
+rehearsal: r-turns0: 17 live commands: 10 reads, 4 writes read back, 3 flushes on the old driver's turn; health 0 after every turn
+rehearsal: boot r-turns0, 0.9 s, ok
+rehearsal: boot r-seed0, 64.5 s, ok
+rehearsal: port 0: the disk held 61440 bytes allocated of 250059350016; removed
+rehearsal: PASS 261.5 s
+verdict: beats
+grow: stored at germline/molt-236300c7cce3c405
