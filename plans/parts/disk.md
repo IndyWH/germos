@@ -26,7 +26,7 @@ live, and every write the part makes is read back (`stage8/PARTS.md`,
 
 ## Identity
 
-`pending: the HP's own request at sitting 1`
+`cpu 000306a9 pci 8086:1e02:04`
 
 The HP's own: its CPUID signature and the AHCI function `disk_select` used,
 as seed 4 sends them in its `! molt disk` request at the HP's first seed-4
