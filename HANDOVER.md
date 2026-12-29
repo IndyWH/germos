@@ -3,6 +3,24 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 23:10, builder: **Ring 8d item 28b is DONE: the grown disk part ran inside the
+real seed 4 on the twin, through both sittings of hp-day.py on a disk of the HP's size, three times, PASS each time.**
+No model call. A scratch copy, `git archive` of 5238d67 into `stage8/out/item28b/tree`, out/ folders empty; in the copy
+only, `stage8/fixtures/disk-good.bin` replaced by the germline's part `6a5086fd…2a16`. The whole diff, all 319 tracked
+files compared: that one file only (repo 792 bytes `3a954b1e…92fd0`, copy 864 bytes `6a5086fd…2a16`). No pin refused
+it; none changed. Seed built in the copy: `718f54c9…fcee`, seed 4's line. `python3 stage8/checkmolt8d.py --twin a` in
+the copy, unchanged, three runs one after the other: `the twin: as the plan says`, exit 0, 936 s, 937 s, 936 s. Each:
+`molt: disk shadow 6a5086fda07f5c10 3 3 3`, three `S8: part disk shadow 6a5086fda07f5c10` boots, "Boot 4: the counts are
+met: 3 sweeps and 162 reads." (48, 54, 60), the take, three `S8: part disk live 6a5086fda07f5c10` boots, probation 3/3;
+the fixture's sha16 nowhere. No disagree, failed, readback or wrote from GermOS or the tools (only OVMF's own
+"BdsDxe: failed to load Boot0002 … Not Found", one per boot). Sweeps, old/part ms: run 1 13445/654, 13363/628,
+13393/632; run 2 13378/629, 13382/643, 13371/643; run 3 13378/630, 13361/622, 13382/629. **The reviewer's finding 2,
+counted from the source:** neither `sw_b` nor `gate_b` is filled before the part's read; per HP shadow boot about
+64,100-64,230 of the sweep's 65,536 reads (blank after blank, 64 sectors apart) and 5 of the fingerprint pass's 1,227
+could pass with nothing moved: about 192,000 for three boots. The reviewer's 3,681 = 3 × 1,227, the fingerprint
+reads: the bound holds, but the exposed reads are the sweep's blank sectors. Everything in `stage8/out/item28b/`
+(README, run1-3 with the kept logs, mktree.log, count5.log). **Next:** item 29, the HP day, with the owner.
+
 **Last updated:** 29 December 2026, 22:20, builder: **Ring 8d item 28 is DONE: the real witness ended `witness: agree
 disk 6a5086fda07f5c10`, exit 0.** Run once, on 7bd7f3d, after every check before it passed (tree clean, no draft, ports
 free, `sha256sum -c stage8/HP-8d-mlrig.sha256` all OK, claude 2.1.332 at `/usr/local/lib/kiln-builder/bin/claude`, real
