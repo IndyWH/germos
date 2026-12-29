@@ -3,6 +3,25 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 00:45, builder: **Ring 8d item 26, first half, is DONE: seed 4's line, the release folder,
+the two sums files.** The gate (test 4 again) is the second run, after the orchestrator copies the three frozen files.
+- **Seed 4**, by SEED.md's recipe (`parts.rebuild`: `git archive bc1578f` into an emptied `stage8/out/seed/4/`, that tree's
+  mkimage.sh, the private NASM 3.02): `718f54c9…fcee`, 73,728 bytes, not seed 3's. The line, by `parts.seed_line`, never typed:
+  `seed 4 718f54c9… 73728 bc1578f 2026-12-28 nasm 3.02`, with its bullet. W4 is in checkwitness.py (`current_seed()`, 174-179).
+- **`stage8/out/release-8d/`** did not exist; nothing in the tree names or clears it (searched: every tracked and unignored
+  file, by name and every deletion and listing in code). It holds `stick.img` `4d6d4201…c76f` (made once from seed 4's tree by the
+  gate's recipe), `BOOTX64.EFI` (seed 4) and `SHA256SUMS` `c53522d5…c02b`: four lines, copy8d.py, hp-copy.sh, hp-flash8d.sh, stick.img.
+  **The stick is NOT byte for byte `b4a2eb0e…8623`**, the practice's image: mtools' volume serial and FAT times change with each
+  build (18 small ranges, all in the ESP; the tables and the EFI inside are the same).
+- **Tracked:** `stage8/HP-8d-SHA256SUMS` (byte for byte the folder's), `stage8/HP-8d-mlrig.sha256` (BOOTX64.EFI as
+  `stage8/out/BOOTX64.EFI`; `sha256sum -c` OK from the root), and HP-8d.md Part 2's table of the five sums, nothing else changed.
+- **Checks:** the helper's `mlrig_checks` against a stand-in on 127.0.0.1 and a unix socket: run 1 24/1 (my probe's expected
+  words, not the helper), run 2 25/0; the scripts' read loop finds all four lines. `8d gate: PASS (tests 1)` (32 s);
+  `8c gate: PASS (tests 1)` (72 s, walking `seed-4`). **`./stage8/test-8a.sh 1` ran ring 8a's whole gate** (it takes no
+  test number; I had not checked): `All automated tests passed.`, 43.6 min, the record read as 5 lines, seed 4.
+- **For the orchestrator:** copy `stage8/copy8d.py`, `hp-copy.sh` and `hp-flash8d.sh` into `stage8/out/release-8d/`, then the
+  second run. Everything is in `stage8/out/probe8d/item26/` (README, SHA256SUMS).
+
 **Last updated:** 28 December 2026, 23:50, builder: **Ring 8d item 25b is DONE: `stage8/hp-helper.py` after the practice on the
 real HP, and the day's four pastes.**
 - **The last words on a slow line.** At 9600 baud the HP's tty dropped them when its shell ended. The log-out now sends its

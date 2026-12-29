@@ -161,6 +161,16 @@ HP off until Claude says what comes next.
   GermOS area was the same byte for byte on both days, and its backup header is valid.)
 - An empty HP disk (if it was ever wiped) needs one note and one home entry first: `hp-copy.sh` refuses a copy with none.
 
+## The five sums (item 26)
+
+| File in `stage8/out/release-8d/` | SHA-256 |
+|---|---|
+| `copy8d.py` | `7e4f977bf605abc56ef8316eec5d9d7e3d6d7e5616ec36aad228776024df5a6a` |
+| `hp-copy.sh` | `565732e8895ae3a24d01c70a596f3a0be78353402458f6391eb6627e310a01a9` |
+| `hp-flash8d.sh` | `03650db72833b4d64c5b16b9c09d1c233abdc13854766cad41027d4d725b8561` |
+| `stick.img` | `4d6d420126a14ba9b2fef1c951d2eafa7a870f89a2edf4faae9966954f9cc76f` |
+| `BOOTX64.EFI` (seed 4) | `718f54c91a3418794d02f6aaba78d0c3df30c49f2c0eb1ef29ae24f3ad32fcee` |
+
 ## The served folder, for the two live sessions
 
 - The release folder, copied and checked as above. The helper fetches five files from it: `hp-copy.sh`, `hp-flash8d.sh`,
