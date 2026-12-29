@@ -3,6 +3,15 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 23:10, orchestrator: **sitting 1 passed; items 27, 28 and 28b are done and merged. Ring 8d is ready for
+sitting 2.** The disk part `6a5086fda07f5c10` (864 bytes, work 18 against 133) beats, the witness agrees, and it went through both sittings in the
+real seed on the twin three times. The reviewer read its source: no way found to write a wrong sector or outside its page. **For sitting 2:**
+(1) before the owner types `take`, the orchestrator reads "Boot 4: the counts are met: 3 sweeps and N reads": **N must be at least 3681** (three
+starts of 1217 notes, the header and nine home sectors); hp-day.py itself accepts 3. Below that: stop and find out why. (2) The owner is told
+what no check covers: the closing check reads sectors 0 to 67583 and the last 33; the part's first write on the HP is live, each one read back;
+live reads are not compared. (3) Was F9 needed in sitting 1: still to be asked. **For the next ring:** the seed should fill the part's buffer before
+a shadow read (loader.asm:4922, 6129); neither driver tests PxTFD's drive fault, bit 5.
+
 **Last updated:** 29 December 2026, 23:10, builder: **Ring 8d item 28b is DONE: the grown disk part ran inside the
 real seed 4 on the twin, through both sittings of hp-day.py on a disk of the HP's size, three times, PASS each time.**
 No model call. A scratch copy, `git archive` of 5238d67 into `stage8/out/item28b/tree`, out/ folders empty; in the copy
