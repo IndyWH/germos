@@ -336,8 +336,10 @@ Read back: `sudo ufw status numbered` shows no `germos-hp` rule, and `ip -4 addr
 - **The COPY card is locked:** the helper says what to do, waits for the reader to go out and come back, and goes on by itself. The
   slider slips back to LOCK as the card goes into the reader (twice on 28 December); tape over it holds it. After three times the
   helper stops: the card may be worn out.
-- **"The HP did not answer. It is most likely off already"** (or "logged out"): nothing is wrong. On the real line the HP's last words
-  can be lost.
+- **"The HP did not answer"** after the shut-down: look at the HP. If its desktop is still there, it is shut down from its own menu.
+  After the log-out the same words mean nothing: the helper is done with the HP.
+- **The helper ends at "Shut the HP down now?"** (a closed window): nothing is missing, the stick is written. `copy` is not pasted
+  again; the HP is shut down from its own menu.
 - **The flash says the stick does not match the image:** once more. A second time: another stick.
 - **The flash stops with "the stick could not be powered off":** the stick was written and read back if the line "Read back past
   the cache: it matches the image." is above. Tell the orchestrator.
