@@ -91,6 +91,7 @@ SCRIPT_LIMIT = 10 * 60      # the opening, the closing, and the flash after its 
 LOOK_EVERY = 60             # at a restart with a script noted: the look sent again, with a new number, each minute
 LOOK_FOR = 20 * 60          # ... for 20 minutes at most
 OLD_ROUND = 3 * 3600        # an open round begun longer ago than this is not carried on without a word
+WAIT_RUNNING = 15 * 60      # the longest wait for a script that still runs (resume and wait_scripts alike)
 LOGIN_SEEN = re.compile(r"\(automatic login\)|^Ubuntu [0-9][0-9.]* .*ttyS0\s*$", re.M)
 SAME = ("It does not look like a boot stick", "With no model and no serial number", "lsblk could not read")
 OWN_WORDS = {"It does not look like a boot stick": "The HP says this stick does not look like a boot stick: what is on it "
@@ -529,7 +530,7 @@ class Helper:
     def answer(self, body=""):
         warn = [OWN_WORDS[w] for w in SAME if w in body]     # hp-flash8d.sh's show_stick warnings, said again
         self.at_question = True
-        self.say(*(warn + ["Is this the GERMOS STICK? Then type y and press Enter. Anything else stops."]), bell=True)
+        self.say(*(warn + ["Look at the lines above. Do they say: a GermOS stick? Then type y and press Enter. Anything else stops."]), bell=True)
         self.flush_keys()
         t = self.read_owner()
         self.at_question = False
@@ -685,7 +686,12 @@ class Helper:
             except Stop:
                 self.log("note", "no answer on the line, and no script noted as running: back to the login")
                 return "login"
+        began = time.monotonic()
         while rc == 0:
+            if time.monotonic() - began >= WAIT_RUNNING:
+                raise Stop("a script still runs on the HP after 15 minutes",
+                           ["A script still runs on the HP and does not end. Restart the HP, then start this helper "
+                            "again here."])
             self.say("A script still runs on the HP. Waiting for its end; nothing else is sent meanwhile.")
             for l in out.split("\n"):
                 if l.strip():
@@ -718,7 +724,7 @@ class Helper:
             for l in out.split("\n"):
                 if l.strip():
                     self.log("note", "still runs: " + l)
-            if time.monotonic() - began >= 15 * 60:
+            if time.monotonic() - began >= WAIT_RUNNING:
                 raise Stop("a script still runs on the HP after 15 minutes",
                            ["A script still runs on the HP and does not end. Restart the HP, then start this helper "
                             "again here."])
@@ -883,6 +889,8 @@ class Helper:
         st = self.state
         tag = what + "-" + secrets.token_hex(4)
         st["running"] = dict({"what": what, "tag": tag}, **kw)
+        if what == "closing":
+            st.pop("passed", None)      # only this closing's own PASSED line puts it back
         self.save()
         limit = 15 * 60 if what == "flash" else SCRIPT_LIMIT     # the flash: then SCRIPT_LIMIT from its y
         rc, out = self.run(what, limit, stream=True, ask=(what == "flash"), folder=st["folder"], tag=tag, **kw)
@@ -986,7 +994,7 @@ class Helper:
         if not DISK.fullmatch(name):
             raise Stop("the new stick's name on the HP is not a USB disk's name")
         self.stick = name
-        self.say("Writing the GERMOS STICK. The HP's words follow.")
+        self.say("Looking at the stick. The HP's words follow.")
 
     def stick_out(self):
         # The script powered the stick off, so the HP no longer shows it: its going cannot be seen from here.
@@ -1015,10 +1023,10 @@ class Helper:
             deadline = time.monotonic() + 20
             while not end.search(clean(self.inbuf)):
                 if time.monotonic() > deadline:
-                    return self.line_gone("The HP did not answer. It has most likely logged out already.")
+                    return self.line_gone("The HP did not answer. That is all right: the helper is done with it.")
                 self.inbuf += self.line.read(0.5)
         except LineLost:
-            return self.line_gone("The HP did not answer. It has most likely logged out already.")
+            return self.line_gone("The HP did not answer. That is all right: the helper is done with it.")
         self.inflight = None
         self.state["line"] = "free"
         self.save()
@@ -1032,8 +1040,9 @@ class Helper:
                 try:
                     rc, _ = self.run("poweroff", 30, silent=True)
                 except (Silent, LineLost):
-                    return self.line_gone("The HP did not answer. It is most likely off already. When it asks, take "
-                                          "the LIVE USB STICK out. Then press Enter on the HP.")
+                    return self.line_gone("The HP did not answer. Look at the HP. If it asks for it, take the LIVE "
+                                          "USB STICK out and press Enter there. If its desktop is still there, shut "
+                                          "it down from its own menu.")
                 if rc != 0:
                     raise Stop("the HP refused to shut down", ["Shut the HP down from its own menu. Then tell Claude."])
                 self.state["line"] = "free"
@@ -1109,7 +1118,8 @@ class Helper:
             rd = new(stick=(w == "stick"))
         elif not rd:
             rd = new()
-        elif rd["opened"] and self.age(rd.get("begun")) > OLD_ROUND:
+        elif rd["flash"] or (rd["opened"] and self.age(rd.get("begun")) > OLD_ROUND):
+            # an old round, or one with everything ticked but not closed: never carried on, or ended, without a word
             w = self.ask_word("An earlier run from %s was not finished. Ask Claude which word to type here: new or on."
                               % self.when(rd.get("begun")), ("new", "on"))
             self.log("note", "an open round begun %s: %s" % (rd.get("begun"), w))
@@ -1172,9 +1182,15 @@ class Helper:
                 self.say("The COPY card is locked.", "Take the whole reader out.",
                          "Push the card's small slider away from the word LOCK, all the way.",
                          "A piece of tape over the slider keeps it there.", "Then put the reader back in.", bell=True)
+                # The reader is out when its disk is gone from the HP's list: a card taken out alone leaves the
+                # reader's slot there, with size 0. A look every 1.5 s, and each minute a word with the bell.
+                last = time.monotonic()
                 while any(e.get("LABEL") == LABEL or e.get("NAME") == self.card_disk for e in self.blocks()):
-                    self.wait(3)
-                self.say("The reader is out. Put it back in.")
+                    if time.monotonic() - last >= 60:
+                        self.say("The reader is still in. Take the whole reader out.", bell=True)
+                        last = time.monotonic()
+                    self.wait(1.5)
+                self.say("The reader is out. Move the slider. Then put the reader back in.")
                 self.card_in(asked=True)
 
     def main(self):

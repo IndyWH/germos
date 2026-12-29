@@ -3,6 +3,18 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 00:58, builder: **Ring 8d item 25c is DONE: `stage8/hp-helper.py` after the review of 25b,
+side paths only.**
+1. A closing takes the old `passed` out when it starts; only its own PASSED puts it back.
+2. `before` asks new or on also when an open round's flash is true.
+3. The locked card's reader wait looks every 1.5 s, and each minute rings with "The reader is still in. Take the whole reader
+   out." (a reader's empty slot of size 0 kept it still).
+4–7. The words of the slider, of looking at the stick, of the question, and of no answer to the shut-down or log-out.
+8. `resume`'s wait for a running script ends after 15 minutes like `wait_scripts`.
+
+Probe run 9: 79 checks, 0 failed, each of the four faults shown at 907bd12. Gates: checkhp8d.py 134/0; `8d gate: PASS (tests
+1)`; build `718f54c9…fcee` before and after. Everything in `stage8/out/probe8d/item25a/` (README, "Item 25c").
+
 **Last updated:** 29 December 2026, 00:45, builder: **Ring 8d item 26, first half, is DONE: seed 4's line, the release folder,
 the two sums files.** The gate (test 4 again) is the second run, after the orchestrator copies the three frozen files.
 - **Seed 4**, by SEED.md's recipe (`parts.rebuild`: `git archive bc1578f` into an emptied `stage8/out/seed/4/`, that tree's
