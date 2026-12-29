@@ -3,6 +3,15 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 04:15, builder: **Ring 8d item 26, second half, is DONE: the whole gate is green on
+d04df6b with seed 4's line in.** The release folder held six files, with four OK, before. Tree clean, no draft, ports free.
+`./stage8/test-8d.sh 1 2 3`: `8d gate: PASS (tests 1 2 3)` (30 s, 576 s, 2,130 s). Then, nothing run between,
+`./stage8/test-8d.sh 4`: `8d gate: PASS (tests 4)` (8,246 s; the witness agreed on disk-fast and caught all three
+planted parts; `8c gate: PASS (tests 1 2 3 4)` inside). After: the release folder byte for byte unchanged (every file's
+sum, before and after), stage8/seed-record.md and stage8/witness-record.md unchanged, build `718f54c9…fcee`.
+Everything is in `stage8/out/probe8d/item26/` (README, "Second half"; both logs; SHA256SUMS). **Next:** items 27 and 28
+make real model calls and wait for the owner's word.
+
 **Last updated:** 29 December 2026, 00:58, builder: **Ring 8d item 25c is DONE: `stage8/hp-helper.py` after the review of 25b,
 side paths only.**
 1. A closing takes the old `passed` out when it starts; only its own PASSED puts it back.
