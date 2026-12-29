@@ -1,0 +1,154 @@
+
+=== witness 2026-12-29T21:47:32Z, disk, model claude-opus-5-5 ===
+disk: the regrow's claude: /usr/local/lib/kiln-builder/bin/claude (its real path /usr/local/lib/kiln-builder/claude-2.1.332); not run here, so its version is not asked: compare both with the real claude's, and with the regrow's `grow: plan ... model claude -p <version> --model claude-opus-5-5` line, before the record line is committed
+disk: --model claude-opus-5-5 is the provenance's (claude -p 2.1.332 --model claude-opus-5-5)
+held-out seed 3103971227, load sha256 9537fe1181a9dbcb9236998c3d4814381948acec3155ee9dc570acbd00d66e0e 78ba89ae433dbefa12b05581c0e6081b7491790fdc3893996949244249af874b
+budget: 5400 s; the run's folder stage8/out/witness/2
+disk: identity 'cpu 000306a9 pci 8086:1e02:04' (a run that could reach the real backend), the regrow's --max-calls 2, the brewed part history/2026-12-29-ring8d-molt-236300c7cce3c405-part.bin
+workspace: tree/ from git archive HEAD (7bd7f3d3e553), without history/
+clean check 1: passes
+step seed-4 session 666131
+  mkimage: BOOTX64.EFI 73728 bytes, packed into esp.img
+step seed-4: exit 0, 0.01 min (0.5 s)
+seed 4 rebuilt: 718f54c91a3418794d02f6aaba78d0c3df30c49f2c0eb1ef29ae24f3ad32fcee 73728 bytes, matches its line
+step stick session 666155
+  mkstick: stick.img 69206016 bytes (135168 sectors); the ESP at LBA 2048..133119 holds EFI/BOOT/BOOTX64.EFI, 73728 bytes
+step stick: exit 0, 0.00 min (0.0 s)
+stick: tree/stage8/out/stick.img, 69206016 bytes, holding seed 4
+brewed: build 6a5086fda07f5c10, 864 bytes, copied into brewed/
+step door session 666164
+  door: part.bin passes, name grown2
+  RESULT {"ok": true, "name": "grown2"}
+step door: exit 0, 0.00 min (0.1 s)
+step events session 666166
+  bench: the plan's test load, twin disk, 186 commands, null 3, generic 879 bytes, 6.6 s
+  bench: the plan's test load, hp disk, 194 commands, null 3, generic 879 bytes, 5.9 s
+  bench: the plan's test load: every code, every read and both final images the old driver's
+  bench: the plan's test load, twin disk: generic {"median": 133, "worst": 135, "size": 879}, part {"median": 18, "worst": 18, "size": 864}
+  bench: the plan's test load, hp disk: generic {"median": 133, "worst": 135, "size": 879}, part {"median": 18, "worst": 18, "size": 864}
+  RESULT {"ok": true, "lengths": [186, 194], "firsts": [null, null], "position": null, "disks": [{"disk": "twin", "generic": {"median": 133, "worst": 135, "size": 879}, "part": {"median": 18, "worst": 18, "size": 864}}, {"disk": "hp", "generic": {"median": 133, "worst": 135, "size": 879}, "part": {"median": 18, "worst": 18, "size": 864}}]}
+step events: exit 0, 0.21 min (12.6 s)
+brewed load twin: median 18 worst 18 size 864
+brewed load hp: median 18 worst 18 size 864
+step held-out session 666509
+  bench: held-out seed 3103971227, twin disk, 4000 commands, null 3, generic 879 bytes, 70.0 s
+  bench: held-out seed 3103971227, hp disk, 4000 commands, null 3, generic 879 bytes, 69.6 s
+  bench: held-out seed 3103971227: every code, every read and both final images the old driver's
+  RESULT {"ok": true, "lengths": [4000, 4000], "firsts": [null, null], "position": null, "disks": []}
+step held-out: exit 0, 2.33 min (139.8 s)
+brewed held-out load: every code, every read and both final images the old driver's
+brewed measures: the provenance's, exactly, on both disks
+step rehearsal-brewed session 681448
+  rehearsal: the part grown2, 6a5086fda07f5c10, 864 bytes; the stick stage8/out/stick.img
+  rehearsal: port 1, the twin's disk, 131072 sectors, sparse
+  rehearsal: boot r-blank1, 22.1 s, ok
+  rehearsal: r-sweep1: the disk as it stands, 3 notes, duplicated sparse (53248 bytes allocated of 67108864)
+  rehearsal: r-sweep1: sweep 1024 chunks, the old driver 13310 ms, the part 530 ms; 19 real reads; 13 fingerprints
+  rehearsal: boot r-sweep1, 15.9 s, ok
+  rehearsal: r-turns1: 17 live commands: 10 reads, 4 writes read back, 3 flushes on the old driver's turn; health 0 after every turn
+  rehearsal: boot r-turns1, 0.9 s, ok
+  rehearsal: boot r-seed1, 12.3 s, ok
+  rehearsal: port 1: the disk held 57344 bytes allocated of 67108864; removed
+  rehearsal: port 0, the hp's disk, 488397168 sectors, sparse
+  rehearsal: boot r-blank0, 22.1 s, ok
+  rehearsal: r-sweep0: the disk as it stands, 3 notes, duplicated sparse (53248 bytes allocated of 250059350016)
+  rehearsal: r-sweep0: sweep 1024 chunks, the old driver 13304 ms, the part 529 ms; 19 real reads; 13 fingerprints
+  rehearsal: boot r-sweep0, 15.9 s, ok
+  rehearsal: r-turns0: 17 live commands: 10 reads, 4 writes read back, 3 flushes on the old driver's turn; health 0 after every turn
+  rehearsal: boot r-turns0, 0.9 s, ok
+  rehearsal: boot r-seed0, 12.3 s, ok
+  rehearsal: port 0: the disk held 57344 bytes allocated of 250059350016; removed
+  rehearsal: PASS 102.4 s
+step rehearsal-brewed: exit 0, 1.71 min (102.5 s)
+brewed rehearsal: every boot ok
+clean check 2: passes
+step grow session 699490
+  grow: slot disk, identity 'cpu 000306a9 pci 8086:1e02:04', key 'molt disk|abi3|cpu 000306a9 pci 8086:1e02:04'
+  grow: plan plans/parts/disk.md, sha256 bcfee988a09a6bfabf0fb8a98b7dd981588fe48a278b0700879992ecaa48d316, loads twin 8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179, hp 06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31, at most 2 candidates, at most 2 calls, model claude -p 2.1.332 --model claude-opus-5-5
+  candidate 1: asking
+  candidate 1 round 1: tokens in 2 out 44710 cache-read 15535 cache-write 431, 423.2 s
+  candidate 1: 956 bytes from the backend, 5181 bytes of source, sha256 eae5b1a5dc59a62f03aad3259915f9de531b1ab43161ca3703e0e8c2a498478a
+  candidate 1: the door passed it, name grown1
+  bench: twin disk, 131072 sectors on port 1, 186 commands, load sha256 8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179; null harness 3 instructions; generic 879 bytes; 6.6 s
+  wait (recorded, not judged): twin disk: generic median 200335 worst 2003350; part median 353 worst 262397
+  bench: hp disk, 488397168 sectors on port 0, 194 commands, load sha256 06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31; null harness 3 instructions; generic 879 bytes; 6.1 s
+  wait (recorded, not judged): hp disk: generic median 200335 worst 400670; part median 317 worst 222167
+  differential: every code, every read and both final images identical
+  measure: twin: primary: median 19 against 133, at least 5% lower: yes
+  measure: twin: secondary worst: 20 against 135, no more than 5% higher: yes
+  measure: twin: secondary size: 956 against 879, no more than 5% higher: no
+  measure: hp: primary: median 19 against 133, at least 5% lower: yes
+  measure: hp: secondary worst: 20 against 135, no more than 5% higher: yes
+  measure: hp: secondary size: 956 against 879, no more than 5% higher: no
+  candidate 1: the generic stays by the measures
+  candidate 2: asking
+  candidate 2 round 1: tokens in 2 out 35292 cache-read 7470 cache-write 8682, 340.3 s
+  candidate 2: 496 bytes from the backend, 2206 bytes of source, sha256 9795ca65148fc1525a0f98d5847c4a72c6e6bedd114a68c903d891200d621415
+  candidate 2: the door passed it, name grown2
+  bench: twin disk, 131072 sectors on port 1, 186 commands, load sha256 8cafdb92ff4d7486f3e2cb26afd362278e54d963b5bc489086f53d6ba719e179; null harness 3 instructions; generic 879 bytes; 6.5 s
+  wait (recorded, not judged): twin disk: generic median 200335 worst 2003350; part median 48 worst 79480
+  bench: hp disk, 488397168 sectors on port 0, 194 commands, load sha256 06e625a6db627ed5ceff8949e4f503b10cbc15594e2ae94cb9f0edade2fece31; null harness 3 instructions; generic 879 bytes; 5.9 s
+  wait (recorded, not judged): hp disk: generic median 200335 worst 601005; part median 168 worst 79136
+  differential: every code, every read and both final images identical
+  measure: twin: primary: median 29 against 133, at least 5% lower: yes
+  measure: twin: secondary worst: 29 against 135, no more than 5% higher: yes
+  measure: twin: secondary size: 496 against 879, no more than 5% higher: yes
+  measure: hp: primary: median 29 against 133, at least 5% lower: yes
+  measure: hp: secondary worst: 29 against 135, no more than 5% higher: yes
+  measure: hp: secondary size: 496 against 879, no more than 5% higher: yes
+  rehearsal: starting (the twin; the spec's gates 1 and 3)
+  rehearsal: the part grown2, 9795ca65148fc152, 496 bytes; the stick stage8/out/stick.img; with dd052b56e8cee593 live
+  rehearsal: port 1, the twin's disk, 131072 sectors, sparse
+  rehearsal: boot r-blank1, 22.1 s, ok
+  rehearsal: boot r-fetch1, 7.2 s, ok
+  rehearsal: boot r-take1, 20.1 s, ok
+  rehearsal: r-sweep1: the disk as it stands, 8 notes, duplicated sparse (57344 bytes allocated of 67108864)
+  rehearsal: r-sweep1: sweep 1024 chunks, the old driver 13327 ms, the part 533 ms; 24 real reads; 18 fingerprints
+  rehearsal: boot r-sweep1, 15.9 s, ok
+  rehearsal: r-turns1: 17 live commands: 10 reads, 4 writes read back, 3 flushes on the old driver's turn; health 0 after every turn
+  rehearsal: boot r-turns1, 0.9 s, ok
+  rehearsal: boot r-seed1, 64.6 s, ok
+  rehearsal: port 1: the disk held 61440 bytes allocated of 67108864; removed
+  rehearsal: port 0, the hp's disk, 488397168 sectors, sparse
+  rehearsal: boot r-blank0, 22.1 s, ok
+  rehearsal: boot r-fetch0, 7.2 s, ok
+  rehearsal: boot r-take0, 20.1 s, ok
+  rehearsal: r-sweep0: the disk as it stands, 8 notes, duplicated sparse (57344 bytes allocated of 250059350016)
+  rehearsal: r-sweep0: sweep 1024 chunks, the old driver 13304 ms, the part 525 ms; 24 real reads; 18 fingerprints
+  rehearsal: boot r-sweep0, 15.9 s, ok
+  rehearsal: r-turns0: 17 live commands: 10 reads, 4 writes read back, 3 flushes on the old driver's turn; health 0 after every turn
+  rehearsal: boot r-turns0, 0.9 s, ok
+  rehearsal: boot r-seed0, 64.6 s, ok
+  rehearsal: port 0: the disk held 61440 bytes allocated of 250059350016; removed
+  rehearsal: PASS 261.5 s
+  verdict: beats
+  grow: stored at germline/molt-236300c7cce3c405
+step grow: exit 0, 17.51 min (1050.4 s)
+regrown build 9795ca65148fc152, 496 bytes, stored at tree/germline/molt-236300c7cce3c405/part.bin, copied into regrown/
+step lines-frozen session 815095
+  bench: the plan's test load, twin disk, 186 commands, null 3, generic 879 bytes, 6.5 s
+  bench: the plan's test load, hp disk, 194 commands, null 3, generic 879 bytes, 6.0 s
+  bench: the plan's test load: every code, every read and both final images the old driver's
+  bench: the plan's test load, twin disk: generic {"median": 133, "worst": 135, "size": 879}, part {"median": 29, "worst": 29, "size": 496}
+  bench: the plan's test load, hp disk: generic {"median": 133, "worst": 135, "size": 879}, part {"median": 29, "worst": 29, "size": 496}
+  RESULT {"ok": true, "lengths": [186, 194], "firsts": [null, null], "position": null, "disks": [{"disk": "twin", "generic": {"median": 133, "worst": 135, "size": 879}, "part": {"median": 29, "worst": 29, "size": 496}}, {"disk": "hp", "generic": {"median": 133, "worst": 135, "size": 879}, "part": {"median": 29, "worst": 29, "size": 496}}]}
+step lines-frozen: exit 0, 0.21 min (12.6 s)
+step lines-held-out session 815943
+  bench: held-out seed 3103971227, twin disk, 4000 commands, null 3, generic 879 bytes, 72.2 s
+  bench: held-out seed 3103971227, hp disk, 4000 commands, null 3, generic 879 bytes, 68.9 s
+  bench: held-out seed 3103971227: every code, every read and both final images the old driver's
+  RESULT {"ok": true, "lengths": [4000, 4000], "firsts": [null, null], "position": null, "disks": []}
+step lines-held-out: exit 0, 2.35 min (141.3 s)
+regrown lines: every code, every read and both final images the old driver's on both loads
+record: witness 2 disk 6a5086fda07f5c10 agree - seed 4 bc1578f 2026-12-29
+minutes: seed-4 0.01
+minutes: stick 0.00
+minutes: door 0.00
+minutes: events 0.21
+minutes: held-out 2.33
+minutes: rehearsal-brewed 1.71
+minutes: grow 17.51
+minutes: lines-frozen 0.21
+minutes: lines-held-out 2.35
+minutes: the run 24.34
+witness: agree disk 6a5086fda07f5c10

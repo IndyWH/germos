@@ -3,6 +3,20 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 29 December 2026, 22:20, builder: **Ring 8d item 28 is DONE: the real witness ended `witness: agree
+disk 6a5086fda07f5c10`, exit 0.** Run once, on 7bd7f3d, after every check before it passed (tree clean, no draft, ports
+free, `sha256sum -c stage8/HP-8d-mlrig.sha256` all OK, claude 2.1.332 at `/usr/local/lib/kiln-builder/bin/claude`, real
+path `claude-2.1.332`, the refusals by hand `REFUSALS PASSED`). Command: `timeout 7200 env -u CLAUDECODE
+CLAUDE_CODE_EFFORT_LEVEL=high PATH=$PWD/stage8/out/toolchain/nasm-3.02/bin:$PATH python3 broker/witness.py disk --model
+claude-opus-5-5 --max-calls 2`. The record's new line: `witness 2 disk 6a5086fda07f5c10 agree - seed 4 bc1578f
+2026-12-29`. Held-out seed 3103971227. Minutes: seed-4 0.01, stick 0.00, door 0.00, events 0.21, held-out 2.33,
+rehearsal-brewed 1.71, grow 17.51, lines-frozen 0.21, lines-held-out 2.35; the run 24.34. Calls: 1, out 44,710 tokens
+(in 2, cache-read 15,535, cache-write 431), 423.2 s, 956 bytes, the generic stays (size 956 vs 879); 2, out 35,292 (in 2,
+cache-read 7,470, cache-write 8,682), 340.3 s, 496 bytes `9795ca65…1415`, beats (median 29 vs 133, worst 29, size 496),
+rehearsal 12 boots ok. The regrown part matched the old driver on both loads. The day's calls: 4 of 4. Which model answered
+is not in the output. The log is `history/2026-12-29-ring8d-witness.log` (this run's part of witness.log); everything in
+`stage8/out/item28/` (README). **Next:** item 29, the HP day, with the owner.
+
 **Last updated:** 29 December 2026, 21:30, builder: **Ring 8d item 27 is DONE: the real grow ended `beats`.** Run once,
 on 113b5f9, after every check before a call passed (tree clean, no draft, ports free, `8d gate: PASS (tests 1)` on the
 filled plan, build `718f54c9…fcee`, four no-call refusals, claude 2.1.332 at `/usr/local/lib/kiln-builder/bin/claude`,

@@ -13,6 +13,7 @@ comes from the ring's real witness run (item 16).
 
 ```
 witness 1 i8042 dd052b56e8cee593 agree - seed 3 a6f78c3 2026-11-30
+witness 2 disk 6a5086fda07f5c10 agree - seed 4 bc1578f 2026-12-29
 ```
 
 ## What witness 1 cost (commentary, not parsed)
