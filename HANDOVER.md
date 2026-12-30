@@ -9,7 +9,7 @@ real seed on the twin three times. The reviewer read its source: no way found to
 (1) before the owner types `take`, the orchestrator reads "Boot 4: the counts are met: 3 sweeps and N reads": **N must be at least 3681** (three
 starts of 1217 notes, the header and nine home sectors); hp-day.py itself accepts 3. Below that: stop and find out why. (2) The owner is told
 what no check covers: the closing check reads sectors 0 to 67583 and the last 33; the part's first write on the HP is live, each one read back;
-live reads are not compared. (3) Was F9 needed in sitting 1: still to be asked. **For the next ring:** the seed should fill the part's buffer before
+live reads are not compared. (3) F9 was not needed in sitting 1: the HP starts from USB first, then its own disk, so sitting 2's restarts run by themselves. **For the next ring:** the seed should fill the part's buffer before
 a shadow read (loader.asm:4922, 6129); neither driver tests PxTFD's drive fault, bit 5.
 
 **Last updated:** 29 December 2026, 23:10, builder: **Ring 8d item 28b is DONE: the grown disk part ran inside the
