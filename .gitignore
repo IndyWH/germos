@@ -72,3 +72,7 @@ germline/
 
 # Ring 9a: the boot disk tool's scratch and images
 stage9/out/
+
+# Ring 9b item 2: the hands gate's two fixtures, committed and frozen with it
+!stage9/fixtures/standin9b.bin
+!stage9/fixtures/tworows.bin

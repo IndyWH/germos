@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, builder: **Ring 9b item 2 is DONE, the hands gate, red; stopped for the freeze.** Rulings 33 and 35 to 42 are in HANDS.md (717
+lines), hands.py (a `reread` check, the held handoff) and the plan; owner "they". `hands.py: PASS (71 examples)`, `mutants9b: PASS (8 checks)`. New: `stage9/checkhands.py`,
+`stage9/test-9b.sh` (part `hands`; part `seed` runs checkseed.py once it exists), fixtures `standin9b` (the handoff stand-in) and `tworows` (ruling 37 b). Offline: 83 checks
+green. On seed 4 (`--efi stage8/out/release-8d/BOOTX64.EFI`): `9b gate: FAIL` (53 of 153), 14 boots, 8 side by side, 116 s; red for the right reason (`order: ?` to every hand
+line, a hang on 58 and 487 by `germos molt undo`); green: PARTS.md's lines, molt emptying 57, no refused notes. **Next:** the reviewer on
+`stage9/out/freeze-9b-hands.md`; the orchestrator applies it; then item 3.
+
 **Last updated:** 1 January 2027, builder: **Ring 9b item 1b is DONE: rulings 19 to 31 are in `stage9/HANDS.md` (700 lines), `stage9/hands.py` and
 `stage9/plan-9b.md` (215 lines).** No assembly, no model call, no QEMU, no frozen or stage8 file changed. `hands.py: PASS (69 examples read from HANDS.md)`;
 `stage9/out/mutants9b.py`: `mutants9b: PASS`: a copy whose chooser skips any one of seven checks FAILs, as does one with a digit changed. **Against the

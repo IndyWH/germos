@@ -85,8 +85,8 @@ control, so bytes that come while GermOS is busy elsewhere for longer than the 1
 ### 3.1 GermOS
 
 1. At the top of each main-loop turn and part-loop turn it reads the bytes waiting, as PARTS.md says, but **at most 1,056
-   bytes of COM1 in one turn** (the longest hand line and its CR LF), the linger's (4) included. A line that has not ended
-   stays where it is, to be continued at a later turn: there is no time limit on a line.
+   bytes of COM1 in one turn** (the longest hand line and its CR LF); the linger's line (4) is counted apart, with its own
+   1,056. A line that has not ended stays where it is, to be continued at a later turn: there is no time limit on a line.
 2. Once the line so far begins with a prefix of section 2.2, GermOS goes on reading in the same turn until the line's end or
    the turn's 1,056th byte, waiting at most 20 ms for each next byte. If 20 ms pass with no byte, the turn goes on and the
    line stays unfinished.
@@ -98,6 +98,8 @@ control, so bytes that come while GermOS is busy elsewhere for longer than the 1
    turn, before any byte is read. At most one hand line is answered in a turn.
 5. While a `look` answer is being sent, over several turns, GermOS does not read COM1.
 6. No linger follows an answer to a line of PARTS.md's.
+7. No app step runs while GermOS waits for a hand line's next byte (2) or lingers (4): a line whose bytes come within 20 ms
+   of each other, sent within 100 ms of an answer's last line, is read whole while a running app waits.
 
 ### 3.2 The hands
 
@@ -105,15 +107,17 @@ control, so bytes that come while GermOS is busy elsewhere for longer than the 1
 2. Send the next line within 50 ms of the last byte of the previous answer when there is one. A line sent later may meet a long
    turn and lose bytes; it is then answered `hand: ?` or `order: ?`, or not at all until rule 3. After `hand: ?` or `order: ?`
    send the same line again at once; after the third in a row, report that the line is damaged.
-3. If no answer has begun 3 s after a line was sent, send one LF, and one more every 3 s. If 90 s pass from the line with no
-   answer, report that GermOS did not answer. (A turn may be long: a grow waits up to 60 s for the broker.)
+3. If no answer has begun 3 s after a line was sent, send one LF, and one more every 3 s. With no answer, report that GermOS
+   did not answer only after 150 s when the last thing seen was a question, 600 s when it was a grow (the seed waits so
+   long for the broker), and otherwise after 90 s.
 4. A `look` answer is whole at `look: end`. If 90 s pass with no new line of it, report the look as lost.
 5. An answer line whose check sum is wrong counts as `hand: ?` for rule 2. A `keys`, `point` or `click` is sent again with
    the same `NN`, so it is never acted on twice (section 4, step 2).
 6. **An answer counts only when it fits the line sent:** its marker and word are ones section 5 gives that order (a refusal of
    section 4 fits any), and its number is the line's: `NN` for `keys`, `point` and `click`, `IIII` for `put`. Any other
-   answer counts as `hand: ?` for rule 2, but `seed try` and `seed keep` are never sent twice: with no answer that fits, `facts`
-   decides (9.3). A `seed end` sent again gets its first answer again (5.4).
+   answer counts as `hand: ?` for rule 2, but `seed try` and `seed keep` are sent again only once, and only after a sealed
+   `hand: ?` (nothing was done): with no answer that fits, `facts` decides (9.3). A `seed end` sent again gets its first answer
+   again (5.4).
 
 ### 3.3 What things take
 
@@ -172,7 +176,8 @@ with `TT` the keys taken, two digits, and `WHY`:
 
 No refusal of its own. At the order GermOS copies the screen's cells: each cell's byte from the first of the four surfaces (the
 strip, the choices row, the conversation, the app panel) whose region holds it, as `cell_repaint` paints it, without the block
-cursor and without the arrow. The answer is sent from that copy, one line a main-loop turn:
+cursor and without the arrow. The copy is made in one go, between two steps of a running app, so what one step draws is in it
+whole or not at all. The answer is sent from that copy, never from the screen again, one line a main-loop turn:
 
     look: screen CCC RRR cursor CUR pointer PTR focus FOCUS app APP
     look: row 000 TEXT
@@ -255,8 +260,10 @@ A boot keeps one **upload** at most: a place, a length, a SHA-256 and whether it
   as `germos restart` flushes; only then answers `seed: kept P SSSSSSSS` with the new seq.
 
 **The five minutes.** On a boot whose handoff says try, if no `seed: kept` has been answered 300,000 ms after the ready line,
-then at the first main-loop turn after that with no sitting running and no restart pending, GermOS prints `seed: not kept`
-(sealed) and takes `germos restart`'s road from its step 1, without its refusals. The chooser then finds `trying` (8.2).
+then at the first main-loop turn after that with no sitting running, no restart pending, the prompt line not the owner's
+(6.1) and no human byte in the last 5,000 ms, GermOS prints `seed: not kept` (sealed) and takes `germos restart`'s road from
+its step 1, without its refusals; it waits for the owner as long as that takes. The chooser then finds `trying` (8.2), and
+the next start goes back.
 
 ### 5.5 Seed 6: `germos point NN CCC RRR` and `germos click NN`
 
@@ -392,7 +399,8 @@ partition's first LBA; total sectors (offset 32, 32 bits) its length.
 
 A copy is **valid** when its mark, version, zeros and CRC are right, seq is not 0, good and state are in range, and: state
 `settled` has the try fields all zero; states `try`, `trying` and `failed` have a try place 1 to 3 that is not the good place
-and a try length from 1 to 1,048,064. **A copy that cannot be read is not valid**, whatever it holds. **The newest** is the
+and a try length from 1 to 1,048,064. **A copy that cannot be read is not valid**, whatever it holds; a read that returns an
+error is made once more before the copy is called so. **The newest** is the
 valid copy with the greater seq; with equal seq, copy 0.
 **Writing the record**: the new record has seq one more than the newest's, and goes to the copy that is not the newest (copy 0
 when neither is valid), then is read back. So a write that stops half way leaves the copy before it the newest.
@@ -435,7 +443,9 @@ fails halts the seed with the old driver's named `ERR:` line, as every disk fail
 The record is usable when the handoff is valid (8.7), partition sector 0 passes 7.1's check against the handoff's first LBA and
 length, and one copy is valid. The seed reads it afresh for every `facts` and `seed` order, through `disk_gate`, which returns
 only on success (a failed read is 7.5's halt), so unreadable copies are the chooser's alone (8.2). If both were unreadable and the
-chooser zeroed them, the record is gone: the file starts, every `seed` order is `seed: none`, until a visit's image.
+chooser zeroed them, the record is gone: the file starts, every `seed` order is `seed: none`, until a visit's image. A held
+chooser's handoff names no partition (8.7): it stays valid, 7.1's check fails against a first LBA and length of 0, so the
+record is not usable and no copy is ever read through `disk_gate`.
 
 ## 8. The chooser
 
@@ -450,10 +460,10 @@ partition's first LBA and length.
 ### 8.2 Its rules
 
 1. Set COM1 up; find the partition; check partition sector 0 (7.1), a read that fails included. Any failure: **own**.
-2. Read both record copies. For each copy whose ReadBlocks returned an error (not valid, 7.2), write 512 zero bytes over it
-   and read it back, before anything is started. If that write or read returns an error, or the sector does not read back as
-   zeros, the chooser is **held**: it goes on by the other copy, writes nothing more, and makes no try. No valid copy: start
-   **the file**, why `record`.
+2. Read both record copies. For each copy whose ReadBlocks returned an error twice, the second read made at once (not valid,
+   7.2), write 512 zero bytes over it and read it back, before anything is started. If that write or read returns an error, or
+   the sector does not read back as zeros, the chooser is **held**: it goes on by the other copy, writes nothing more, makes
+   no try, and its handoff names no partition (8.7). No valid copy: start **the file**, why `record`.
 3. The newest is `settled` or `failed`: **good**, why `good`.
 4. `trying`: clear the watchdog's evidence and halt it (8.5); **fail**; **good**, why `trying`.
 5. `try`: if the try place is not whole, or whole with a length or SHA-256 that is not the record's (another seed than the
@@ -483,6 +493,10 @@ and goes on as for a refused load (a try: rule 7; a place: **good**'s; the file:
 `WHAT`: `file`, `a`, `b`, `c` or `none`. `TRY`: `yes` or `no`. `SEQ`: the newest valid record's seq after the chooser's own
 writes, 8 digits; `-` with no valid copy, or when rule 1 failed and no copy was read. `WHY`, exactly one: `good`, `record`,
 `check`, `try`, `tryfail`, `note`, `load`, `trying`, `own`, the last reason that decided. Then CR LF. No check sum.
+
+A test build (`-D SHOW_FLUSH`) also prints `chooser: flush S` and CR LF right after rule 6's FlushBlocks, `S` its EFI_STATUS in
+16 lowercase hex digits: the twin's firmware may answer without sending a flush to the disk, so the gate proves the call by this
+line. The chooser the visit uses never prints it.
 
 ### 8.4 Every write of an update, and the next start after a stop there
 
@@ -541,8 +555,8 @@ EfiRuntimeServicesData, outside 8.6's range), which holds 64 bytes, little-endia
 | 0 | 8 | `GERMHAND` |
 | 8 | 4 | version: 1 |
 | 12 | 4 | size: 64 |
-| 16 | 8 | the partition's first LBA |
-| 24 | 8 | the partition's length in sectors |
+| 16 | 8 | the partition's first LBA; 0 from a held chooser (8.2) |
+| 24 | 8 | the partition's length in sectors; 0 from a held chooser |
 | 32 | 4 | started: 0 the file, 1 `a`, 2 `b`, 3 `c` |
 | 36 | 4 | try: 1 yes, 0 no |
 | 40 | 4 | the line's seq, or 0 |
@@ -593,7 +607,7 @@ After `seed try`, answered or not (3.2, rule 6):
 5. `seed keep` with `facts`' seq. With no answer that fits, `facts` decides: `state settled` with `good` the try's place is kept.
 
 A step answered `hand: busy` is sent again until 280 s after the ready line; past that, or at any step that fails otherwise, no
-keep: at 300 s GermOS restarts by itself and the chooser goes back (5.4).
+keep: from 300 s GermOS restarts by itself once the owner's line and keys allow, and the chooser goes back (5.4).
 
 ## 10. Worked examples
 
@@ -609,8 +623,9 @@ Computed by `stage9/hands.py` and checked by its self-test, which reads this blo
 - `handoff`: first LBA, length, started, try, seq, why, the 8 bytes of SHA-256 in hex, all 64 bytes in hex. `guid`: the text,
   the 16 bytes as they lie in memory. `beginplace`: the record's good, the place started from, the place `seed begin` takes.
 - `chooser`: a disk and its firmware, then the chooser's line, every partition sector it tried to write, in order, and whether
-  it cleared the watchdog's evidence. The words: `r0=` and `r1=` a record copy as seq:good:state[:try place], `-` for zeros,
-  after the seq an `x` for a copy whose CRC is spoilt and a `?` for one that cannot be read; `place=p` a whole seed in place p
+  it cleared the watchdog's evidence, and `held: no partition` for a held chooser's handoff. The words: `r0=` and `r1=` a record
+  copy as seq:good:state[:try place], `-` for zeros, after the seq an `x` for a copy whose CRC is spoilt, a `?` for one that
+  cannot be read, and a `!` for one whose first read fails and whose second returns it; `place=p` a whole seed in place p
   (the try's seed when the record names one: the 21 bytes `the seed in its place`), `place=p:other` a whole place holding another
   seed (`another seed`); `read=p` the first seed sector of place p cannot be read; `refuse=p` the firmware refuses p's load;
   `note=lost` the `trying` write says success and does not land; `zero=fails` the zeroing of an unreadable copy fails;
@@ -656,6 +671,7 @@ record | 2 | file | try | a | 73728 | 2446dc6037689ae4a3d976e39ae1b1b4c1317417c5
 record | 7 | a | trying | b | 74240 | 2446dc6037689ae4a3d976e39ae1b1b4c1317417c564a671e8778eaf3a749edd | 4745524d534545440100000007000000010000000200000002000000002201002446dc6037689ae4a3d976e39ae1b1b4c1317417c564a671e8778eaf3a749edd | 1f79558e
 header | b | seed five | 4745524d504c41430100000002000000090000000000000000000000000000002446dc6037689ae4a3d976e39ae1b1b4c1317417c564a671e8778eaf3a749edd | 8432d98b
 handoff | 69632 | 131072 | a | yes | 3 | try | 718f54c91a341879 | 4745524d48414e4401000000400000000010010000000000000002000000000001000000010000000300000004000000718f54c91a34187900000000cff98bc7
+handoff | 0 | 0 | file | no | 5 | trying | 718f54c91a341879 | 4745524d48414e4401000000400000000000000000000000000000000000000000000000000000000500000008000000718f54c91a341879000000005c733e26
 guid | a0e320c5-7fa1-4be7-924e-eb16e80d738d | c520e3a0a17fe74b924eeb16e80d738d
 beginplace | file | file | a
 beginplace | a | a | b
@@ -684,9 +700,10 @@ chooser | r0=1:file:settled sector0=wrong | chooser: start file try no seq - why
 chooser | r0=6?:a:settled r1=5:b:settled place=a place=b | chooser: start b try no seq 00000005 why good; writes 1024
 chooser | r0=5:a:settled place=a read=a | chooser: start file try no seq 00000005 why check; writes none
 chooser | r0=1:file:settled r1=2:file:try:a place=a read=a | chooser: start file try no seq 00000003 why tryfail; writes 1024 2048
-chooser | r0=6?:file:settled r1=5:file:trying:a place=a zero=fails | chooser: start file try no seq 00000005 why trying; writes 1024; evidence cleared
-chooser | r0=6?:file:settled r1=5:file:try:a place=a zero=fails | chooser: start file try no seq 00000005 why note; writes 1024
+chooser | r0=6?:file:settled r1=5:file:trying:a place=a zero=fails | chooser: start file try no seq 00000005 why trying; writes 1024; evidence cleared; held: no partition
+chooser | r0=6?:file:settled r1=5:file:try:a place=a zero=fails | chooser: start file try no seq 00000005 why note; writes 1024; held: no partition
 chooser | r0=1?:file:settled r1=2?:file:settled | chooser: start file try no seq - why record; writes 1024 1032
+chooser | r0=6!:a:settled r1=5:b:settled place=a place=b | chooser: start a try no seq 00000006 why good; writes none
 ```
 
 ## 11. Open points, for the reviewer

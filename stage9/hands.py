@@ -30,6 +30,7 @@ KEYS_MAX = 24
 LINGER_MS, GAP_MS, BUSY_MS, SHOW_MS = 100, 20, 5000, 3000
 KEEP_BY_MS = 300000                  # a try not kept this long after the ready line restarts
 CLIENT_SEND_MS, CLIENT_NUDGE_S, CLIENT_GIVE_UP_S, CLIENT_TRIES = 50, 3, 90, 3
+CLIENT_QUESTION_S, CLIENT_GROW_S = 150, 600   # ruling 39: the give-up after a question, after a grow
 
 RESERVED = 8192                      # the boot partition's reserved sectors (mformat -R 8192)
 PART_FIRST_HP, PART_SECTORS = 69632, 131072
@@ -395,16 +396,18 @@ def bpb_ok(sector0, first, sectors):
 # ----------------------------------------------------------------- the chooser --
 
 
-def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=True, sector0_ok=True):
+def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=True, sector0_ok=True, flaky=()):
     """A model of the chooser's rules (HANDS.md 8.2) over disk = {partition sector: bytes} (absent
     sectors are zero), which it changes as the chooser would. The firmware's faults: unread, sectors
-    whose reads fail; badwrite, sectors whose writes fail; refuse, places (1 to 3) whose LoadImage is
-    refused; note_lost, the `trying` write says success and does not land; file_ok False, SEED.EFI
-    cannot be read; sector0_ok False, partition sector 0 fails 7.1's check. Each check of a fault is
-    one line marked '# check: NAME' (stage9/out/mutants9b.py skips each in turn). Returns (the line,
-    every write attempted in order, whether the watchdog's evidence was cleared)."""
+    whose reads fail; flaky, record copies whose first read fails and whose second returns them;
+    badwrite, sectors whose writes fail; refuse, places (1 to 3) whose LoadImage is refused;
+    note_lost, the `trying` write says success and does not land; file_ok False, SEED.EFI cannot be
+    read; sector0_ok False, partition sector 0 fails 7.1's check. Each check of a fault is one line
+    marked '# check: NAME' (stage9/out/mutants9b.py skips each in turn). Returns (the line, every
+    write attempted in order, whether the watchdog's evidence was cleared, whether it was held: a
+    held chooser's handoff names no partition, ruling 36)."""
     z = bytes(SECTOR)
-    unread, writes = set(unread), []
+    unread, flaky, writes = set(unread), set(flaky), []
     st = {"held": False, "evidence": False, "read": False, "bad": set()}
 
     def write(s, data):
@@ -467,13 +470,16 @@ def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=Tr
             write(PLACE_AT[r["try_place"]], z)
 
     def done(ln):
-        return ln, writes, st["evidence"]
+        return ln, writes, st["evidence"], st["held"]
 
     if not sector0_ok:  # check: sector0
         return done(start_file("own"))
     st["read"] = True
     for s in RECORD_AT:
-        if s in unread:  # check: copyread
+        failed = s in unread or s in flaky             # the first read
+        if failed and s not in unread:  # check: reread
+            failed = False                             # the second, made at once, returned it (ruling 42)
+        if failed:  # check: copyread
             st["bad"].add(s)
     for s in sorted(st["bad"]):
         ok = write(s, z) and s not in unread
@@ -558,6 +564,8 @@ def examples():
     rows.append(("header", "b", "seed five", h[:64].hex(), h[508:].hex()))
     ho = pack_handoff(69632, 131072, 1, True, 3, WHY_OF["try"], bytes.fromhex("718f54c91a341879"))
     rows.append(("handoff", "69632", "131072", "a", "yes", "3", "try", "718f54c91a341879", ho.hex()))
+    ho = pack_handoff(0, 0, 0, False, 5, WHY_OF["trying"], bytes.fromhex("718f54c91a341879"))   # a held chooser's
+    rows.append(("handoff", "0", "0", "file", "no", "5", "trying", "718f54c91a341879", ho.hex()))
     rows.append(("guid", GUID_TEXT, GUID_BYTES.hex()))
     for g, s in ((0, 0), (1, 1), (1, 2), (2, 1), (3, 0), (0, 1)):
         rows.append(("beginplace", NAMES[g], NAMES[s], NAMES[begin_place(g, s)]))
@@ -591,13 +599,15 @@ CHOOSER_CASES = (
     "r0=6?:file:settled r1=5:file:trying:a place=a zero=fails",
     "r0=6?:file:settled r1=5:file:try:a place=a zero=fails",
     "r0=1?:file:settled r1=2?:file:settled",
+    "r0=6!:a:settled r1=5:b:settled place=a place=b",
 )
 
 
 def run_case(sc):
     """A chooser case from its words (HANDS.md 10, kind `chooser`). Returns the line, then 'writes'
     and every write attempted, then whether the watchdog's evidence was cleared."""
-    disk, kw, seed, other = {}, {"unread": set(), "badwrite": set(), "refuse": set()}, b"the seed in its place", b"another seed"
+    disk, seed, other = {}, b"the seed in its place", b"another seed"
+    kw = {"unread": set(), "badwrite": set(), "refuse": set(), "flaky": set()}
     sha = hashlib.sha256(seed).digest()
     for tok in sc.split():
         k, v = tok.split("=")
@@ -606,13 +616,15 @@ def run_case(sc):
                 continue
             f = v.split(":")
             at = RECORD_AT[0 if k == "r0" else 1]
-            seq = int(f[0].rstrip("x?"))
+            seq = int(f[0].rstrip("x?!"))
             tp = PLACE_OF[f[3]] if len(f) > 3 else 0
             rec = pack_record(seq, PLACE_OF[f[1]], STATE_OF[f[2]], tp, len(seed) if tp else 0, sha if tp else b"")
             if "x" in f[0]:
                 rec = rec[:508] + bytes(4)
             if "?" in f[0]:
                 kw["unread"].add(at)
+            if "!" in f[0]:
+                kw["flaky"].add(at)
             disk[at] = rec
         elif k == "place":
             name, _, kind = v.partition(":")
@@ -631,8 +643,9 @@ def run_case(sc):
             kw["file_ok"] = False
         elif k == "sector0":
             kw["sector0_ok"] = False
-    ln, writes, ev = chooser(disk, **kw)
-    return "%s; writes %s%s" % (ln, " ".join(str(w) for w in writes) or "none", "; evidence cleared" if ev else "")
+    ln, writes, ev, held = chooser(disk, **kw)
+    return "%s; writes %s%s%s" % (ln, " ".join(str(w) for w in writes) or "none", "; evidence cleared" if ev else "",
+                                  "; held: no partition" if held else "")
 
 # ------------------------------------------------------------------ the self-test --
 
@@ -692,6 +705,9 @@ def selftest():
     hd = read_handoff(pack_handoff(69632, 131072, 2, False, 9, 1, bytes(8)))
     if not hd or hd["started"] != 2 or read_handoff(pack_handoff(1, 2, 0, True, 1, 1, bytes(8))) is not None:
         problems.append("the handoff's check")
+    held = read_handoff(pack_handoff(0, 0, 0, False, 5, 8, bytes(8)))
+    if not held or (held["first"], held["sectors"]) != (0, 0) or bpb_ok(bytes(SECTOR), 0, 0):
+        problems.append("a held chooser's handoff is not valid, or names a partition 7.1's check passes")
     if sorted(set(WRITABLE)) != [1024, 1032] + list(range(2048, 8192)):
         problems.append("the writable sectors")
     for p in problems:

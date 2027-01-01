@@ -14,8 +14,9 @@ With `stage9/HANDS.md`, the criterion, and `stage9/hands.py`, its reference.
    entry only if a USB entry is first of all": if no USB entry stands before the first network entry, no USB entry can be
    first of all either, so the clause never applies. **Nearest:** USB entries before the first network entry: after the last of
    them. No network entry: after the last USB entry, else at the end (ring 9a's rule). Network entries with no USB entry
-   before them: stop, order unchanged, and say so. On the HP's list as ring 9a's day found it (`HANDOVER.md:9`), the last case
-   applies, a stop, unless turning off Network Boot took the network entries out of the list. **The orchestrator says which.**
+   before them: stop, order unchanged, and say so. **Ruling 33:** these three cases stand in place of ruling 31's. On the HP the
+   first applies: its order was `0002,000A,0001,0008,0009,0006,0007` (0002 and 0001 DTO UEFI USB, 000A the Ubuntu stick, 0008
+   and 0009 the network, 0006 DTO Legacy USB, 0007 the hard drive), so GermOS goes right after 0001 (item 11).
 3. **First set, approved with the second:** three places `a`, `b`, `c` (rulings 1 and 3 leave no place for the keep's `seed
    begin` with two); the planted failing write is a test build (`-D PLANT_NOTE`) writing one sector past the partition, since
    the bodyguard refuses `blkdebug` (`.claude/hooks/protect-tests.py:600-604`); ruling 13's second half is the server's refusal
@@ -30,15 +31,18 @@ bound, partition sectors 1,024, 1,032 and 2,048 to 8,191, checked against that p
 
 **Q2. What watches, and what is flushed.** The chooser arms the TCO at 100 (about 60 s on the HP, 120 s in the twin) before a try;
 the seed's loader halts it at step 1 (`loader.asm:3813-3815`) and arms its own at step 6 only when a part loads (`3868-3889`):
-about 3 s unwatched (ruling 18). A try not kept restarts itself at five minutes. Before the good seed after a try never kept, the
+about 3 s unwatched (ruling 18). A try not kept restarts itself at five minutes, later while the line is the owner's or a
+human byte came in the last 5,000 ms (ruling 35). Before the good seed after a try never kept, the
 chooser clears `SECOND_TO_STS` and `BOOT_STS` (`loader.asm:3829`). The flush: section 3.
 
 **Q3. The seed under a chooser.** Unchanged, if nothing of the chooser lies in its fixed range, 0x400000 to 0x686000 for seed 4:
 the chooser is relocatable and checks its pages against each image's header (HANDS.md 8.6). The handoff is a configuration-table
 entry the seed reads once, at the ready line (8.7).
 
-**Q4. Bytes lost.** One line in flight, the linger, 20 ms between a hand line's bytes, at most 1,056 bytes read a turn, a check sum
-on every line both ways, a resend after `hand: ?`, and answers that count only when they fit (HANDS.md 3).
+**Q4. Bytes lost.** One line in flight, the linger, 20 ms between a hand line's bytes, at most 1,056 bytes read a turn and the
+linger's line counted apart with its own 1,056 (ruling 38), no app step while a hand line is read, a check sum on every line
+both ways, a resend after `hand: ?`, answers that count only when they fit, and a client that waits 150 s after a question and
+600 s after a grow before it says GermOS did not answer (ruling 39) (HANDS.md 3).
 
 **Q5. Earlier gates.** Only the stage 8 chain builds `stage8/stage8.asm`: `./stage8/test-8d.sh 1 2 3`, then `4` on the same clean
 commit, alone. Ring 9b's checkers use no port (serial over a unix socket in `stage9/out/`) and run beside each other and
@@ -80,12 +84,13 @@ newest, then is read back.
 | W2 to W145: the seed's sectors, one a `put` | the seed | the good one |
 | W146: the place's header, after its read-back matched | `seed end` | the good one; the new place whole, not tried |
 | W147: the record, `try` | `seed try` | half written: the good one; whole: the chooser sees `try` (the restart flushes) |
-| Z1: an unreadable copy zeroed, read back | the chooser | the copy not valid either way; Z1 again; if it fails, held |
+| Z1: a copy unreadable twice zeroed, read back | the chooser | the copy not valid either way; Z1 again; if it fails, held |
 | C1: the record, `trying`, flushed, read back | the chooser | half written: C1 again; whole: the try started; stopped later: F1 |
 | F1: the record, `failed`, then the try's header zeroed | the chooser | half written: F1 again; whole: the good one |
 | K1: the record, `settled`, read back, **flushed**, then `seed: kept` | `seed keep` | half written: `trying`, F1, the old good one; whole: the new one |
 
-Held (Z1 failed): the chooser goes by the other copy and writes nothing more; no try. No write touches the good place, the file,
+Held (Z1 failed): the chooser goes by the other copy and writes nothing more; no try; its handoff's first LBA and length are 0,
+so the seed finds no usable record and reads no copy through `disk_gate` (ruling 36). No write touches the good place, the file,
 the newest copy, or anything outside the seed's bound. Bad seeds: **hangs before the loader's step 1**: the chooser's TCO, F1;
 **after step 6**: the seed's own TCO, the same; **between them, or faults there**: the power button (ruling 18); **runs but is
 not kept**: it restarts itself at five minutes, F1.
@@ -96,8 +101,9 @@ not kept**: it restarts itself at five minutes, F1.
 instructions; one ATA command, whose time is the drive's; on a boot that loaded the disk slot one more count of
 `OBS_8D_FLUSH_OLD`. `seed try` and the five minutes need none of their own: `order_do_reset` always flushes (`:11374-11384`). **The
 chooser:** one BlockIo FlushBlocks between C1's write and its read-back (EFI_UNSUPPORTED counts as no flush offered). The gate
-sees both in QEMU's trace: an ATA flush command on the AHCI disk, at K1 before `seed: kept` and at C1 before the try's start.
-The trace event's name is confirmed at item 5.
+sees K1's in QEMU's trace, an ATA flush command on the AHCI disk before `seed: kept` (the event's name confirmed at item 5).
+C1's cannot be seen there if the twin's firmware answers without sending one (ruling 40): a test build of the chooser
+(`-D SHOW_FLUSH`) prints `chooser: flush S` with FlushBlocks' answer, and the gate reads that line before the try's start.
 
 ## 4. What changes
 
@@ -132,18 +138,24 @@ The trace event's name is confirmed at item 5.
    57, 58 and 487 bytes emptied by a human key and by `germos molt`, each compared with a screendump and with the 0x08 count on
    COM1 (ruling 19); `! molt take` by the hands with an app running: refused, app still open, no count note (ruling 26); a mouse
    move, and a key during a long Enter (a question to a stand-in broker on a unix socket that holds its answer), stopping a
-   `keys` order on a generic, a shadow and a live boot (ruling 30); no handoff. Seed 6's cases written now, run with `--seed 6`.
+   `keys` order on a generic, a shadow and a live boot (ruling 30); no handoff, and a held chooser's handoff with no partition
+   (ruling 36). Ruling 37's three: 487 bytes emptied with the prompt on the last row after the screen has scrolled; looks while
+   an app redraws two rows together, both old or both new; with an app running, a line in pieces 10 ms apart and a line 50 ms
+   after an answer, read whole while the app's steps all but stop. Seed 6's cases written now, run with `--seed 6`.
    Red on seed 4. The proposed `PROTECTED` lines and payload rows in `stage9/out/`. **Stop for the freeze.**
 3. **Hands, part 1:** the reader with the 1,056 cap, the linger, look's lock, `facts` without the record, `look`, the human stamp
    in the handlers, `! hands`, the notes' walk, the echo's silence, the strip's word. Gates: those cases; `./stage8/test-8d.sh 1 2 3`.
 4. **Hands, part 2:** `keys`, the line's owner, `line_empty` (the human key and `order_molt`), the refusals at the words, the
    notes' prefix, the 487, the repeat. Gates: checkhands green but seed 6's; `./stage8/test-8d.sh 1 2 3`, alone.
 5. **The seed gate, red.** `checkseed.py`, `test-9b.sh` part `seed`, `test-seeds.md`. Offline: every chooser case against
-   hands.py's model. In the twin: every record state planted, with a copy and a place that cannot be read, a failing zeroing, a
+   hands.py's model. In the twin: every record state planted, with a copy and a place that cannot be read, a copy whose first
+   read alone fails (ruling 42), a failing zeroing and the held handoff it gives (ruling 36), a
    wrong sector 0, a missing file, a good place refused at the load; a seed of 1,048,064 bytes in each place; every sector outside
    HANDS.md 7.5's list compared after each case; QEMU killed after each write of section 3; seeds that hang before step 1, after
-   step 6, fault, or are never kept; `seed end` twice; the answers to `end`, `try` and `keep` dropped, then `facts`; the flush in
-   QEMU's trace at K1 and C1; the evidence cleared; the seed's range kept free; the planted note build; one run with `-m 8G`.
+   step 6, fault, or are never kept; the five minutes held back by the owner's line and keys (ruling 35); `seed end` twice; the
+   answers to `end`, `try` and `keep` dropped, then `facts`, and a sealed `hand: ?` to `try` and `keep` sent once more (ruling
+   41); K1's flush in QEMU's trace and C1's by the `-D SHOW_FLUSH` build's line (ruling 40); the evidence cleared; the seed's
+   range kept free; the planted note build; one run with `-m 8G`.
    Proposed freeze lines in `stage9/out/`. **Stop for the freeze.**
 6. **The chooser and the image:** `chooser.asm` (the reads that fail, Z1 and held, FlushBlocks), `mkesp9b.py` (seed 4 as a
    stand-in file until item 8). Gates: checkseed's chooser part; `checkboot.py` on the new image, beside it.
@@ -155,8 +167,10 @@ The trace event's name is confirmed at item 5.
 10. **Seed 6 recorded, and the seed made to hang:** the chain as item 8, alone; seed 6's line; the hang seed built by
     `test-seeds.md`'s recipe and its sum for the helper's list. Review.
 11. **The day's tool and paper:** `boot-day.py` replaces (ruling 10: 9a's image to 9b's, the same paste twice, a partition that
-    took a seed over the cable); `bootentry.py`'s order as section "Against the rulings" 2 reads ruling 31, with the HP's list
-    of ring 9a's day as a case; `HP-9b.md` in plain words (ruling 17; ruling 18: the 3 s and the power button); `day/boot9b`.
+    took a seed over the cable); `bootentry.py`'s order by the three cases of section "Against the rulings" 2 (ruling 33), with
+    the HP's list as the day printed it as a case (GermOS right after 0001), the same list without 000A, and the same with
+    GermOS already after 0006, where ring 9a's day put it: moved; `HP-9b.md` in plain words (ruling 17; ruling 18: the 3 s and
+    the power button); `day/boot9b`.
     Gate: `checkday.py` (the replay, the pretend efibootmgr and the Ubuntu twin), port-free.
 12. **The rehearsal of the visit** (ruling 16): `rehearse9b.py` runs the orchestrator's copies of `hp-lined` and `hp-mcp` against
     the twin on `esp-9b.img`, with a relay in between that can damage an answer: facts; the echo app opened only on a prompt line
@@ -184,7 +198,7 @@ that the Q77's TCO, armed by the chooser, resets a hung try, and when; lost byte
 writes and flush holding; the real times of a look and a seed; that the owner's key stops Claude.
 
 0. Before it, on mlrig: the owner installs Kiln's updated `hp` helper with its seed list (seed 6, and the hang seed for this day)
-   and its page, and is told in plain words that `look` shows Claude the screen, his notes included, that Claude's notes are kept
+   and its page, and is told in plain words that `look` shows Claude the screen, their notes included, that Claude's notes are kept
    as `hands: typed`, and that `! hands off` also silences the cable's copy of the screen.
 1. The Ubuntu stick in, the power button, the desktop. 2. The same one line as before in the black window.
 3. The orchestrator pastes `bash ~/Projects/germos/stage9/day/boot9b`: check, remove, install `esp-9b.img`, check (PASSED, its sum),
