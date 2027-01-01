@@ -69,3 +69,6 @@ germline/
 !stage8/fixtures/disk-homefault.bin
 !stage8/fixtures/disk-zaphang.bin
 !stage8/fixtures/disk-misread.bin
+
+# Ring 9a: the boot disk tool's scratch and images
+stage9/out/

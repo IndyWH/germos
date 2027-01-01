@@ -3,6 +3,18 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, 14:50, builder: **Ring 9a item 1 is DONE: `stage9/bootdisk.py` (check, install, remove; 332 lines, standard
+library), `stage9/mkesp.py`, `stage9/checkboot.py`. `python3 stage9/checkboot.py all`: `checkboot: PASS (61 checks)`, 3 min 18 s (offline 13.9 s).**
+No model call; no frozen file, seed or stage8 tool changed; release-8d read only, its sums unchanged. The image `stage9/out/checkboot/esp-9a.img`,
+64 MiB FAT32, seed 4 at both paths, sha256 `03b9799b…ae6c`, the same twice. Offline: every refusal, install judged over the whole sparse disk by
+bytes made from DISK.md's Python and by partx, a stop after each write and at 1024 and 2048 bytes into the 4 KiB one, each finished by the same
+word; remove gives the first bytes back; the same on the closing copy's area (counts only). Twin: seed 4 formats a 488,397,168-sector disk on
+port 0; after install, no stick, `BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from …Sata(0x0,0xFFFF,0x0)` four times (one by
+`germos restart`), every note there; with BOOTX64.EFI gone OVMF does not start bootmgfw.efi alone, and does by an entry `HD(3,GPT,4A1D9C52-…)`;
+a marked stick wins with USB first, and OVMF keeps the GermOS entry right after USB. **For item 2:** the entry is partition 3, `GermOS boot`,
+GUID `4a1d9c52-7e3b-4f60-9d8e-5b2c0f9a6e17`; this OVMF has no shell, so the twin writes the entry into its own firmware copy's variable store
+as efibootmgr would; the order line needs a molt note, so the twin plants two (install, undo). Everything is in `stage9/out/checkboot-all.log`.
+
 **Last updated:** 1 January 2027, orchestrator: **Ring 8d is CLOSED, by the owner's closing word, after sitting 2 on the HP. The HP's disk driver is
 now the part it grew itself, `6a5086fda07f5c10`, live, beside i8042 `dd052b56e8cee593`.** Sitting 2 (boots 19 to 25, 11:59 to 12:13): the fetch,
 three shadow starts, the take, three live starts, all healthy, nothing stopped. Shadow: sweeps 3/3 and **3741 reads (1241, 1247, 1253), over the
