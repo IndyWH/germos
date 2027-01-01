@@ -3,6 +3,16 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, builder: **Ring 9b item 1 is DONE: `stage9/HANDS.md` (the criterion, for the reviewer, then the
+owner's freeze), `stage9/hands.py` (the reference; `python3 stage9/hands.py`: `hands.py: PASS (60 examples read from HANDS.md)`,
+and FAIL on a copy with one digit changed), `stage9/plan-9b.md` revised to the rulings (198 lines, 13 items), the survey.** No
+assembly, no model call, no QEMU, no frozen or stage8 file changed. **Against the rulings:** with two places rulings 1 and 3 leave
+no place for the keep's `seed begin` once the good seed is in a place, so three places (`a`, `b`, `c` at partition sectors 2048,
+4096, 6144; the record at 1024 and 1032); the planted write that fails is a test build writing past the partition (the bodyguard
+refuses blkdebug); the rest in the plan's top section. Survey (`stage9/out/survey9b.txt`): no frozen file sends the new words or types
+`hands: `; nothing frozen pins seed 4 as the last line; `mformat -R 8192` is FAT32 (120,988 clusters). **Next:** the reviewer reads
+HANDS.md and the plan; then item 2, the hands gate, red.
+
 **Last updated:** 1 January 2027, 18:00, builder: **Ring 9a item 2b is DONE: the reviewer's findings on item 2.** No model call; the three
 served files unchanged (sums as below). boot-day.py: `--remove` goes on to remove when check stops after its own line says the tables are ours
 with the boot partition, or half-way (an old note changed, a copy not whole), with one plain line for Claude; the end is remove's PASSED and the
