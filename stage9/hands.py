@@ -281,13 +281,17 @@ def read_look(texts):
     return {"cols": cols, "rows": rows, "grid": grid, "focus": m.group(5).decode()}
 
 
-def facts_text(name, place, try_, sha16, seq, good, state, cols, rows, focus, app, hands_on, last):
+def facts_text(name, place, try_, sha16, seq, good, state, cols, rows, focus, app, hands_on, line, human, health,
+               last):
+    """facts' answer. line: 'owner', 'hands' or 'none'; human: a human byte in the last 5,000 ms;
+    health: 'yes', 'no' or 'none' (no part loaded)."""
+    assert line in ("owner", "hands", "none") and health in ("yes", "no", "none")
     return (b"facts: seed %s place %s try %s sha %s seq %s good %s state %s screen %03x %03x focus %s app %s "
-            b"hands %s last %s" % (name.encode(), place.encode(), b"yes" if try_ else b"no",
-                                   (sha16 or "-").encode(), (b"%08x" % seq) if seq is not None else b"-",
-                                   (good or "-").encode(), (state or "-").encode(), cols, rows, focus.encode(),
-                                   name_field(app), b"on" if hands_on else b"off",
-                                   (b"%02x" % last) if last is not None else b"--"))
+            b"hands %s line %s human %s health %s last %s"
+            % (name.encode(), place.encode(), b"yes" if try_ else b"no", (sha16 or "-").encode(),
+               (b"%08x" % seq) if seq is not None else b"-", (good or "-").encode(), (state or "-").encode(),
+               cols, rows, focus.encode(), name_field(app), b"on" if hands_on else b"off", line.encode(),
+               b"yes" if human else b"no", health.encode(), (b"%02x" % last) if last is not None else b"--"))
 
 # ---------------------------------------------------------------------- the disk --
 
@@ -391,74 +395,120 @@ def bpb_ok(sector0, first, sectors):
 # ----------------------------------------------------------------- the chooser --
 
 
-def chooser(disk, file_data=b"FILE", load_refused=False, note_lost=False):
-    """A model of the chooser's rules (HANDS.md, "The chooser"), over disk = {partition sector: bytes}
-    (absent sectors are zero), which it changes as the chooser would. Returns (line, record seq or
-    None, the sectors written in order, the handoff's started place, try, and whether it cleared the
-    watchdog's evidence)."""
+def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=True, sector0_ok=True):
+    """A model of the chooser's rules (HANDS.md 8.2) over disk = {partition sector: bytes} (absent
+    sectors are zero), which it changes as the chooser would. The firmware's faults: unread, sectors
+    whose reads fail; badwrite, sectors whose writes fail; refuse, places (1 to 3) whose LoadImage is
+    refused; note_lost, the `trying` write says success and does not land; file_ok False, SEED.EFI
+    cannot be read; sector0_ok False, partition sector 0 fails 7.1's check. Each check of a fault is
+    one line marked '# check: NAME' (stage9/out/mutants9b.py skips each in turn). Returns (the line,
+    every write attempted in order, whether the watchdog's evidence was cleared)."""
     z = bytes(SECTOR)
-    writes, acts = [], {"evidence": False, "armed": False}
+    unread, writes = set(unread), []
+    st = {"held": False, "evidence": False, "read": False, "bad": set()}
 
-    def put(s, data):
-        disk[s] = data
+    def write(s, data):
         writes.append(s)
+        if s in badwrite:
+            return False
+        disk[s] = data
+        unread.discard(s)
+        return True
 
-    def rec_write(fields):
-        c0, c1 = disk.get(RECORD_AT[0], z), disk.get(RECORD_AT[1], z)
-        _, cur = newest(c0, c1)
-        new = pack_record(cur["seq"] + 1, fields["good"], fields["state"], fields["try_place"], fields["try_len"],
-                          fields["try_sha"])
-        put(RECORD_AT[write_record_to(c0, c1)], new)
+    def record():
+        """(copy index, the newest valid record), a copy that could not be read counting as zeros."""
+        c = [z if s in st["bad"] else disk.get(s, z) for s in RECORD_AT]
+        return newest(c[0], c[1])
+
+    def line(what, try_, why):
+        r = record()[1] if st["read"] else None
+        return "chooser: start %s try %s seq %s why %s" % (what, "yes" if try_ else "no",
+                                                            "%08x" % r["seq"] if r else "-", why)
+
+    def rec_write(r, state):
+        i, cur = record()
+        new = pack_record(cur["seq"] + 1, r["good"], state, r["try_place"], r["try_len"], r["try_sha"])
+        target = RECORD_AT[1 if i == 0 else 0]
+        if note_lost and state == 2:
+            writes.append(target)
+        else:
+            write(target, new)
         return new
 
-    def seq_now():
-        _, r = newest(disk.get(RECORD_AT[0], z), disk.get(RECORD_AT[1], z))
-        return r["seq"] if r else None
+    def whole(p):
+        """The seed in place p when the place is whole (7.3), else None."""
+        h = read_header(disk.get(PLACE_AT[p], z), p)
+        if h is None:
+            return None
+        span = range(PLACE_AT[p], PLACE_AT[p] + 1 + (h["length"] + SECTOR - 1) // SECTOR)
+        if any(s in unread for s in span):  # check: placeread
+            return None
+        data = b"".join(disk.get(s, z) for s in span[1:])[:h["length"]]
+        return data if hashlib.sha256(data).digest() == h["sha"] else None
 
-    def line(start, try_, why):
-        s = seq_now()
-        return ("chooser: start %s try %s seq %s why %s" % (NAMES.get(start, "none") if start is not None else "none",
-                "yes" if try_ else "no", "%08x" % s if s is not None else "-", why)), s
+    def start_file(why):
+        if not file_ok:  # check: file
+            return line("none", False, "own")
+        return line("file", False, why)
 
     def start_good(r, why):
         g = r["good"]
         if g == 0:
-            return line(0, False, why) + (writes, 0, False, acts["evidence"])
-        if place_check(disk, g) is None:
-            return line(0, False, "check") + (writes, 0, False, acts["evidence"])
-        return line(g, False, why) + (writes, g, False, acts["evidence"])
+            return start_file(why)
+        if whole(g) is None:
+            return start_file("check")
+        if g in refuse:  # check: goodload
+            return start_file("load")
+        return line(NAMES[g], False, why)
 
     def fail(r):
-        rec_write(dict(r, state=3))
-        put(PLACE_AT[r["try_place"]], z)
+        if not st["held"]:
+            rec_write(r, 3)
+            write(PLACE_AT[r["try_place"]], z)
 
-    _, r = newest(disk.get(RECORD_AT[0], z), disk.get(RECORD_AT[1], z))
+    def done(ln):
+        return ln, writes, st["evidence"]
+
+    if not sector0_ok:  # check: sector0
+        return done(start_file("own"))
+    st["read"] = True
+    for s in RECORD_AT:
+        if s in unread:  # check: copyread
+            st["bad"].add(s)
+    for s in sorted(st["bad"]):
+        ok = write(s, z) and s not in unread
+        if not ok:  # check: zero
+            st["held"] = True
+        if ok:
+            st["bad"].discard(s)
+    _, r = record()
     if r is None:
-        return line(0, False, "record") + (writes, 0, False, False)
+        return done(start_file("record"))
     if r["state"] in (0, 3):
-        return start_good(r, "good")
+        return done(start_good(r, "good"))
     t = r["try_place"]
     if r["state"] == 2:
-        acts["evidence"] = True
+        st["evidence"] = True
         fail(r)
-        return start_good(r, "trying")
-    data = place_check(disk, t)
-    if data is None or len(data) != r["try_len"] or hashlib.sha256(data).digest() != r["try_sha"]:
+        return done(start_good(r, "trying"))
+    data = whole(t)
+    if data is None:
         fail(r)
-        return start_good(r, "tryfail")
-    if note_lost:
-        written = pack_record(r["seq"] + 1, r["good"], 2, t, r["try_len"], r["try_sha"])
-    else:
-        written = rec_write(dict(r, state=2))
-    _, back = newest(disk.get(RECORD_AT[0], z), disk.get(RECORD_AT[1], z))
+        return done(start_good(r, "tryfail"))
+    if len(data) != r["try_len"] or hashlib.sha256(data).digest() != r["try_sha"]:  # check: other
+        fail(r)
+        return done(start_good(r, "tryfail"))
+    if st["held"]:
+        return done(start_good(r, "note"))
+    written = rec_write(r, 2)
+    back = record()[1]
     if back is None or pack_record(back["seq"], back["good"], back["state"], back["try_place"], back["try_len"],
                                    back["try_sha"]) != written:
-        return start_good(r, "note")
-    acts["armed"] = True
-    if load_refused:
+        return done(start_good(r, "note"))
+    if t in refuse:
         fail(r)
-        return start_good(r, "load")
-    return line(t, True, "try") + (writes, t, True, False)
+        return done(start_good(r, "load"))
+    return done(line(NAMES[t], True, "try"))
 
 # ------------------------------------------------------------------ the examples --
 
@@ -481,10 +531,9 @@ def examples():
     rows.append(("keep", "%08x" % 3, seed_keep(3).decode()))
     rows.append(("point", "07", "%03x" % 75, "%03x" % 40, point(7, 75, 40).decode()))
     rows.append(("click", "08", click(8).decode()))
-    for t in (b"hand: ?", b"hand: off", b"hand: busy", b"hand: line", keys_answer(1, 4, "all"),
-              keys_answer(0x2a, 9, "owner"), b"seed: begin a 0090", b"seed: put 008f",
-              b"seed: end a " + sha5[:16].encode(), b"seed: try a 00000002", b"seed: kept a 00000004",
-              b"seed: none", b"seed: not kept"):
+    for t in (b"hand: ?", b"hand: off", b"hand: busy", keys_answer(1, 4, "all"), keys_answer(0x2a, 9, "owner"),
+              b"seed: begin a 0090", b"seed: end a " + sha5[:16].encode(), b"seed: try a 00000002",
+              b"seed: kept a 00000004", b"seed: not kept"):
         rows.append(("answer", t.decode(), seal(t).decode()))
     for r, cells in ((0, b"prompt             q 000"), (5, b"> 2+3=5   "), (6, b"a\\b\x01\xb0   "),
                      (7, b" " * 12)):
@@ -492,7 +541,11 @@ def examples():
         rows.append(("row", "%03x" % r, cells.hex(), seal(t).decode()))
     t = look_lines([b" " * 4] * 2, cursor=(2, 1), pointer=None, focus="app", app=b"my calc")[0]
     rows.append(("screen", "cursor 002 001, pointer none, focus app, app 'my calc'", seal(t).decode()))
-    t = facts_text("5", "a", True, "718f54c91a341879", 2, "file", "trying", 120, 67, "prompt", None, True, 0x2a)
+    t = facts_text("5", "a", True, "718f54c91a341879", 2, "file", "trying", 120, 67, "prompt", None, True, "none",
+                   False, "yes", 0x2a)
+    rows.append(("factsline", seal(t).decode()))
+    t = facts_text("5", "none", False, None, None, None, None, 120, 67, "app", b"calc", False, "owner", True, "none",
+                   None)
     rows.append(("factsline", seal(t).decode()))
     rec = pack_record(1, 0, 0)
     rows.append(("record", "1", "file", "settled", "-", "0", "-", rec[:64].hex(), rec[508:].hex()))
@@ -521,20 +574,30 @@ CHOOSER_CASES = (
     "r0=5:a:failed:b place=a",
     "r0=1:file:settled r1=2:file:try:a place=a",
     "r0=1:file:settled r1=2:file:try:a",
-    "r0=1:file:settled r1=2:file:try:a place=a load=refused",
+    "r0=1:file:settled r1=2:file:try:a place=a refuse=a",
     "r0=1:file:settled r1=2:file:try:a place=a note=lost",
     "r0=3:file:trying:a r1=2:file:try:a place=a",
     "r0=4:b:trying:c r1=3:b:try:c place=b place=c",
     "r0=4:b:trying:c r1=3:b:try:c place=c",
     "r0=9:c:settled r1=9x:a:settled place=c",
+    "r0=1:file:settled r1=2:file:try:a place=a:other",
+    "r0=5:a:settled place=a refuse=a",
+    "r0=1:file:settled file=missing",
+    "r0=5:a:settled file=missing",
+    "r0=1:file:settled sector0=wrong",
+    "r0=6?:a:settled r1=5:b:settled place=a place=b",
+    "r0=5:a:settled place=a read=a",
+    "r0=1:file:settled r1=2:file:try:a place=a read=a",
+    "r0=6?:file:settled r1=5:file:trying:a place=a zero=fails",
+    "r0=6?:file:settled r1=5:file:try:a place=a zero=fails",
+    "r0=1?:file:settled r1=2?:file:settled",
 )
 
 
 def run_case(sc):
-    """A chooser case from its words: r0=/r1= a copy (seq:good:state[:tryplace]; '-' empty; 'x' after
-    the seq spoils its check sum), place=p a whole seed in place p (the try's when the record names
-    one), load=refused, note=lost. Returns the line, then 'writes' and the sectors written."""
-    disk, kw, seed = {}, {}, b"the seed in its place"
+    """A chooser case from its words (HANDS.md 10, kind `chooser`). Returns the line, then 'writes'
+    and every write attempted, then whether the watchdog's evidence was cleared."""
+    disk, kw, seed, other = {}, {"unread": set(), "badwrite": set(), "refuse": set()}, b"the seed in its place", b"another seed"
     sha = hashlib.sha256(seed).digest()
     for tok in sc.split():
         k, v = tok.split("=")
@@ -542,22 +605,33 @@ def run_case(sc):
             if v == "-":
                 continue
             f = v.split(":")
-            spoil = f[0].endswith("x")
-            seq = int(f[0].rstrip("x"))
+            at = RECORD_AT[0 if k == "r0" else 1]
+            seq = int(f[0].rstrip("x?"))
             tp = PLACE_OF[f[3]] if len(f) > 3 else 0
             rec = pack_record(seq, PLACE_OF[f[1]], STATE_OF[f[2]], tp, len(seed) if tp else 0, sha if tp else b"")
-            if spoil:
+            if "x" in f[0]:
                 rec = rec[:508] + bytes(4)
-            disk[RECORD_AT[0 if k == "r0" else 1]] = rec
+            if "?" in f[0]:
+                kw["unread"].add(at)
+            disk[at] = rec
         elif k == "place":
-            p = PLACE_OF[v]
-            disk[PLACE_AT[p]] = pack_header(p, seed)
-            disk[PLACE_AT[p] + 1] = seed.ljust(SECTOR, b"\0")
-        elif k == "load":
-            kw["load_refused"] = True
+            name, _, kind = v.partition(":")
+            p, data = PLACE_OF[name], other if kind == "other" else seed
+            disk[PLACE_AT[p]] = pack_header(p, data)
+            disk[PLACE_AT[p] + 1] = data.ljust(SECTOR, b"\0")
+        elif k == "read":
+            kw["unread"].add(PLACE_AT[PLACE_OF[v]] + 1)
+        elif k == "refuse":
+            kw["refuse"].add(PLACE_OF[v])
         elif k == "note":
             kw["note_lost"] = True
-    ln, _, writes, started, try_, ev = chooser(disk, **kw)
+        elif k == "zero":
+            kw["badwrite"] |= kw["unread"] & set(RECORD_AT)
+        elif k == "file":
+            kw["file_ok"] = False
+        elif k == "sector0":
+            kw["sector0_ok"] = False
+    ln, writes, ev = chooser(disk, **kw)
     return "%s; writes %s%s" % (ln, " ".join(str(w) for w in writes) or "none", "; evidence cleared" if ev else "")
 
 # ------------------------------------------------------------------ the self-test --

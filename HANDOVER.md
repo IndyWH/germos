@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, builder: **Ring 9b item 1b is DONE: rulings 19 to 31 are in `stage9/HANDS.md` (700 lines), `stage9/hands.py` and
+`stage9/plan-9b.md` (215 lines).** No assembly, no model call, no QEMU, no frozen or stage8 file changed. `hands.py: PASS (69 examples read from HANDS.md)`;
+`stage9/out/mutants9b.py`: `mutants9b: PASS`: a copy whose chooser skips any one of seven checks FAILs, as does one with a digit changed. **Against the
+rulings:** 19 and 20 differ on seed 4's `undo` (not sent: `.rub` hangs on a line past one row); 31 cannot be followed as written (nearest reading, which
+stops on the HP's list as found, in the plan). Found: a key during a long Enter is thrown away by `finish_line`, so the human stamp goes in the two
+i8042 handlers. **Next:** the reviewer reads HANDS.md and the plan; the orchestrator rules on ruling 31; then item 2.
+
 **Last updated:** 1 January 2027, 18:45, orchestrator: **RING 9a IS CLOSED by the owner's word. GermOS starts from the HP's own disk.** `install` PASSED on the HP (1,723
 written sectors the same in notes and copy), entry Boot0000 kept by the firmware. Starts from the disk: boot 28 by the button, boot 29 after the firmware's setup, boot 30 by
 `germos restart` with no stick (order to `S7: keyboard ready`: 15 s); both parts live, healthy; 1,310 notes. With the Ubuntu stick in, the stick's menu came, so **a stick comes first and F9 is no
