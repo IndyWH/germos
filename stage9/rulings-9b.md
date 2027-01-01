@@ -125,3 +125,8 @@ The gate must pass a right seed and fail a wrong one. All 17 points are adopted.
 
 62. Item 3 is taken in: read whole by the orchestrator, ring 8's gate PASS (tests 1 2 3), the gate's red cases all item 4's, item 7's or ruling 45's.
 63. Until item 4 a typed note that is exactly `hands: off` would turn the hands off at the next start. Harmless, and gone with item 4, which comes before any seed 5 reaches the HP.
+
+# After item 2b (1cb1ab5), 1 January 2027
+
+64. The builder's three departures stand: 51 by a counter and a step of at least 11 ms (two letters 62 steps apart would always agree), 52 with a send buffer of 4 KiB, 47 with the window judged to 6.0 s as well.
+65. The gate's second reading and item 4 run side by side. What the reading finds goes into the gate in one more small item, before the freeze.
