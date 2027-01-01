@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, builder: **Ring 9b item 2b is DONE: the hands gate after its review, rulings 45 to 61.** Only `stage9/checkhands.py` and the
+`tworows` fixture changed (the panel's first and last rows, a count, an 11 ms step). Offline: `offline: 123 checks, 0 failed`, each of rulings 45 to 56 with a wrong
+seed's numbers that fail and a right one's that pass, four from a real run. On item 3's seed (b4afc971): `checkhands: FAIL (36 of 200)`, twice with the same red list,
+158 s each; every red case is item 4's (keys, line, refusals, prefix, 487, emptying) or item 7's (the record, the seed orders). Green now: `no-refused-notes` and
+`look-pointer-after-mouse` (it waited on a mouse move a `hand: ?` never made). `--only` says PARTIAL, exit 1; an unknown name exits 2; Ctrl-C leaves no QEMU
+(`stage9/out/ctrlc2b.txt`). Proposal rewritten: `stage9/out/freeze-9b-hands.md`, today's hashes. **Next:** the reviewer and the freeze; then item 4.
+
 **Last updated:** 1 January 2027, builder: **Ring 9b item 3 is DONE, hands part 1, in `stage8/stage8.asm` (77,824 bytes; seed 4 73,728).** The reader (1,056 bytes a
 turn, 20 ms between a hand line's bytes, the 100 ms linger with its own 1,056, one hand line a turn), exactness, section 4's steps but the repeat, `facts` without the record,
 `look` (copied in one go, one line a turn, COM1 unread meanwhile), the strip's word, the handoff, the human stamp (3 instructions in `i8042_service`, 1 in `part_service`),

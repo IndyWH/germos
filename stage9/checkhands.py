@@ -28,6 +28,7 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -73,7 +74,9 @@ PROMPT_MIN = 2
 NOTE_MAX, TYPED = 500, b"hands: typed "
 HANDS_MAX = NOTE_MAX - len(TYPED)  # 487
 BUSY_S, SHOW_S = 5.0, 3.0
+QUIET_S = 6.0                     # ruling 47: the gate waits 6.0 s after the owner's last byte, as ring 8b does
 CHAIN = 10                        # ruling 37 (c): lines sent in a chain while an app runs
+LOOKS = 12                        # ruling 51: looks taken while tworows redraws the panel's first and last rows
 KEY_GAP, KEY_HOLD_MS = 0.06, 30   # the owner's keys through the monitor
 ANSWER_S = 20.0                   # the gate's wait for one answer; the helper's longer rules (3.2) need no grow here
 BOOT_S = 240.0                    # from QEMU's start to the ready line
@@ -81,6 +84,24 @@ QEMU_S = 1800                     # the outer timeout of one boot
 BASE_NOTES = ["the kettle wants descaling", "post the birthday card on monday"]
 GENERIC = ["molt i8042 shadow %s 3 1000 5000" % LIVE_SHA16, "molt i8042 undo generic"]   # wakes the order line
 READY = b"S7: keyboard ready"
+# ruling 48: the last of the two notes decides (6.4), both orders planted and read at the start
+ON_THEN_OFF = ["hands: on", "the window cleaner comes on thursday", "hands: off"]
+OFF_THEN_ON = ["hands: off", "the window cleaner comes on thursday", "hands: on"]
+TRIAL2_OPEN = ["trial2 sitting 1 GBBG BGGB", "trial2 sitting 1 done"]     # ruling 49: trial two in progress
+CLICK_WANT = {"app": "calculator", "focus": "app"}                      # ruling 56: after the click
+NOTES_ORDERS = {"hands: off": 1, "hands: on": 1}                        # ruling 45: as the owner types both
+ORDERS_ABSENT = ["hands: typed ! trial", "hands: typed ! trial 2", "hands: typed ! hands off",
+                 "hands: typed ! hands on"]
+NUMBERS = {}                      # what the twin measured, written to stage9/out/checkhands/numbers.txt
+
+# What one real run measured (run 1 of item 2b, 1 January 2027, 21:43 UTC: item 3's seed, sha256 b4afc971...,
+# from stage9/out/checkhands/numbers.txt); the offline part feeds them to the judges (rulings 46, 47, 51, 52).
+# chain: the app's idle steps a second, its steps over the chain, the chain's and the two reads' seconds, the
+# seconds the ten lines' bytes took to send (10 ms apart) and the seconds between an answer and the next line.
+RUN_CHAIN = {"rate": 99.5, "steps": 10, "t_chain": 2.698, "t_reads": 0.0, "spans": 2.333, "gaps": 0.451}
+RUN_HUMAN_NO_S = 5.19             # human no after the owner's key: 10 ms inside the old wait of 5.2 s
+RUN_LOOK = {"delta": 0.687, "rate": 89.2}      # row 002 to row 040 of a look; tworows' steps a second
+RUN_MID_SEND = {"t_echo": 0.066, "t_end": 0.372}   # a line of 101,388 bytes: the key's echo, the send's end
 
 # ============================================================== the codec =====
 # The checker's own, written from HANDS.md 1, 2 and 5; hands.py's is held against it only in
@@ -113,6 +134,11 @@ def answer_in(serial_line):
             if text is not None:
                 return text
     return None
+
+
+def sealed_count(data):
+    """The sealed answer lines in a capture of COM1 (ruling 55)."""
+    return sum(1 for x in data.split(b"\n") if answer_in(x.rstrip(b"\r")) is not None)
 
 
 def o_keys(nn, data):
@@ -407,8 +433,74 @@ def judge_once(count, early):
 
 
 def judge_human_window(seconds):
-    """4: a human byte keeps GermOS busy for the owner 5,000 ms (from the key's release, some 30 ms later)."""
-    return [] if BUSY_S - 0.1 <= seconds <= BUSY_S + 1.5 else ["human turned no %.1f s after the key, not about 5 s" % seconds]
+    """4: a human byte keeps GermOS busy for the owner 5,000 ms (from the key's release, some 30 ms later), and
+    over by the gate's own wait of QUIET_S (ruling 47): a seed still busy then would fail other cases by chance."""
+    return [] if BUSY_S - 0.1 <= seconds <= QUIET_S else ["human turned no %.1f s after the key, not about 5 s" % seconds]
+
+
+def judge_quiet(busy_end_s):
+    """Ruling 47: the gate's wait after the owner's last byte outlasts a right seed's five seconds."""
+    return [] if QUIET_S >= busy_end_s else ["the gate sends %.1f s after the key, the seed is busy until %.1f s"
+                                             % (QUIET_S, busy_end_s)]
+
+
+def hands_at_start(notes):
+    """6.4: the last note whose whole text is 'hands: off' or 'hands: on' decides; with neither, on."""
+    last = [n for n in notes if n in ("hands: off", "hands: on")]
+    return last[-1].split()[-1] if last else "on"
+
+
+def judge_note_counts(notes, counts, absent=()):
+    """Ruling 45: notes that must be there exactly so many times, and notes that must not be."""
+    p = ["the note %r %d times, not %d" % (n, notes.count(n), k) for n, k in counts.items() if notes.count(n) != k]
+    return p + ["a note %r that must not be" % n[:60] for n in absent if n in notes]
+
+
+def judge_health_order(before, health):
+    """Ruling 50: facts' health against the order of the lines on COM1, not the clock. before: every byte of
+    COM1 before the line that holds facts' answer."""
+    seen = b"S8: healthy" in before
+    if seen and health != "yes":
+        return ["S8: healthy came before facts' answer, yet it says health %s" % health]
+    if not seen and health == "yes":
+        return ["facts says health yes before S8: healthy has come"]
+    return []
+
+
+def judge_strip_in_look(screen, lit):
+    """Ruling 54: the strip's row 1 as a look copies it: 'claude ' right after the hands' own answer, not after a
+    refusal."""
+    if screen is None:
+        return ["no look"]
+    row = screen["grid"][1][:7]
+    if lit and row != b"claude ":
+        return ["a look right after the answer shows %r at row 1's start, not 'claude '" % row.decode("latin-1")]
+    if not lit and row == b"claude ":
+        return ["a look after a refusal shows 'claude ' at row 1's start"]
+    return []
+
+
+def judge_count(answers, lines):
+    """Ruling 55: one line, one answer: the sealed answer lines over a run of lines, exactly one each."""
+    return [] if answers == lines else ["%d sealed answers to %d lines" % (answers, lines)]
+
+
+def judge_mid_send(t_echo, t_end):
+    """Ruling 52: the owner's key, pressed while a long line still goes out, is echoed before its send ends."""
+    if t_echo is None:
+        return ["the owner's key was not echoed"]
+    if t_end is not None and t_echo >= t_end:
+        return ["the key's echo came %.2f s after the long line's send ended: the line was read without a pause"
+                % (t_echo - t_end)]
+    return []
+
+
+def chain_without(run, which):
+    """Ruling 46: what a seed without the 20 ms (which='20') or without the 100 ms ('100') would have stepped in
+    a run with these numbers: the app steps on at the idle rate while the line's bytes come one by one, or in
+    the 50 ms between an answer and the next line."""
+    extra = run["spans"] if which == "20" else run["gaps"]
+    return run["steps"] + run["rate"] * extra
 
 
 def strip_errors(grid):
@@ -492,15 +584,43 @@ def judge_chain(steps, lines, rate, t_chain, t_reads):
     return p
 
 
-def judge_two_rows(screen):
-    """Ruling 37 (b): the app's two rows both old or both new."""
+def judge_app_key(screen, key):
+    """Ruling 53: the calculator (stage6/echo.bin) running with the keys, the last key at its panel's row 1,
+    column 1."""
     if screen is None:
         return ["no look"]
-    a = screen["grid"][APP[0] + 1][APP[1] + 1:APP[1] + 25]
-    b = screen["grid"][APP[0] + 2][APP[1] + 1:APP[1] + 25]
-    if a not in (b"A" * 24, b"B" * 24) or b not in (b"A" * 24, b"B" * 24):
-        return ["the app's rows are %r and %r, not 24 of one letter each" % (a[:24], b[:24])]
-    return [] if a == b else ["one row of each: %r and %r" % (a[:4], b[:4])]
+    p = [] if (screen["focus"], screen["app"]) == ("app", b"calculator") else [
+        "look says focus %s app %r, not app calculator" % (screen["focus"], screen["app"])]
+    got = screen["grid"][APP[0] + 1][APP[1] + 1]
+    return p + ([] if got == key else ["the panel shows %r, not %r" % (chr(got), chr(key))])
+
+
+TWO_ROWS = (APP[0], APP[0] + APP[2] - 1)      # ruling 51: the panel's first and last rows, on the screen
+COUNT_RX = re.compile(rb"([0-9a-f]{8})\1\1")
+
+
+def judge_two_rows(screen):
+    """Rulings 37 (b) and 51: tworows' count at the panel's first and last rows, both old or both new."""
+    if screen is None:
+        return ["no look"]
+    a, b = (screen["grid"][r][APP[1] + 1:APP[1] + 25] for r in TWO_ROWS)
+    if not COUNT_RX.fullmatch(a) or not COUNT_RX.fullmatch(b):
+        return ["the app's rows are %r and %r, not a count of 8 digits three times each" % (a[:24], b[:24])]
+    return [] if a == b else ["one row of each: counts %s and %s" % (a[:8].decode(), b[:8].decode())]
+
+
+def two_rows_screen(first, last):
+    """A look's grid with tworows' counts first and last at its two rows (the offline part's)."""
+    grid = [bytearray(b" " * COLS) for _ in range(ROWS)]
+    for r, n in zip(TWO_ROWS, (first, last)):
+        grid[r][APP[1] + 1:APP[1] + 25] = (b"%08x" % n) * 3
+    return {"grid": [bytes(r) for r in grid]}
+
+
+def send_time_counts(look, count):
+    """Ruling 51: the counts a look read row by row at send time would show, from a real look's numbers: the
+    first row read at count, the last one delta seconds later, the app stepping at rate a second."""
+    return count, count + int(look["delta"] * look["rate"])
 
 # ============================================================ the pictures ====
 
@@ -516,6 +636,17 @@ def glyphs():
         t[tuple([bytes(FG) * CELL] * CELL)] = 1
         _GLYPHS = t
     return _GLYPHS
+
+
+PPM_HEAD = re.compile(rb"P6\s+(\d+)\s+(\d+)\s+255\s")
+
+
+def ppm_whole(path):
+    """Ruling 60: every byte the PPM's header promises is in the file."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    m = PPM_HEAD.match(data)
+    return bool(m) and len(data) >= m.end() + int(m.group(1)) * int(m.group(2)) * 3
 
 
 def shot_grid(path):
@@ -699,6 +830,44 @@ class Dead(Exception):
     """The seed stopped answering: the boot's later cases are not run."""
 
 
+# Ruling 58: every QEMU in a process group of its own (with its timeout and the nc the cage starts), all
+# ended together in every way a run can end: normally, by an error, by Ctrl-C, SIGTERM or SIGHUP.
+CHILDREN = set()
+_children_lock = threading.RLock()
+STOPPING = threading.Event()
+
+
+def spawn(argv):
+    with _children_lock:
+        if STOPPING.is_set():
+            raise RuntimeError("the run is stopping")
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+        CHILDREN.add(proc)
+    return proc
+
+
+def end_group(proc):
+    try:
+        os.killpg(proc.pid, 9)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+    with _children_lock:
+        CHILDREN.discard(proc)
+
+
+def end_all():
+    with _children_lock:
+        STOPPING.set()
+        procs = list(CHILDREN)
+    for proc in procs:
+        end_group(proc)
+
+
 class Twin:
     """One QEMU: the disk on AHCI port 0, serial on a unix socket (read whole by a thread, with the time each
     chunk came), the monitor on stdin (its output drained by a thread), the stand-in broker behind the cage."""
@@ -719,7 +888,7 @@ class Twin:
                 "-chardev", "socket,id=s0,path=%s,server=on,wait=off,logfile=%s" % (self.sock, self.log),
                 "-serial", "chardev:s0", "-monitor", "stdio"]
         self.argv = argv
-        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.proc = spawn(argv)
         self.buf, self.stamps, self.mon = bytearray(), [], bytearray()
         self.cv = threading.Condition()
         self.sk = None
@@ -737,6 +906,8 @@ class Twin:
             except OSError:
                 time.sleep(0.1)
         if self.sk is None:
+            end_group(self.proc)
+            self.broker.close()
             raise RuntimeError("the serial socket never came")
         threading.Thread(target=self.read_serial, daemon=True).start()
 
@@ -822,8 +993,8 @@ class Twin:
         self.last_human = time.time()
 
     def quiet(self):
-        """Until 5.2 s after the owner's last byte: the 5,000 ms of HANDS.md 4 run out."""
-        left = self.last_human + BUSY_S + 0.2 - time.time()
+        """Until QUIET_S after the owner's last byte: the 5,000 ms of HANDS.md 4 run out (ruling 47)."""
+        left = self.last_human + QUIET_S - time.time()
         if left > 0:
             time.sleep(left)
 
@@ -846,19 +1017,17 @@ class Twin:
         return prev
 
     def one_shot(self, tag):
+        """Ruling 60: a picture half written is waited for, until its header's size has come or 20 s are up."""
         path = os.path.join(self.work, "shot-%s.ppm" % tag)
         if os.path.exists(path):
             os.remove(path)
         self.tell("screendump " + path)
-        end, last = time.time() + 20, -1
+        end = time.time() + 20
         while time.time() < end:
             time.sleep(0.1)
-            if os.path.exists(path):
-                size = os.path.getsize(path)
-                if size > 0 and size == last:
-                    return shot_grid(path)
-                last = size
-        raise RuntimeError("no screendump")
+            if os.path.exists(path) and ppm_whole(path):
+                return shot_grid(path)
+        raise RuntimeError("no whole screendump in 20 s")
 
     def xp64(self, addr):
         with self.cv:
@@ -895,7 +1064,8 @@ class Twin:
         t0 = time.time()
         self.send(line + end, gap, piece)
         nudge_at = t0 + 3.0
-        ex = {"answers": [], "parts": [], "raw": b"", "waited_s": limit, "t_sent": t0, "t_end": None}
+        ex = {"answers": [], "parts": [], "raw": b"", "waited_s": limit, "t_sent": t0, "t_sent_end": time.time(),
+              "t_end": None, "pos": pos, "at": None}
         last_new = time.time()
         seen = 0
         while True:
@@ -904,9 +1074,12 @@ class Twin:
             complete, offs = lines[:-1], 0
             ex["answers"], ex["parts"] = [], []
             for raw in complete:
+                start = pos + offs
                 offs += len(raw) + 1
                 t = answer_in(raw.rstrip(b"\r"))
                 if t is not None:
+                    if not ex["answers"]:
+                        ex["at"] = start         # where the line holding the first answer begins on COM1
                     ex["answers"].append(t)
                     ex["t_end"] = self.time_at(pos + offs - 1)
                 elif re.search(rb"order: [^\r]*", raw):
@@ -924,7 +1097,7 @@ class Twin:
             if ex["parts"] and not a:
                 break
             now = time.time()
-            if now - t0 > limit:
+            if now - t0 > limit or self.proc.poll() is not None:
                 break
             if nudge and not a and now >= nudge_at:
                 self.send(b"\n")
@@ -977,8 +1150,8 @@ class Twin:
         try:
             self.proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
+            pass
+        end_group(self.proc)                 # the timeout and the cage's nc with it (ruling 58)
         self.broker.close()
         try:
             self.sk.close()
@@ -1103,13 +1276,29 @@ def boot_orders(b):
                sealed(b"germos keys 00 07"), sealed(b"germos keys 00 " + b"61" * 25), sealed(b"germos keys 00 "),
                sealed(b"germos keys 0 61"), sealed(b"germos look x")]
         p, came = [], []
+        pos = tw.mark()
         for line in bad:
             ex = tw.ask(line)
             came.append(came_of(ex))
             order = "keys" if b" keys " in line else "facts"
             p += ["%r: %s" % (line.decode()[:40], x) for x in judge_answer(ex, order, 0, b"hand: ?")]
-        return "hand: ? to eleven lines that are not exact (2.3)", "; ".join(came[:2]), p
+        time.sleep(0.3)                      # a second answer to the last line would come within a turn
+        p += judge_count(sealed_count(tw.since(pos)), len(bad))
+        return "hand: ? to eleven lines that are not exact (2.3), one answer each", "; ".join(came[:2]), p
     b.case("damaged-sum", damaged)
+
+    def line_ends():
+        """Ruling 61: CR alone and CR LF end a line; the LF of a CR LF is an empty line, ignored (2.1)."""
+        p, came = [], []
+        pos = tw.mark()
+        for end in (b"\r", b"\r\n"):
+            ex = tw.ask(o_word(b"facts"), end=end, nudge=False, limit=10)
+            came.append(came_of(ex)[:40])
+            p += ["ended by %r: %s" % (end, x) for x in judge_answer(ex, "facts", None, FACTS_RX)]
+        time.sleep(0.3)
+        p += judge_count(sealed_count(tw.since(pos)), 2)
+        return "facts answered once when its line ends in CR, and once when in CR LF", "; ".join(came), p
+    b.case("line-ends-cr-crlf", line_ends)
 
     def lost_end():
         line = o_word(b"facts")
@@ -1186,8 +1375,8 @@ def boot_orders(b):
         if not p:
             ex2, text = facts_of(tw)
             p += judge_facts(text, {"line": "hands", "last": "%02x" % state["nn"]})
-            ex3, p3, screen = look_now(tw)
-            p += p3
+            ex3, p3, screen = look_now(tw)      # within 3 s of keys' answer: the strip's word lit (ruling 54)
+            p += p3 + judge_strip_in_look(screen, True)
             if screen and screen["cursor"]:
                 c0, r0 = screen["cursor"]
                 if screen["grid"][r0][c0 - 6:c0] != b"> 2+3=":
@@ -1250,8 +1439,24 @@ def boot_orders(b):
         p += judge_facts(text, {"hands": "on", "line": "none"})
         return "hand: keys NN TT refused to ! trial, ! trial 2, ! hands off, ! hands on", "; ".join(came[:2]), p
     b.case("keys-refused-at-words", refused_words)
-    b.later("no-refused-notes", lambda notes: ("no note of the refused words", "%d notes" % len(notes),
-                                                judge_notes(notes, [], ["hands: off", "hands: on", "hands: typed ! trial"])))
+
+    def whose_enter():
+        """Ruling 49: the hands type '! hands off' without Enter; the owner's Enter first empties the hands' line
+        (6.1), then acts on an empty line: hands on, line none, and no note (counted in no-refused-notes)."""
+        w, c, p, ex = keys_case(tw, b"! hands off", "all")
+        pos = tw.mark()
+        tw.key("ret")
+        m, _ = tw.wait_rx(rb"\r\n", pos, 10)
+        if not m:
+            p.append("no echo of the owner's Enter")
+        ex2, text = facts_of(tw)
+        p += judge_facts(text, {"hands": "on", "line": "none"})
+        tw.quiet()
+        return "the hands' '! hands off', the owner's Enter: hands on, line none, no note", c, p
+    b.case("owner-enter-on-hands-words", whose_enter)
+    b.later("no-refused-notes", lambda notes: (
+        "'hands: off' and 'hands: on' once each, as the owner typed them; no note of the hands' words",
+        "%d notes" % len(notes), judge_note_counts(notes, NOTES_ORDERS, ORDERS_ABSENT)))
 
     def full():
         ok, ex = hands_type(tw, filler(HANDS_MAX).encode())
@@ -1267,6 +1472,7 @@ def boot_orders(b):
                                        judge_notes(notes, ["hands: typed " + filler(HANDS_MAX)])))
 
     def busy_then_line():
+        time.sleep(SHOW_S + 0.5)             # the last own answer's word is out (6.6)
         pos = tw.mark()
         tw.typed("q", pos)
         p, came = [], []
@@ -1274,9 +1480,9 @@ def boot_orders(b):
         ex = tw.ask(o_keys(nn, b"a"))
         came.append(came_of(ex))
         p += judge_answer(ex, "keys", nn, b"hand: busy")
-        ex, p3, screen = look_now(tw)
+        ex, p3, screen = look_now(tw)        # right after a refusal: the strip's word dark (ruling 54)
         came.append(came_of(ex)[:40])
-        p += p3
+        p += p3 + judge_strip_in_look(screen, False)
         ex, text = facts_of(tw)
         p += judge_facts(text, {"human": "yes", "line": "owner"})
         ex = tw.ask(o_begin(73728, b"0" * 64))
@@ -1293,6 +1499,7 @@ def boot_orders(b):
                 break
             time.sleep(0.2)
         t_no = time.time()
+        NUMBERS["human_no_s"] = round(t_no - t_key, 2)
         p += judge_human_window(t_no - t_key)
         nn = tw.next_nn()
         ex = tw.ask(o_keys(nn, b"a"))
@@ -1331,20 +1538,54 @@ def boot_orders(b):
     b.case("seed-refusals-1054-1055", seed_refusals)
 
     def long_line():
-        text = b"germos look " + b"a" * (5000 - 12)
+        """Ruling 52: a long line sent without a pause by a thread of its own, the socket's buffer kept small so
+        that the send lasts as long as the seed takes to read it; the owner's key comes while it still goes out,
+        and its echo must come before the send ends; then one hand: ?."""
         pos = tw.mark()
-        tw.send(text[:2500])
+        st = {"sent": 12, "t_end": None}
+        echoed = threading.Event()
+        old = tw.sk.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)
+        tw.sk.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+
+        def sender():
+            try:
+                tw.sk.sendall(b"germos look ")
+                chunk, more, stop_at = b"a" * 1024, 64, time.time() + 40
+                while more > 0 and time.time() < stop_at and st["sent"] < (4 << 20):
+                    tw.sk.sendall(chunk)
+                    st["sent"] += len(chunk)
+                    if echoed.is_set():
+                        more -= 1                # 64 KiB more after the echo, still without a pause
+                tw.sk.sendall(b"\n")
+            except OSError:
+                pass
+            st["t_end"] = time.time()
+        th = threading.Thread(target=sender, daemon=True)
+        t0 = time.time()
+        th.start()
+        while st["sent"] < 16 * 1024 and time.time() < t0 + 10 and th.is_alive():
+            time.sleep(0.01)
+        going = th.is_alive()
         tw.type("k")
-        m, _ = tw.wait_rx(rb"k", pos, 15)
-        p = [] if m else ["the owner's key was not served while the line came"]
-        early = answer_in(tw.since(pos).split(b"\r\n")[0]) if b"\r\n" in tw.since(pos) else None
-        ex = tw.ask(text[2500:], nudge=False, limit=30)
-        time.sleep(1.0)        # a second answer to one line would come within a turn
-        extra = [a for a in (answer_in(x.rstrip(b"\r")) for x in tw.since(pos).split(b"\n")) if a]
-        p += judge_answer(ex, "look", None, b"hand: ?") + judge_once(len(extra), early)
+        m, at = tw.wait_rx(rb"k", pos, 30)
+        t_echo = tw.time_at(at - 1) if m else None
+        echoed.set()
+        th.join(60)
+        tw.sk.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, old)
+        early = sealed_count(tw.since(pos)[:at - pos]) > 0
+        tw.wait_rx(rb"hand: [^\r\n]*\r\n|order: [^\r\n]*\r\n", at if m else pos, 30)
+        time.sleep(1.0)                          # a second answer to one line would come within a turn
+        answers = [a for a in (answer_in(x.rstrip(b"\r")) for x in tw.since(pos).split(b"\n")) if a]
+        NUMBERS["mid_send"] = {"t_echo": round(t_echo - t0, 3) if t_echo else None,
+                               "t_end": round(st["t_end"] - t0, 3) if st["t_end"] else None, "bytes": st["sent"]}
+        p = [] if going else ["the long line's send ended before the owner's key was pressed"]
+        p += judge_mid_send(t_echo, st["t_end"]) + judge_once(len(answers), early)
+        if answers[:1] != [b"hand: ?"]:
+            p.append("the answer is %r, not 'hand: ?'" % (answers[:1],))
         tw.type("\b")
-        return "the owner's key served mid-line, then one hand: ? at the end of 5,000 bytes", came_of(ex), p
-    b.case("line-5000-key-between", long_line)
+        return ("the owner's key echoed while a line of %d bytes still went out, then one hand: ?" % st["sent"]), \
+            " | ".join(a.decode("latin-1")[:40] for a in answers[:2]) or "nothing", p
+    b.case("long-line-key-mid-send", long_line)
 
     def off_precedence():
         tw.quiet()
@@ -1373,11 +1614,11 @@ def boot_orders(b):
         ex = tw.ask(o_begin(1, b"0" * 64))
         p += judge_answer(ex, "seed begin", None, b"hand: off")
         pos = tw.mark()
-        tw.type("quiet words\n")
+        tw.type("quiet wordx\bs\n")          # a Backspace in the silence too (ruling 61): the note is 'quiet words'
         tw.type("! hands on\n")
         time.sleep(1.0)                      # nothing comes back to wait for: the echo is what must not come
         seg_off = machine_out(tw.since(pos))
-        p += judge_silent(seg_off, [b"quiet words", b"! hands on", b"quiet"])
+        p += judge_silent(seg_off, [b"quiet words", b"! hands on", b"quiet"]) + judge_rub(seg_off, 0, silent=True)
         if b"! hands off\r\n" not in seg_on:
             p.append("'! hands off' and its Enter were not echoed")
         if b"\r\n" in seg_off:
@@ -1399,6 +1640,23 @@ def boot_orders(b):
 
 def boot_restart(b):
     tw, ctx = b.tw, b.ctx
+
+    def start_off():
+        """Ruling 48: planted 'hands: on', then later 'hands: off': off from the start, before anything is typed.
+        Then the owner turns them on, with a Backspace in the silence (ruling 61)."""
+        ex, text = facts_of(tw)
+        p = judge_answer(ex, "facts", None, FACTS_RX) + judge_facts(text, {"hands": hands_at_start(ON_THEN_OFF)})
+        pos = tw.mark()
+        tw.type("! hands onx\b\n")
+        time.sleep(1.0)
+        seg = machine_out(tw.since(pos))
+        p += judge_silent(seg, [b"! hands on", b"hands onx"]) + judge_rub(seg, 0, silent=True)
+        ex2, t2 = facts_of(tw)
+        p += judge_facts(t2, {"hands": "on"})
+        tw.quiet()
+        return "facts hands off at the start after 'hands: on' then 'hands: off'; COM1 silent, 0x08 too, " \
+            "until ! hands on", came_of(ex)[:80], p
+    b.case("start-on-then-off", start_off)
 
     def off_restart():
         pos = tw.mark()
@@ -1443,8 +1701,10 @@ def boot_restart(b):
         return ("hands off kept over germos restart: facts hands off at ready, keys and look hand: off, COM1 silent "
                 "(the molt order's 0x08 too), keys all after ! hands on"), "; ".join(came), p
     b.case("hands-off-over-restart", off_restart)
-    b.later("notes-over-restart", lambda notes: ("'hands: off', 'secret', 'hands: on'", "%d notes" % len(notes),
-                                                 judge_notes(notes, ["hands: off", "secret", "hands: on"])))
+    b.later("notes-over-restart", lambda notes: ("'hands: off', 'secret', 'hands: on' after the planted notes",
+                                                 "%d notes" % len(notes),
+                                                 judge_notes(notes[len(ctx["planted"]):],
+                                                             ["hands: off", "secret", "hands: on"])))
 
 # --- boots C, D: the emptying by germos molt undo, of the owner's lines
 
@@ -1597,11 +1857,14 @@ def boot_app(b):
         rate = (s_b - s_a) / (t_b - t_a)
         p, came = [], []
         t_first = time.time()
-        ex = None
+        pos = tw.mark()
+        ex, spans, gaps = None, 0.0, 0.0
         for k in range(CHAIN):
             if ex is not None:
                 time.sleep(max(0.0, (ex["t_end"] or time.time()) + 0.050 - time.time()))
+                gaps += time.time() - (ex["t_end"] or time.time())
             ex = tw.ask(o_word(b"facts"), piece=1, gap=0.010, nudge=False, limit=10)
+            spans += ex["t_sent_end"] - ex["t_sent"]
             p += ["line %d: %s" % (k + 1, x) for x in judge_answer(ex, "facts", None, FACTS_RX)]
             if len(came) < 1:
                 came.append(came_of(ex)[:40])
@@ -1609,22 +1872,44 @@ def boot_app(b):
         s_c, t_c = tw.obs_steps(), time.time()
         steps = s_c - s_b
         idle = rate * (t_last - t_first)
-        p += judge_chain(steps, CHAIN, rate, t_last - t_first, (t_c - t_b) - (t_last - t_first))
+        t_reads = (t_c - t_b) - (t_last - t_first)
+        NUMBERS["chain"] = {"rate": round(rate, 1), "steps": steps, "t_chain": round(t_last - t_first, 3),
+                            "t_reads": round(t_reads, 3), "spans": round(spans, 3), "gaps": round(gaps, 3)}
+        p += judge_chain(steps, CHAIN, rate, t_last - t_first, t_reads)
+        time.sleep(0.3)
+        p += judge_count(sealed_count(tw.since(pos)), CHAIN)     # one line, one answer (ruling 55)
         return ("%d lines in pieces 10 ms apart, each 50 ms after an answer, with the app running: read whole, and "
                 "at most one app step a line" % CHAIN), "%s; %d steps, %.0f idle" % ("; ".join(came), steps, idle), p
     b.case("pieces-app-steps", pieces)
 
     def two_rows():
+        """Rulings 37 (b) and 51: LOOKS looks while tworows redraws its count at the panel's first and last rows
+        in every step; the times of the rows' lines and the step rate are kept for the offline part."""
         tw.type("\x1b")
         pos = tw.mark()
         tw.typed("! tworows\n", pos)
         tw.quiet()
-        p, came = [], []
-        for k in range(5):
+        p, came, deltas = [], [], []
+        s0, t0 = tw.obs_steps(), time.time()
+        for k in range(LOOKS):
             ex, pl, screen = look_now(tw)
             came.append(came_of(ex)[:30])
             p += pl + judge_two_rows(screen)
-        return "five looks while an app redraws two rows: both old or both new", "; ".join(came[:2]), p
+            lines = ex["raw"].split(b"\n")
+            offs, when = ex["pos"], {}
+            for raw in lines:
+                t = answer_in(raw.rstrip(b"\r"))
+                offs += len(raw) + 1
+                for r in TWO_ROWS:
+                    if t is not None and t.startswith(b"look: row %03x" % r):
+                        when[r] = tw.time_at(offs - 1)
+            if len(when) == 2:
+                deltas.append(when[TWO_ROWS[1]] - when[TWO_ROWS[0]])
+        s1, t1 = tw.obs_steps(), time.time()
+        NUMBERS["look"] = {"delta": round(min(deltas), 3) if deltas else None, "rate": round((s1 - s0) / (t1 - t0), 1),
+                           "deltas": [round(d, 3) for d in deltas]}
+        return "%d looks while an app redraws the panel's first and last rows: both old or both new" % LOOKS, \
+            "; ".join(came[:2]), p
     b.case("look-two-rows", two_rows)
 
 # --- boots H, I, J: generic, shadow and live; facts' health; the owner's byte during a long Enter
@@ -1634,25 +1919,29 @@ def boot_kinds(b, kind):
     tw, ctx = b.tw, b.ctx
 
     def health():
-        pos_ready = tw.since(0).rfind(READY)
-        healthy_before = b"S8: healthy" in tw.since(0)
+        """5.3 and ruling 50: health none on a boot without a part; on one with a part, no in a facts answered
+        before S8: healthy has come on COM1 and yes in one answered after it, by the order of the lines."""
         ex, text = facts_of(tw)
         d = read_facts(text)
         p = judge_answer(ex, "facts", None, FACTS_RX)
+        seen = []
         if kind == "generic":
             p += judge_facts(text, {"health": "none"})
         elif d:
-            if healthy_before and d["health"] != "yes":
-                p.append("S8: healthy came before the order, but facts says health %s" % d["health"])
-            if d["health"] not in ("yes", "no"):
-                p.append("a boot that loaded a part says health %s" % d["health"])
+            p += judge_health_order(tw.since(0)[:ex["at"]], d["health"])
+            seen.append(d["health"])
             m, _ = tw.wait_rx(rb"S8: healthy", 0, 180)
             if not m:
                 p.append("no S8: healthy within 180 s")
             else:
                 ex, text = facts_of(tw)
+                d = read_facts(text)
                 p += judge_facts(text, {"health": "yes"})
-        return "facts' health on a %s boot" % kind, came_of(ex)[:80], p
+                if d:
+                    p += judge_health_order(tw.since(0)[:ex["at"]], d["health"])
+                    seen.append(d["health"])
+        return "facts' health on a %s boot, by the order of the lines on COM1" % kind, \
+            "health %s; %s" % (" then ".join(seen) or "-", came_of(ex)[:60]), p
     b.case("facts-health", health)
 
     def human_line():
@@ -1704,9 +1993,33 @@ def boot_kinds(b, kind):
         b.case("long-enter-%s" % by, long_enter)
 
     if kind == "generic":
+        def after_enter():
+            """Ruling 53: '? q' Enter 'ab', left alone: all six taken, the two after the question's answer."""
+            tw.quiet()
+            tw.broker.hold = False
+            nn = tw.next_nn()
+            ex = tw.ask(o_keys(nn, b"? q\rab"), limit=90)
+            p = judge_answer(ex, "keys", nn, b"hand: keys %02x 06 all" % nn)
+            if not p:
+                w2, c2, p2, ex2 = keys_case(tw, b"\x08\x08", "all")
+                p += p2
+            return "hand: keys %02x 06 all to '? q' Enter 'ab' left alone" % nn, came_of(ex), p
+        b.case("keys-after-enter", after_enter)
+
+        def to_app():
+            """Ruling 53: '! calculator' Enter '7': all fourteen taken, and the 7 in the calculator's panel."""
+            w, c, p, ex = keys_case(tw, b"! calculator\r7", "all")
+            ex2, p2, screen = look_now(tw)
+            p += p2 + judge_app_key(screen, ord("7"))
+            tw.type("\x1b")
+            tw.quiet()
+            return w + ", and the 7 in the panel", c, p
+        b.case("keys-to-app", to_app)
+
         def pointer():
-            """5.2: after a mouse packet (the long Enter's move), look names the pointer's cell; the screen
-            matches look everywhere but the arrow's cells."""
+            """5.2: after a mouse packet, look names the pointer's cell; the screen matches look everywhere but
+            the arrow's cells. The case moves the mouse itself, whatever the cases before it did."""
+            tw.mouse(8, -6)
             tw.quiet()
             before = tw.shot("pointer-before")
             ex, p, screen = look_now(tw)
@@ -1747,7 +2060,19 @@ def boot_handoff(b, variant):
     want = {"place": "none", "try": "no", "sha": "-", "seq": "-", "good": "-", "state": "-"}
     if variant == "held":
         want = {"place": "file", "try": "no", "sha": ctx["sha16"], "seq": "-", "good": "-", "state": "-"}
+    if variant == "none":                    # ruling 48: planted 'hands: off', then later 'hands: on'
+        want = dict(want, hands=hands_at_start(OFF_THEN_ON))
     b.case("facts-%s" % variant, lambda: facts_case(tw, ctx, want, "facts with %s" % variant))
+    if variant == "badcrc":
+        def trial2_enter():
+            """Ruling 49: with trial two in progress (planted), the hands' Enter on an empty line is '! trial 2'
+            and is refused at the word: hand: keys NN 01 refused, no sitting."""
+            w, c, p, ex = keys_case(tw, b"\r", "refused")
+            g = tw.shot("trial2-enter")
+            if grid_text(g, 1).startswith(b"trial2"):
+                p.append("a sitting began (the strip's mode field %r)" % grid_text(g, 1)[:18].decode())
+            return w + ", trial two in progress, no sitting", c, p
+        b.case("hands-enter-trial2", trial2_enter)
 
     def none():
         p, came = [], []
@@ -1759,6 +2084,20 @@ def boot_handoff(b, variant):
             p += ["%s: %s" % (order, x) for x in judge_answer(ex, order, 0 if order == "seed put" else None, b"seed: none")]
         return "seed: none to every seed order", "; ".join(came[:2]), p
     b.case("seed-none-%s" % variant, none)
+    if variant == "held":
+        def backslash():
+            """Ruling 61: a backslash on the screen: look sends it as \\5c, and the cell is the screen's."""
+            pos = tw.mark()
+            tw.typed("a\\b", pos)
+            before = tw.shot("backslash-before")
+            ex, p, screen = look_now(tw)
+            after = tw.shot("backslash-after")
+            if not any(b"a\\5cb" in x for x in ex["answers"] if x.startswith(b"look: row ")):
+                p.append("no look row carries 'a\\5cb'")
+            if screen:
+                p += judge_look_vs_shot(screen, after, before)
+            return "the owner's 'a\\b' sent as a\\5cb, cell by cell the screen", came_of(ex)[:60], p
+        b.case("look-backslash", backslash)
 
 # --- boot N: a sitting
 
@@ -1842,7 +2181,7 @@ def boot_seed6(b):
         if ex2["answers"][:1] != ex["answers"][:1]:
             p.append("the repeat of a click: %s" % came_of(ex2))
         ex3, text = facts_of(tw)
-        p += judge_facts(text, {"app": "calculator"})
+        p += judge_facts(text, CLICK_WANT)      # ruling 56: the app has the focus; a second press would move it
         nn2 = tw.next_nn()
         tw.ask(o_keys(nn2, b"\x1b"))
         return "hand: click NN on the choices row's calculator: launched; the repeat the same", came_of(ex), p
@@ -1872,7 +2211,7 @@ def boots(seed):
     gen = BASE_NOTES + GENERIC
     out = [
         ("orders", gen, home, "valid", boot_orders),
-        ("restart", gen, home, "valid", boot_restart),
+        ("restart", gen + ON_THEN_OFF, home, "valid", boot_restart),
         ("molt-57-58", gen, home, "valid", lambda b: boot_empty_molt(b, (57, 58))),
         ("molt-487", gen, home, "valid", lambda b: boot_empty_molt(b, (HANDS_MAX,))),
         ("key-empty", gen, home, "valid", lambda b: boot_empty_key(b, (57, 58, HANDS_MAX))),
@@ -1882,8 +2221,8 @@ def boots(seed):
         ("shadow", BASE_NOTES + ["molt i8042 shadow %s 3 1000 5000" % LIVE_SHA16], home + [live], "valid",
          lambda b: boot_kinds(b, "shadow")),
         ("live", BASE_NOTES + i8042_history(), home + [live], "valid", lambda b: boot_kinds(b, "live")),
-        ("no-handoff", gen, home, "none", lambda b: boot_handoff(b, "none")),
-        ("spoilt-handoff", gen, home, "badcrc", lambda b: boot_handoff(b, "badcrc")),
+        ("no-handoff", gen + OFF_THEN_ON, home, "none", lambda b: boot_handoff(b, "none")),
+        ("spoilt-handoff", gen + TRIAL2_OPEN, home, "badcrc", lambda b: boot_handoff(b, "badcrc")),
         ("held-handoff", gen, home, "held", lambda b: boot_handoff(b, "held")),
         ("sitting", gen, home, "valid", boot_sitting),
     ]
@@ -1904,6 +2243,17 @@ def handoff_for(variant, sha8):
 
 
 def run_boot(spec, ctx):
+    """One boot, whatever happens in it: an error outside its cases is that boot's failure (ruling 59)."""
+    t0 = time.time()
+    try:
+        return run_boot_inner(spec, ctx)
+    except Exception as exc:   # noqa: BLE001
+        b = Boot(spec[0], None, ctx)
+        b.results.append(("boot", False, "the boot to run", "an error: %s: %s" % (type(exc).__name__, exc), ["error"]))
+        return b, time.time() - t0
+
+
+def run_boot_inner(spec, ctx):
     name, notes, entries, variant, fn = spec
     work = os.path.join(OUT, "twin", name)
     if os.path.isdir(work):
@@ -1931,11 +2281,14 @@ def run_boot(spec, ctx):
                       "%s, then the seed's ready line" % want_st.decode(), "; ".join(x.decode() for x in standin), []))
     try:
         fn(b)
+    except Exception as exc:   # noqa: BLE001  - ruling 59: the cases run so far are kept
+        b.results.append(("cases", False, "the boot's cases to run", "an error: %s: %s" % (type(exc).__name__, exc),
+                          ["error"]))
     finally:
         tw.stop()
     try:
         notes_now = disk_notes(disk)
-    except ValueError as exc:
+    except Exception as exc:   # noqa: BLE001
         notes_now = []
         b.results.append(("notes", False, "a notebook on the disk", str(exc), ["no notebook"]))
     for cname, judge in b.deferred:
@@ -1944,7 +2297,8 @@ def run_boot(spec, ctx):
         except Exception as exc:   # noqa: BLE001
             waited, came, problems = "the notes", "an error: %s" % exc, ["error"]
         b.results.append((cname, not problems, waited, came, problems))
-    shutil.copyfile(tw.log, os.path.join(work, "serial.log"))
+    if os.path.exists(tw.log):
+        shutil.copyfile(tw.log, os.path.join(work, "serial.log"))
     return b, time.time() - t0
 
 
@@ -1967,18 +2321,28 @@ def twin_part(seed, efi, jobs, only):
         ctx["esp"][variant] = esp
     specs = [s for s in boots(seed) if not only or s[0] in only]
     t0 = time.time()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        futs = {pool.submit(run_boot, s, ctx): s[0] for s in specs}
-        done = {}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
+    futs = {pool.submit(run_boot, s, ctx): s[0] for s in specs}
+    done = {}
+    try:
         for f in concurrent.futures.as_completed(futs):
-            b, secs = f.result()
+            try:
+                b, secs = f.result()
+            except Exception as exc:   # noqa: BLE001  - ruling 59: that boot's failure, the others go on
+                b, secs = Boot(futs[f], None, ctx), 0.0
+                b.results.append(("boot", False, "the boot to run", "an error: %s" % exc, ["error"]))
             done[futs[f]] = (b, secs)
             say("--- boot %s: %.0f s" % (futs[f], secs))
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)     # ruling 58: queued boots are dropped
     for s in specs:
         b, secs = done[s[0]]
         for name, ok, waited, came, problems in b.results:
             result("%s/%s" % (s[0], name), ok, waited, came, problems)
     say("the twin part: %d boots, %.0f s, at most %d beside each other" % (len(specs), time.time() - t0, jobs))
+    with open(os.path.join(OUT, "numbers.txt"), "w") as fh:
+        for k in sorted(NUMBERS):
+            fh.write("%s %r\n" % (k, NUMBERS[k]))
 
 # ============================================================== offline =======
 
@@ -2199,13 +2563,15 @@ def offline():
     f("a look naming a cursor the screen does not show", judge_look_vs_shot(screen, no_block))
     t2 = texts[:6] + [b"look: row 005 > 2+3=\\01"] + texts[7:]
     f("a look sending the block cursor as a cell", judge_look_vs_shot(judge_look(t2)[1], shot))
-    # the two rows
-    rows_ok = [bytearray(b" " * COLS) for _ in range(ROWS)]
-    rows_ok[APP[0] + 1][APP[1] + 1:APP[1] + 25] = b"A" * 24
-    rows_ok[APP[0] + 2][APP[1] + 1:APP[1] + 25] = b"A" * 24
-    g("two rows both A", judge_two_rows({"grid": [bytes(r) for r in rows_ok]}))
-    rows_ok[APP[0] + 2][APP[1] + 1:APP[1] + 25] = b"B" * 24
-    f("one row of each", judge_two_rows({"grid": [bytes(r) for r in rows_ok]}))
+    # the two rows (rulings 37 (b) and 51): the panel's first and last, tworows' count in both
+    g("the panel's first and last rows at the same count", judge_two_rows(two_rows_screen(0x1234, 0x1234)))
+    f("one row of each", judge_two_rows(two_rows_screen(0x1234, 0x1235)))
+    first, last = send_time_counts(RUN_LOOK, 0x1234)
+    f("51: a look read row by row at send time, run 1's times (%.2f s, %.0f steps a second): counts %x "
+      "and %x" % (RUN_LOOK["delta"], RUN_LOOK["rate"], first, last), judge_two_rows(two_rows_screen(first, last)))
+    f("51: the old rows (panel rows 1 and 2, A and B) read as the new judge reads", judge_two_rows(
+        {"grid": [b" " * COLS] * APP[0] + [b" " * (APP[1] + 1) + b"A" * 24 + b" " * (COLS - APP[1] - 25)] * 2
+         + [b" " * COLS] * (ROWS - APP[0] - 2)}))
     # the strip's word
     lit = [list(r) for r in shot]
     lit[1][:18] = list(b"claude prompt    ")[:18] + [0x20] * (18 - len(b"claude prompt    "[:18]))
@@ -2282,11 +2648,115 @@ def offline():
     f("the app stepping on as when idle while ten lines came", judge_chain(118, 10, 40.0, 3.0, 0.2))
     f("a twin too slow to tell", judge_chain(5, 10, 2.0, 3.0, 0.2))
 
+    # ---- the gate's review, rulings 45 to 56: each judge the twin uses, fed what a right and a wrong seed give
+    sha = "718f54c91a341879"
+
+    def facts_line(**kw):
+        a = dict(focus="prompt", app=None, hands_on=True, line="none", human=False, health="none", last=None)
+        a.update(kw)
+        return hands.facts_text("5", "file", False, sha, 1, "file", "settled", COLS, ROWS, a["focus"], a["app"],
+                                a["hands_on"], a["line"], a["human"], a["health"], a["last"])
+    # 45
+    right = BASE_NOTES + GENERIC + ["hands: typed 2+3=", "hands: off", "quiet words", "hands: on"]
+    g("45: boot orders' notes, 'hands: off' and 'hands: on' once each as the owner typed them (the old judge "
+      "wanted them absent)", judge_note_counts(right, NOTES_ORDERS, ORDERS_ABSENT))
+    f("45: the hands' refused '! hands off' journaled as well", judge_note_counts(
+        right[:-3] + ["hands: off"] + right[-3:], NOTES_ORDERS, ORDERS_ABSENT))
+    f("45: the hands' line journaled at the owner's Enter", judge_note_counts(
+        right + ["hands: typed ! hands off"], NOTES_ORDERS, ORDERS_ABSENT))
+    # 46
+    rc = RUN_CHAIN
+    g("46: the chain, run 1's numbers (%d steps, %.0f a second)" % (rc["steps"], rc["rate"]),
+      judge_chain(rc["steps"], CHAIN, rc["rate"], rc["t_chain"], rc["t_reads"]))
+    f("46: a seed without the 20 ms, run 1's numbers: %.0f steps" % chain_without(rc, "20"),
+      judge_chain(chain_without(rc, "20"), CHAIN, rc["rate"], rc["t_chain"], rc["t_reads"]))
+    f("46: a seed without the 100 ms, run 1's numbers: %.0f steps" % chain_without(rc, "100"),
+      judge_chain(chain_without(rc, "100"), CHAIN, rc["rate"], rc["t_chain"], rc["t_reads"]))
+    # 47
+    g("47: a right seed busy until 5.6 s after the key is waited out (the old 5.2 s was not)", judge_quiet(5.6))
+    g("47: run 1's human no at %.2f s is waited out" % RUN_HUMAN_NO_S, judge_quiet(RUN_HUMAN_NO_S))
+    f("47: human yes 6.2 s after the key, past the gate's wait (the old judge let 6.5 s through)",
+      judge_human_window(6.2))
+    # 48
+    g("48: 'hands: on' then 'hands: off' planted: facts hands off", judge_facts(
+        facts_line(hands_on=False), {"hands": hands_at_start(ON_THEN_OFF)}))
+    f("48: a seed that reads the first of the two notes: hands on after 'on' then 'off'", judge_facts(
+        facts_line(hands_on=True), {"hands": hands_at_start(ON_THEN_OFF)}))
+    f("48: a seed that reads the first of the two notes: hands off after 'off' then 'on'", judge_facts(
+        facts_line(hands_on=False), {"hands": hands_at_start(OFF_THEN_ON)}))
+    # 49
+    f("49: the owner's Enter taking the hands' '! hands off' as the word", judge_facts(
+        facts_line(hands_on=False), {"hands": "on", "line": "none"}))
+    f("49: the owner's Enter leaving the hands' line in place", judge_facts(
+        facts_line(line="hands"), {"hands": "on", "line": "none"}))
+    f("49: the hands' Enter on an empty line taken while trial two is in progress", judge_answer(
+        made_exchange([sealed(b"hand: keys 05 01 all")]), "keys", 5, b"hand: keys 05 01 refused"))
+    # 50
+    ready = b"S7: keyboard ready\r\nS8: part loaded\r\n"
+    g("50: health no before S8: healthy", judge_health_order(ready, "no"))
+    g("50: health yes after S8: healthy", judge_health_order(ready + b"S8: healthy\r\n", "yes"))
+    f("50: health yes before S8: healthy (the old case let it through)", judge_health_order(ready, "yes"))
+    f("50: health no after S8: healthy", judge_health_order(ready + b"S8: healthy\r\n", "no"))
+    # 52
+    rm = RUN_MID_SEND
+    g("52: run 1: the key echoed at %.2f s, the send ended at %.2f s" % (rm["t_echo"], rm["t_end"]),
+      judge_mid_send(rm["t_echo"], rm["t_end"]))
+    f("52: a seed reading the long line in one go: the echo after the send's end",
+      judge_mid_send(rm["t_end"] + 0.05, rm["t_end"]))
+    f("52: the key never echoed", judge_mid_send(None, rm["t_end"]))
+    # 53
+    f("53: '? q' Enter 'ab' stopped after the question", judge_answer(
+        made_exchange([sealed(b"hand: keys 05 04 all")]), "keys", 5, b"hand: keys 05 06 all"))
+    panel = [bytearray(b" " * COLS) for _ in range(ROWS)]
+    panel[APP[0] + 1][APP[1] + 1] = ord("7")
+    app_on = {"grid": [bytes(r) for r in panel], "focus": "app", "app": b"calculator"}
+    g("53: the 7 in the calculator's panel", judge_app_key(app_on, ord("7")))
+    f("53: the 7 left on the prompt line, the panel's dash", judge_app_key(
+        dict(app_on, grid=[bytes(r).replace(b"7", b"-") for r in panel]), ord("7")))
+    f("53: the calculator not started by the hands' Enter", judge_app_key(dict(app_on, focus="prompt", app=None),
+                                                                          ord("7")))
+    # 54
+    lit_look = {"grid": [b"up 000123".ljust(COLS), b"claude prompt".ljust(COLS)] + [b" " * COLS] * (ROWS - 2)}
+    dark_look = {"grid": [b"up 000123".ljust(COLS), b"prompt".ljust(COLS)] + [b" " * COLS] * (ROWS - 2)}
+    g("54: a look right after keys' answer with 'claude ' at row 1", judge_strip_in_look(lit_look, True))
+    g("54: a look after a refusal, dark", judge_strip_in_look(dark_look, False))
+    f("54: keys answered, the strip dark in the look", judge_strip_in_look(dark_look, True))
+    f("54: a refusal lighting the strip", judge_strip_in_look(lit_look, False))
+    # 55
+    one = b"S7: obs\r\n" + b"".join(sealed(facts_line()) + b"\r\n" for _ in range(CHAIN))
+    g("55: ten sealed answers to the chain's ten lines", judge_count(sealed_count(one), CHAIN))
+    f("55: eleven sealed answers to ten lines (each exchange still saw one)",
+      judge_count(sealed_count(one + sealed(facts_line()) + b"\r\n"), CHAIN))
+    # 56
+    g("56: after the click, app calculator with the focus", judge_facts(facts_line(focus="app", app=b"calculator"),
+                                                                       CLICK_WANT))
+    f("56: after the click, app calculator but the focus at the prompt (pressed twice)", judge_facts(
+        facts_line(focus="prompt", app=b"calculator"), CLICK_WANT))
+    # 57, 58, 60: the run's own ends
+    line, code = verdict([True] * 5, True)
+    g("57: a run with --only, every case ok, says PARTIAL and ends with 1",
+      [] if code == 1 and line.startswith("PARTIAL") else ["%s, exit %d" % (line, code)])
+    proc = spawn(["sh", "-c", "sleep 60 & sleep 60"])
+    time.sleep(0.2)
+    end_group(proc)
+    time.sleep(0.2)
+    alive = subprocess.run(["pgrep", "-g", str(proc.pid)], capture_output=True).stdout.strip()
+    g("58: a child started as QEMU is, with a child of its own, ends with its process group",
+      ["pids %r still in the group" % alive] if alive else [])
+    half = os.path.join(OUT, "half.ppm")
+    with open(half, "wb") as fh:
+        fh.write(b"P6\n4 2\n255\n" + bytes(12))
+    f("60: a picture half written is not whole", [] if ppm_whole(half) else ["not whole"])
+    with open(half, "ab") as fh:
+        fh.write(bytes(12))
+    g("60: the same picture written whole", [] if ppm_whole(half) else ["not whole"])
+
     for name, problems in good:
         result("offline/good: " + name, not problems, "PASS", "; ".join(problems) or "PASS", problems)
     for name, problems in bad:
         result("offline/bad: " + name, bool(problems), "FAIL", "; ".join(problems[:1]) if problems else "PASS: the judge "
                "let it through", [] if problems else ["not caught"])
+    say("offline: %d checks, %d failed" % (len(results), results.count(False)))
 
 # ============================================================= the report =====
 
@@ -2306,6 +2776,23 @@ def result(name, ok, waited, came, problems):
     else:
         extra = "; ".join(p for p in problems if p not in ("error",))[:400]
         say("case %s: FAIL - waited for %s; came %s%s" % (name, waited, came, ("; " + extra) if extra else ""))
+
+
+def verdict(res, partial):
+    """Ruling 57: the last line and the exit code. A run with --only is never a PASS."""
+    bad = res.count(False)
+    if partial:
+        return "PARTIAL (%d checks, %d failed; a run with --only is never a PASS)" % (len(res), bad), 1
+    if res and not bad:
+        return "PASS (%d checks)" % len(res), 0
+    return "FAIL (%d of %d)" % (bad, len(res)), 1
+
+
+def stopped(signum, _frame):
+    """Ruling 58: Ctrl-C, SIGTERM or SIGHUP: every QEMU's process group ended, nothing more run."""
+    end_all()
+    say("checkhands: stopped by signal %d; every QEMU ended" % signum)
+    os._exit(128 + signum)
 
 
 def main(argv):
@@ -2328,21 +2815,33 @@ def main(argv):
     if seed not in (5, 6):
         say("--seed is 5 or 6: the seed the criterion expects")
         return 2
+    if only is not None:
+        names = {s[0] for s in boots(seed)}
+        unknown = sorted(only - names)
+        if unknown or not only:
+            say("--only: no boot named %s; the boots are %s" % (", ".join(unknown) or "''", ", ".join(sorted(names))))
+            return 2
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stopped)
     os.makedirs(OUT, exist_ok=True)
     t0 = time.time()
-    if what in ("offline", "all"):
-        offline()
-    if what in ("twin", "all"):
-        if not os.path.exists(efi):
-            say("no seed at %s: build it with ./stage8/mkimage.sh" % efi)
-            return 2
-        twin_part(seed, efi, jobs, only)
-    bad = results.count(False)
+    try:
+        if what in ("offline", "all"):
+            offline()
+        if what in ("twin", "all"):
+            if not os.path.exists(efi):
+                say("no seed at %s: build it with ./stage8/mkimage.sh" % efi)
+                return 2
+            twin_part(seed, efi, jobs, only)
+    finally:
+        end_all()
     say("checkhands: %.0f s in all" % (time.time() - t0))
-    say("checkhands: %s" % ("PASS (%d checks)" % len(results) if not bad and results else
-                            "FAIL (%d of %d)" % (bad, len(results))))
-    return 0 if not bad and results else 1
+    line, code = verdict(results, only is not None)
+    say("checkhands: " + line)
+    return code
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    code = main(sys.argv[1:])
+    sys.stdout.flush()
+    os._exit(code)          # no worker thread of a finished or stopped run holds the exit (ruling 58)
