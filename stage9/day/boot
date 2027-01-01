@@ -1,0 +1,36 @@
+#!/bin/bash
+# stage9/day/boot - ring 9a's day: GermOS's boot partition on the HP's disk (boot-day.py).
+# Pasted as:  bash ~/Projects/germos/stage9/day/boot
+# It finds the repo from its own place and the serial adapter by itself, serves the three files on
+# 192.168.1.107 port 8088 for as long as it runs, starts the program, and takes the server away at the end.
+# Further options go to boot-day.py (stage9/day/take-away passes --remove).
+set -u
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
+
+shopt -s nullglob
+ids=(/dev/serial/by-id/*)
+if [ "${#ids[@]}" -ne 1 ]; then
+    echo "The serial cable's adapter was not found on mlrig (${#ids[@]} found, one is needed)."
+    echo "Nothing was sent to the HP. Tell Claude."
+    exit 2
+fi
+port="$(readlink -f "${ids[0]}")"
+
+serve=stage9/out/serve-9a
+if [ ! -f stage9/out/esp-9a.img ]; then
+    python3 stage9/mkesp.py stage9/out/esp-9a.img >/dev/null || { echo "The boot image could not be made. Tell Claude."; exit 2; }
+fi
+rm -rf "$serve" && mkdir -p "$serve" &&
+    cp stage9/bootdisk.py stage9/bootentry.py "$serve"/ &&
+    cp stage9/out/esp-9a.img "$serve"/esp.img &&
+    cp stage9/HP-9a-SHA256SUMS "$serve"/SHA256SUMS || { echo "The files could not be put in place. Tell Claude."; exit 2; }
+if ! (cd "$serve" && sha256sum --quiet -c SHA256SUMS); then
+    echo "The files to serve are not the ones in the sums. Nothing was sent to the HP. Tell Claude."
+    exit 2
+fi
+
+python3 -m http.server 8088 --bind 192.168.1.107 --directory "$serve" >/dev/null 2>&1 &
+server=$!
+trap 'kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; echo "The files are no longer served."' EXIT
+sleep 1
+python3 stage9/boot-day.py "$port" "$@"

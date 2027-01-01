@@ -14,9 +14,16 @@ boot partition, LBA 69,632 to 200,703) of every piece: the MBR at LBA 0, the hea
 array at LBA 2-33, the backup array at N-33 to N-2, the backup header at N-1. Each piece is old, new
 or wrong. The tool never guesses and never mends anything else.
 
+check reads only. Half-way is a STOPPED that names install and remove as the ways on. With any
+new piece it prints the boot partition's sha256; with the new tables it compares the notes store with
+the copy (notes are only ever added: every written sector the copy holds must read the same today;
+a count, never a note's text) and says only whether the home store has changed.
+
 install goes on only if every piece is old or new, both stores carry their marks, and the disk is
-not removable, not on USB and not in use. Each step is written, synced and read back before the next:
-  1. LBA 0-67,583 copied to LBA 1,048,576 (a whole copy from a stopped run is kept);
+not removable, not on USB, not in use and not set read-only. Each step is written, synced and read
+back before the next:
+  1. LBA 0-67,583 copied to LBA 1,048,576 (a whole copy from a stopped run is kept; an earlier copy
+     that is not the same is written over, and the line says so);
   2. the image to LBA 69,632;  3. the backup array;  4. the backup header;
   5. LBA 0-7 in one 4 KiB write. Last, LBA 2,048-67,583 is compared with the copy.
 remove puts steps 3, 4 and 5 back to the old bytes; the partition's sectors and the copy stay.
@@ -137,9 +144,10 @@ def judge(disk):
 
 # -------------------------------------------------------------------- the disk --
 
-def device_facts(major, minor, root="/"):
+def device_facts(major, minor, root="/", writing=False):
     """What only a block device has, from ROOT/sys and ROOT/proc (a test gives a pretend ROOT).
-    Returns (sectors, [reasons to refuse]) for the whole disk major:minor."""
+    Returns (sectors, [reasons to refuse]) for the whole disk major:minor. When writing, a disk
+    set read-only (hp-copy.sh leaves it so until a restart) is refused; nobody clears the flag."""
     base = os.path.join(root, "sys", "dev", "block", "%d:%d" % (major, minor))
     if not os.path.isdir(base):
         return 0, ["the kernel knows no block device %d:%d" % (major, minor)]
@@ -157,6 +165,9 @@ def device_facts(major, minor, root="/"):
         reasons.append("%s is on USB" % name)
     if read("queue", "logical_block_size") != str(SECTOR):
         reasons.append("%s does not have sectors of 512 bytes" % name)
+    if writing and read("ro") != "0":
+        reasons.append("%s is set read-only until a restart (the copy tool leaves it so), and nothing was written: "
+                       "start the live Ubuntu again, then the same word" % name)
     parts = [p for p in sorted(os.listdir(base)) if os.path.exists(os.path.join(base, p, "partition"))]
     devs = {"%d:%d" % (major, minor): name}
     for p in parts:
@@ -185,7 +196,7 @@ class Disk:
         st = os.stat(path)
         self.device = stat.S_ISBLK(st.st_mode)
         if self.device:
-            self.n, reasons = device_facts(os.major(st.st_rdev), os.minor(st.st_rdev), root)
+            self.n, reasons = device_facts(os.major(st.st_rdev), os.minor(st.st_rdev), root, writing)
             kind = "a block device %d:%d" % (os.major(st.st_rdev), os.minor(st.st_rdev))
         elif stat.S_ISREG(st.st_mode):
             self.n, reasons = st.st_size // SECTOR, [] if st.st_size % SECTOR == 0 else ["not whole sectors"]
@@ -254,10 +265,51 @@ def tables_to(disk, goal, words):
         raise Stop("the tables read back %s, not %s" % (state, goal))
 
 
+def old_tables(n):
+    old = table(n, False)
+    return old["MBR"][1] + old["primary header"][1] + old["primary array"][1]
+
+
+def a_copy(n, copy):
+    """Whether LBA 1,048,576 holds what step 1 writes: the old tables and both stores' marks."""
+    return (copy[:34 * SECTOR] == old_tables(n) and all(copy[lba * SECTOR:(lba + 1) * SECTOR] == mark.ljust(SECTOR, b"\0")
+                                                        for lba, mark in MARKS.items()))
+
+
+def against_copy(disk):
+    """check with new tables: the notes store against the copy. Notes are only ever added, so every
+    written sector the copy holds must read the same today; the home store may change. Counts only."""
+    copy = disk.read(COPY_AT, HEAD)
+    if not a_copy(disk.n, copy):
+        raise Stop("the tables are new, but LBA 1,048,576 holds no whole copy of this disk as it was before them")
+    then, now = memoryview(copy)[NOTES * SECTOR:HOME * SECTOR], memoryview(disk.read(NOTES, HOME - NOTES))
+    held = differ = more = 0
+    for off in range(0, len(then), SECTOR):
+        a, b = then[off:off + SECTOR], now[off:off + SECTOR]
+        if any(a):
+            held += 1
+            differ += a != b
+        elif any(b):
+            more += 1
+    say("the notes store against the copy: the copy holds %d written sectors (the header and the notes); %s; "
+        "%d more written since" % (held, "every one reads the same today" if not differ else
+                                   "%d of them read otherwise today" % differ, more))
+    home_same = copy[HOME * SECTOR:] == disk.read(HOME, HEAD - HOME)
+    say("the home store against the copy: %s" % ("the same" if home_same else "changed since the copy"))
+    if differ:
+        raise Stop("%d of the notes store's sectors in the copy read otherwise today, and notes are only ever added: "
+                   "change nothing more on this disk" % differ)
+
+
 def check(disk):
     state, _ = judge(disk)
-    return "%s; install and remove may go on" % {"old": "no boot partition", "new": "the boot partition is there",
-                                                 "half-way": "half-way"}[state]
+    if state != "old":
+        say("the boot partition: sha256 %s" % hashlib.sha256(disk.read(ESP_FIRST, ESP_SECTORS)).hexdigest())
+    if state == "half-way":
+        raise Stop("the disk is half-way between the two: install finishes it, or remove takes it back")
+    if state == "new":
+        against_copy(disk)
+    return "%s; install and remove may go on" % {"old": "no boot partition", "new": "the boot partition is there"}[state]
 
 
 def install(disk, image_path):
@@ -267,14 +319,19 @@ def install(disk, image_path):
     if len(image) != ESP_SECTORS * SECTOR or image[82:90] != b"FAT32   " or image[510:512] != b"\x55\xaa":
         raise Stop("%s is not a 64 MiB FAT32 image" % image_path)
     say("the image: %s, 64 MiB, FAT32, sha256 %s" % (image_path, hashlib.sha256(image).hexdigest()))
-    old = table(disk.n, False)
     head, copy = disk.read(0, HEAD), disk.read(COPY_AT, HEAD)
     if state == "old" and copy == head:
         say("step 1: LBA 1,048,576 already holds a whole copy of LBA 0-67,583; left alone")
+    elif state == "old" and a_copy(disk.n, copy):
+        differ = sum(copy[i:i + SECTOR] != head[i:i + SECTOR] for i in range(0, len(head), SECTOR))
+        earlier = hashlib.sha256(copy).hexdigest()
+        disk.write(COPY_AT, head)
+        say("step 1: LBA 0-67,583 copied to LBA 1,048,576 over an earlier copy that was not the same (%d sectors "
+            "differed; its sha256 was %s), synced and read back" % (differ, earlier))
     elif state == "old":
         disk.write(COPY_AT, head)
         say("step 1: LBA 0-67,583 copied to LBA 1,048,576, synced and read back")
-    elif copy == old["MBR"][1] + old["primary header"][1] + old["primary array"][1] + head[34 * SECTOR:]:
+    elif copy == old_tables(disk.n) + head[34 * SECTOR:]:
         say("step 1: the tables are half-way or new, and the copy from before is whole; kept")
     else:
         raise Stop("the tables are %s, but LBA 1,048,576 holds no whole copy of this disk as it was before them "
@@ -283,7 +340,8 @@ def install(disk, image_path):
     if disk.read(ESP_FIRST, ESP_SECTORS) == image:
         say("step 2: LBA 69,632-200,703 already hold the image; left alone")
     elif state != "old":
-        raise Stop("the tables name the boot partition, but it does not hold this image; nothing is written there")
+        raise Stop("the tables name the boot partition, but it does not hold this image; nothing is written there: "
+                   "run remove, then install again")
     else:
         disk.write(ESP_FIRST, image)
         say("step 2: the image written at LBA 69,632, synced and read back")

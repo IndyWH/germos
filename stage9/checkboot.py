@@ -413,6 +413,7 @@ def offline():
     result("half-way with a note written since the copy: install STOPPED, nothing written; remove PASSED, the note kept", p)
 
     refusals(work, base, b, image)
+    review(work, base, b, image)
     closing(work, b, image)
     dt = time.time() - t0
     result("the offline part in %.1f s, under a minute" % dt, [] if dt < 60 else ["%.1f s" % dt])
@@ -484,7 +485,13 @@ def refusals(work, base, esp, image):
         rehearse8d.sparse_duplicate(os.path.join(work, "installed.img"), d)
         write(d, {ESP_FIRST + 100: b"changed".ljust(SECTOR, b"!")})
     case("the tables name the boot partition but it holds another image", other_image,
-         words=("does not hold this image",))
+         words=("does not hold this image", "run remove, then install again"))
+    rehearse8d.sparse_duplicate(os.path.join(work, "installed.img"), disk)
+    write(disk, {ESP_FIRST + 100: b"changed".ljust(SECTOR, b"!")})
+    rc1, out1 = tool("remove", disk)
+    rc2, out2 = tool("install", disk, "--esp", esp)
+    result("the way out it names: remove, then install: both PASSED, the image whole again",
+           [] if rc1 == 0 and rc2 == 0 and read(disk, ESP_FIRST, ESP_SECTORS) == image else [last(out1), last(out2)])
     rc, out = tool("check", work)
     result("refused: a folder is neither a disk nor a file", [] if rc == 1 else [last(out)])
     rc, out = tool("install", disk)
@@ -496,9 +503,118 @@ def refusals(work, base, esp, image):
     device_checks(work)
 
 
+@contextlib.contextmanager
+def patched(name, fn):
+    real = getattr(bootdisk.Disk, name)
+    setattr(bootdisk.Disk, name, fn(real))
+    try:
+        yield
+    finally:
+        setattr(bootdisk.Disk, name, real)
+
+
+def review(work, base, esp, image):
+    """Item 2's checks, from the reviewer's findings on item 1 (e to j; a is in device_checks)."""
+    disk = os.path.join(work, "review.img")
+    installed = os.path.join(work, "installed.img")
+    esp_sha = hashlib.sha256(image).hexdigest()
+
+    # e. check on a half-way disk: STOPPED, naming install and remove; the partition's sha256 with new pieces.
+    rehearse8d.sparse_duplicate(base, disk)
+    with planted(3):
+        tool("install", disk, "--esp", esp)
+    before = digest(disk)
+    rc, out = tool("check", disk)
+    sha_lines = [x for x in out if x.startswith("the boot partition: sha256 ")]
+    p = [] if rc == 1 and last(out).startswith("STOPPED: the disk is half-way") and "install" in last(out) \
+        and "remove" in last(out) and sha_lines == ["the boot partition: sha256 " + esp_sha] and digest(disk) == before \
+        else [last(out), "%r" % sha_lines]
+    result("check on a half-way disk: STOPPED (exit 1), naming install and remove, the partition's sha256; nothing written", p)
+    rc, out = tool("check", installed)
+    rc0, out0 = tool("check", base)
+    p = [] if rc == 0 and "the boot partition: sha256 " + esp_sha in out else [last(out)]
+    p += [] if rc0 == 0 and not any(x.startswith("the boot partition:") for x in out0) else ["an old disk got a sha256 line"]
+    result("check with new tables prints the boot partition's sha256 (the image's); an old disk prints none", p)
+
+    # j. check with new tables: the notes store against the copy, counts only; the home store whether changed.
+    def against(lines):
+        return [x for x in lines if x.startswith(("the notes store against", "the home store against"))]
+    p = [] if against(out) == ["the notes store against the copy: the copy holds 4 written sectors (the header and "
+                               "the notes); every one reads the same today; 0 more written since",
+                               "the home store against the copy: the same"] else against(out)
+    result("check on the installed disk: the copy's 4 written notes-store sectors read the same, the home store the same", p)
+    secret = "a secret note text that must never be printed"
+    rehearse8d.sparse_duplicate(installed, disk)
+    write(disk, {2048 + 4: checknotes.expected_record(4, secret), 34816 + 1: b"a home entry since".ljust(SECTOR, b"h")})
+    rc, out = tool("check", disk)
+    p = [] if rc == 0 and against(out) == [
+        "the notes store against the copy: the copy holds 4 written sectors (the header and the notes); every one reads "
+        "the same today; 1 more written since", "the home store against the copy: changed since the copy"] else against(out) + [last(out)]
+    p += ["a note's text was printed"] if any(secret in x for x in out) else []
+    result("a note and a home entry written since the copy: check PASSED, '1 more written since', the home store "
+           "'changed since the copy', no text printed", p)
+    write(disk, {2048 + 2: checknotes.expected_record(2, secret)})
+    before = digest(disk)
+    rc, out = tool("check", disk)
+    p = [] if rc == 1 and "1 of the notes store's sectors in the copy read otherwise today" in last(out) \
+        and digest(disk) == before else [last(out)]
+    p += ["a note's text was printed"] if any(secret in x for x in out) else []
+    result("a note the copy holds reads otherwise today: check STOPPED, the count only, nothing written", p)
+
+    # h. step 1 over an earlier copy that is not the same: said in its line.
+    rehearse8d.sparse_duplicate(installed, disk)
+    tool("remove", disk)
+    write(disk, {2048 + 4: checknotes.expected_record(4, "a note written after the first install")})
+    earlier = hashlib.sha256(read(disk, COPY_AT, HEAD)).hexdigest()
+    rc, out = tool("install", disk, "--esp", esp)
+    step1 = [x for x in out if x.startswith("step 1:")]
+    p = [] if rc == 0 and len(step1) == 1 and "over an earlier copy that was not the same (1 sectors differed; its sha256 " \
+        "was %s)" % earlier in step1[0] and read(disk, COPY_AT, HEAD) == read(base, 0, 34) + read(disk, 34, HEAD - 34) \
+        else step1 + [last(out)]
+    result("install after remove and a new note: step 1 says it writes over an earlier copy that was not the same, "
+           "with its sha256; PASSED", p)
+
+    # g. The guards made to fail: a write that reads back wrong; notes that change during install, and during remove.
+    def wrong_readback(real_write):
+        def w(self, lba, data):
+            real_read = self.read
+            self.read = lambda l, c: bytes(c * SECTOR) if l == lba else real_read(l, c)
+            try:
+                return real_write(self, lba, data)
+            finally:
+                del self.read
+        return w
+    rehearse8d.sparse_duplicate(base, disk)
+    with patched("write", wrong_readback):
+        rc, out = tool("install", disk, "--esp", esp)
+    result("a write that reads back wrong: install STOPPED at once - " + last(out)[9:],
+           [] if rc == 1 and "does not read back as written" in last(out) and
+           not any(x.startswith("step 2") for x in out) else [last(out)])
+
+    def note_changes_at(step_lba):
+        def make(real_write):
+            def w(self, lba, data):
+                if lba == step_lba:     # something else writes a note sector just before this step's write
+                    os.pwrite(self.fd, b"a stray write".ljust(SECTOR, b"?"), (2048 + 30) * SECTOR)
+                return real_write(self, lba, data)
+            return w
+        return make
+    rehearse8d.sparse_duplicate(base, disk)
+    with patched("write", note_changes_at(0)):
+        rc, out = tool("install", disk, "--esp", esp)
+    result("a note sector changed during install: STOPPED by the last compare - " + last(out)[9:],
+           [] if rc == 1 and "differ from the copy" in last(out) else [last(out)])
+    rehearse8d.sparse_duplicate(installed, disk)
+    with patched("write", note_changes_at(N_HP - 33)):
+        rc, out = tool("remove", disk)
+    result("a note sector changed during remove: STOPPED by its compare - " + last(out)[9:],
+           [] if rc == 1 and "changed while the tables were put back" in last(out) else [last(out)])
+    os.remove(disk)
+
+
 def device_checks(work):
     """device_facts on a pretend /sys and /proc: the HP's disk as it should be, and each refusal."""
-    def tree(name, removable="0", usb=False, lbs="512", holder=None, mounted=None, swap=None, whole=True):
+    def tree(name, removable="0", usb=False, lbs="512", holder=None, mounted=None, swap=None, whole=True, ro="0"):
         root = os.path.join(work, "root-" + name)
         if os.path.exists(root):
             shutil.rmtree(os.path.join(work, "root-" + name))
@@ -507,7 +623,7 @@ def device_checks(work):
         sda = os.path.join(root, "sys", "devices", bus, "block", "sda")
         for d in ("holders", "queue", os.path.join("sda1", "holders"), os.path.join("sda2", "holders")):
             os.makedirs(os.path.join(sda, d))
-        files = {"removable": removable, "size": str(N_HP), "queue/logical_block_size": lbs,
+        files = {"removable": removable, "size": str(N_HP), "queue/logical_block_size": lbs, "ro": ro,
                  "sda1/partition": "1", "sda1/dev": "8:1", "sda2/partition": "2", "sda2/dev": "8:2"}
         for f, v in files.items():
             with open(os.path.join(sda, f), "w") as fh:
@@ -546,6 +662,16 @@ def device_checks(work):
             p = [] if any(want in r for r in reasons) else ["%r" % reasons]
         result("a block device on a pretend /sys and /proc: %s - %s" % (name, "; ".join(reasons) or "no reason to refuse"), p)
         shutil.rmtree(root)
+    root, (ma, mi) = tree("ro", ro="1")
+    _, reading = bootdisk.device_facts(ma, mi, root)
+    _, writing = bootdisk.device_facts(ma, mi, root, writing=True)
+    with open(os.path.join(root, "sys", "dev", "block", "8:0", "ro")) as fh:
+        still = fh.read().strip()
+    p = [] if reading == [] and len(writing) == 1 and "set read-only until a restart" in writing[0] and \
+        "start the live Ubuntu again, then the same word" in writing[0] and still == "1" else ["%r %r" % (reading, writing)]
+    result("a disk set read-only (ro 1): refused when opening to write, not for check; the flag left as it was - %s"
+           % "; ".join(writing), p)
+    shutil.rmtree(root)
 
 
 def closing(work, esp, image):

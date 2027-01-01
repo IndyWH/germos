@@ -3,6 +3,19 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, 16:50, builder: **Ring 9a item 2 is DONE: the day, and the reviewer's ten findings on item 1.** No model call;
+no frozen file, seed or stage8 file changed (hp-helper.py is imported, unchanged). bootdisk.py: a disk set read-only is refused when opening to
+write ("start the live Ubuntu again, then the same word"); check on a half-way disk is a STOPPED naming install and remove; with new pieces it
+prints the partition's sha256, with new tables it compares the notes store with the copy (counts only) and says whether the home store changed;
+step 1 says when it writes over an earlier copy that differs; the other-image STOPPED names remove, then install. New: `bootentry.py`,
+`boot-day.py` (on hp-helper's class), the pastes `stage9/day/boot` and `take-away` (written, never run), `HP-9a.md`, `HP-9a-SHA256SUMS`:
+bootdisk.py `dd7f6192…618d`, bootentry.py `fbcda2c3…2c7e`, **esp.img `03b9799b74d4b7ea5002ac4a4c923c370ff2943ea69bd14e49f419db8598ae6c`**.
+Gates: `checkboot: PASS (72 checks)`; `checkday: PASS (37 checks)`, about 16 min: bootentry.py against a pretend efibootmgr (13), boot-day.py
+against a stand-in HP (7), and on the real Ubuntu 26.04.1 in QEMU (TCG: no KVM in the unit) 16/16: the whole road with the real efibootmgr, GermOS
+from the disk by OVMF's GermOS entry, then check, remove, an install killed after write 3, check half-way, install again, the read-only case.
+**For the orchestrator:** the firewall opening is ring 8d's (HP-9a.md Part 2); only the HP can show whether its firmware keeps the entry, starts
+the partition, and still starts a stick first. Logs: `stage9/out/checkday-all.log`, `stage9/out/checkboot-all-item2.log`.
+
 **Last updated:** 1 January 2027, 14:50, builder: **Ring 9a item 1 is DONE: `stage9/bootdisk.py` (check, install, remove; 332 lines, standard
 library), `stage9/mkesp.py`, `stage9/checkboot.py`. `python3 stage9/checkboot.py all`: `checkboot: PASS (61 checks)`, 3 min 18 s (offline 13.9 s).**
 No model call; no frozen file, seed or stage8 tool changed; release-8d read only, its sums unchanged. The image `stage9/out/checkboot/esp-9a.img`,

@@ -1,0 +1,6 @@
+#!/bin/bash
+# stage9/day/take-away - takes GermOS's boot partition out of the HP's disk's tables (boot-day.py --remove).
+# Pasted as:  bash ~/Projects/germos/stage9/day/take-away
+# The same as stage9/day/boot (the serial adapter found by itself, the three files served on 192.168.1.107
+# port 8088 while it runs, taken away at the end), with --remove. The firmware's list is left alone.
+exec bash "$(dirname "${BASH_SOURCE[0]}")/boot" --remove "$@"
