@@ -8,7 +8,7 @@ agreed order of work; build it now. Small on purpose: no change to the seed, no 
 **The HP starts GermOS with no stick in it.** Done when:
 1. with every stick out, the HP's power button brings GermOS to `S7: keyboard ready`, twice in a row, and once after `germos restart`;
 2. every note and home entry from before is there, byte for byte;
-3. with the GermOS stick in, the HP still starts from the stick: the stick is the rescue key;
+3. a USB stick still comes first, so the stick is the rescue key (shown by the Ubuntu stick, as both GermOS copies look the same);
 4. the owner's word.
 
 ## What it starts from
@@ -32,33 +32,36 @@ both tables. In the partition: `EFI/BOOT/BOOTX64.EFI`, and the same bytes again 
 often reported to look only there on an internal disk. Nothing of Microsoft's is used; it is a file name.
 
 **The tool, `stage9/bootdisk.py`.** Python 3, standard library only, so that the live Ubuntu runs it as it is. It works the same on a disk and on a
-plain file, so the twin tests the very code that runs on the HP. Three words:
-- `check DISK`: reads only. Says whether the disk is GermOS's, with or without the boot partition, or neither, and why.
-- `install DISK --esp IMAGE --save DIR`: refuses unless `check` says GermOS's disk without the boot partition, with entries 2 to 127 zero, both
-  tables valid and agreeing, size and disk GUID as expected, no partition mounted or held, and not removable or on USB. Then, each step synced and
-  read back past the cache before the next: (1) saves LBA 0 to 67,583 and the last 33 into `DIR`, with a sha256; (2) writes the image to
-  the new partition's place, which no table names yet; (3) the backup array, the backup header; (4) the first array and the first
-  header. Last, it reads LBA 2,048 to 67,583 again: not one byte may have changed.
-- `remove DISK`: entry 2 back to zero in both tables, which must give the exact bytes `install` found. It leaves the partition's sectors.
-- **A stop between any two writes must leave a disk that `install` or `repair` can finish.** The dangerous moment is between the first array and the
-  first header: the table is then torn, and GermOS refuses such a disk without writing to it. `repair DISK` rebuilds the first table from the valid
-  backup, and only when notes and home have their own marks at their places. It prints one plain line per step, and a last line PASSED or STOPPED with a reason.
+plain file, so the twin tests the very code that runs on the HP. The whole table depends only on the disk's size (DISK.md), so the tool
+knows the exact old and the exact new bytes of every piece. It never guesses and never mends anything else. Three words:
+- `check DISK`: reads only. Every piece is old, new, or wrong: GermOS's disk without the boot partition, with it, half-way, or not ours, and why.
+- `install DISK --esp IMAGE`: goes on only if every piece of both tables is exactly old or exactly new, both stores carry their own marks, and the disk is
+  not removable, not on USB, not in use. It opens the disk for itself alone (O_EXCL) and holds it to the end. Then, each step synced and read back past
+  the cache before the next, and a piece already new is left alone:
+  (1) a copy of LBA 0 to 67,583 to LBA 1,048,576 on the same disk, in the empty part, and its sha256 said; a whole copy from an earlier, stopped run is
+  kept when the tables are half-way; (2) the image to LBA 69,632, which no table names yet; (3) the backup array; (4) the backup
+  header; (5) LBA 0 to 7 in one 4 KiB write, as only LBA 1 and 2 change there. Last, LBA 2,048 to 67,583 is compared with the copy: not one byte may differ.
+- `remove DISK`: both tables back to the exact old bytes, in the same way and the same order. The partition's sectors and the copy stay.
+- **A stop after any single write is finished by running the same word again.** One plain line a step; the last line is PASSED, or STOPPED and why.
 
-**The firmware's own list.** In the same visit, after a PASSED install: one entry named GermOS for partition 3's `EFI/BOOT/BOOTX64.EFI`, made with
-Ubuntu's `efibootmgr --create-only` and then put **last** in the boot order, never first, so that the stick still wins; the list printed before and after and
-kept. If it does not hold, that is noted and the day goes on: the two file paths are the main road, this is the spare.
+**The firmware's own list.** With Legacy off, HP's paper shows only USB, Windows Boot Manager and the network under UEFI sources, so this entry may well be
+the main road. In the same visit, after a PASSED install: one entry named GermOS for partition 3's `EFI/BOOT/BOOTX64.EFI`, made with
+`efibootmgr --create-only`, then put **right after the last USB entry** in the boot order. Every number that was in the order stays in it, and the order is read
+back; if it reads back otherwise, the old order is written again. The list before and after is kept.
 
 **The day, for the owner.** One visit: the Ubuntu stick in, the desktop, the same one line as before in the black window, and from there
-`stage8/hp-helper.py`'s way of working over the cable, as a new `boot` round, with one paste on mlrig: `bash ~/Projects/germos/stage9/day/boot`. No card. Saved
-copy: into the live Ubuntu's memory and onto mlrig before the first write. Then the Ubuntu stick out, and the power button once.
+`stage8/hp-helper.py`'s way of working over the cable, as a new `boot` round, with one paste on mlrig: `bash ~/Projects/germos/stage9/day/boot`. No card:
+the copy is on the HP's own disk, and 1 January's copies are on mlrig. Then the Ubuntu stick out, and the power button once.
 
 **If the HP does not start from its disk:** the stick still works and nothing is lost. Then, the owner at the HP: F9, and the disk or the GermOS entry in the
 list; F9, Run UEFI Application, which shows whether the file itself starts from the disk; F10, whether a boot source is greyed out.
 
 ## Decisions (the orchestrator's, the owner told)
 
-1. The seed is not touched. `S8: Remove the GermOS stick now` is no longer the whole truth on a machine that starts from its disk: after that line the
-   machine has halted, and another start refuses again and writes nothing. A seed that says it better waits for the next flash.
+1. The seed is not touched. **But pulling the stick no longer keeps GermOS off, and that was ring 8d's guard.** After a bad note was found
+   (`disk_unrepairable`), the next start does not refuse: new notes would go over older ones behind the bad one. So the rule from now on: after any line with
+   "Remove the GermOS stick now", or a failed closing check, the HP is switched off and started **only with the Ubuntu stick in**; a copy first, then
+   `bootdisk.py remove`. HP-9a.md says it, and every later ring that tries a part which writes begins its day with `remove`.
 2. No second copy of the seed on the disk, and no updating over the network, in this ring. That is ring 9b: GermOS writes its own boot partition, with the
    old seed kept beside the new one.
 3. The closing check of ring 8d compares the tables at both ends, so it will call this change different. From this ring on, the saved copy after
@@ -66,15 +69,19 @@ list; F9, Run UEFI Application, which shows whether the file itself starts from 
 
 ## The plan
 
-1. **The twin starts from its own disk.** On a sparse disk of the HP's size with the three-entry table and seed 4's own file: OVMF with no stick starts
-   GermOS from the disk; the notes and home mount; notes survive three restarts, `germos restart` included; with the stick in too, the stick wins (boot order
-   USB first). Run with each of the two file paths alone. The images are made with a first draft of the table code, in `stage9/out/`.
-2. **`stage9/bootdisk.py` and its tests**, `stage9/checkboot.py`: every refusal; the install byte for byte against a second, independent reading of the
-   table (and `sgdisk -v` or `sfdisk --verify` where the machine has them); a stop planted after every single write, then `repair` or `install`, then
-   GermOS's own rule on the result; `remove` gives the first bytes back; a copy of the HP's own saved area, 1 January's closing copy, as the test disk.
-3. **The whole road on the twin**: seed 4 from the stick makes the disk, `install` on it, the stick out, GermOS from the disk with the same notes.
-4. **The day**: the `boot` round in the helper, `stage9/day/boot`, `stage9/HP-9a.md` with one step per line, rehearsed against the replay, then on the real
+1. **The tool and the twin**, one builder item.
+   - `stage9/bootdisk.py`, and `stage9/checkboot.py`, its checks: every refusal; `install` judged byte for byte by a second, independent making of the table (and by
+     a standard partition checker where the machine has one); a stop planted after every single write and inside the 4 KiB one, each finished by the same
+     word, and judged **offline, by exact bytes**, because OVMF mends one table from the other before GermOS runs; `remove` gives the first bytes back.
+     Test disks: one made by seed 4 itself on a sparse disk of the HP's size; one holding the area of 1 January's closing copy (the orchestrator puts it in
+     `/srv/germos/inputs/hp-8d/`); a table that is not ours, a blank disk, a foreign third entry, a wrong AlternateLBA.
+   - The twin, with OVMF: no stick, GermOS starts from the disk by EFI/BOOT/BOOTX64.EFI; by a boot entry for `bootmgfw.efi` with the first file taken away (OVMF
+     does not look there by itself); notes typed before the install are there after it, and after three more starts, one by `germos restart`.
+     With the stick in too, and USB first in the order, the stick wins: shown by a mark in one of the two copies of the file, in the twin only.
+2. **The day**, one builder item: the `boot` round in the helper, `stage9/day/boot`, `stage9/HP-9a.md` with one step per line, rehearsed against the replay, then on the real
    Ubuntu in the trial machine.
-5. **The HP day**, then the closure.
+3. **The HP day**, then the closure.
 
-Reviews: this document; item 2's code before it may touch the HP; item 4's words.
+Reviews: this document (the reviewer, 1 January: CONCERNS, six findings, all answered above); item 1's code before it may touch the HP; item 2's words.
+
+**Approved by the orchestrator, 1 January 2027** (the owner's ruling 2 of 29 November 2026).

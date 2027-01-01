@@ -30,6 +30,9 @@ permission checks may show another model in a run's usage; the builder itself is
 3. **The HP.** No new hardware for now. When the HP is needed and the owner is not there, the work waits for him.
    A restart over the serial line needs a restart-only tool, reviewed, and a Kiln guard change by the owner's hand
    (the guard blocks `/dev/ttyUSB0`); neither exists yet, and ring 8c does not need them.
+   **1 January 2027, after ring 8d: the owner hands the running of the HP to the orchestrator.** The tool exists now: Kiln's `hp` (Kiln `docs/HP.md`), a
+   sealed helper the owner installed by hand, which passes on `germos count`, `germos molt undo` and `germos restart` and nothing else. The guard is
+   unchanged. So the orchestrator may send these three itself; a take, a flash and anything from a live USB stay with a ring's day and its own gates.
 4. **Asking the owner.** In the orchestrator's chat, when he opens it. Overnight, requests wait in the morning
    report. He also hears what has been done whenever he opens the window.
 
@@ -115,8 +118,8 @@ The hook and its table are frozen against the builder, so a ring's freeze goes t
 - Push or use GitHub (the builder's hook and Kiln's builder mode refuse it). The orchestrator pushes only on the
   owner's yes, after a scan for private details, and after checking `.git/config` and `.git/hooks`.
 - Flash a stick, write any real disk, or open the serial port.
-- Send anything to the HP through `broker/probe.py`'s socket (127.0.0.1:9995), and never `molt take` or `molt
-  undo`, or a word piped into `stage8/hp-day.py` on the real HP. Those stay with the owner's day. In the twin
+- Send anything to the HP through `broker/probe.py`'s socket (127.0.0.1:9995), and never `molt take` or (but for the
+  orchestrator's `hp undo`, ruling 3) `molt undo`, or a word piped into `stage8/hp-day.py` on the real HP. Those stay with the owner's day. In the twin
   only, a gate may pipe a word into `hp-day.py --twin` over a unix-socket replay; its checker refuses to start
   hp-day.py any other way (ring 8c plan review, 29 November 2026).
 - Edit a frozen test, or work around any hook of this repo or of Kiln.
