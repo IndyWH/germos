@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, 18:45, orchestrator: **RING 9a IS CLOSED by the owner's word. GermOS starts from the HP's own disk.** `install` PASSED on the HP (1,723
+written sectors the same in notes and copy), entry Boot0000 kept by the firmware. Starts from the disk: boot 28 by the button, boot 29 after the firmware's setup, boot 30 by
+`germos restart` with no stick (order to `S7: keyboard ready`: 15 s); both parts live, healthy; 1,310 notes. With the Ubuntu stick in, the stick's menu came, so **a stick comes first and F9 is no
+longer needed for a rescue**. Found on the HP: its list has a legacy USB entry after the two network entries, so `bootentry.py` ("after the last USB entry") put GermOS behind the network, and the first
+start waited about two minutes on PXE; the owner then set the firmware's Network Boot to disabled. **To fix in ring 9b's day:** after the last USB entry that stands before the first network
+entry. The disk is a Samsung SSD 860 EVO. The rule stands: after "Remove the GermOS stick now", start only with the Ubuntu stick, `take-away` first, then the copy.
+
 **Last updated:** 1 January 2027, builder: **Ring 9b item 1 is DONE: `stage9/HANDS.md` (the criterion, for the reviewer, then the
 owner's freeze), `stage9/hands.py` (the reference; `python3 stage9/hands.py`: `hands.py: PASS (60 examples read from HANDS.md)`,
 and FAIL on a copy with one digit changed), `stage9/plan-9b.md` revised to the rulings (198 lines, 13 items), the survey.** No

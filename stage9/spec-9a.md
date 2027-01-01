@@ -89,3 +89,5 @@ Reviews: this document (the reviewer, 1 January: CONCERNS, six findings, all ans
 ten points, ruled on in item 2's brief); item 2's words.
 
 **Approved by the orchestrator, 1 January 2027** (the owner's ruling 2 of 29 November 2026).
+
+**CLOSED 1 January 2027, by the owner's word.** What the HP showed is in HANDOVER.md, 1 January 2027, 18:45.
