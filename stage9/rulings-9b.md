@@ -39,3 +39,34 @@ in a place, the nonce (the record's `seq` serves), `seed: again`, the 60 s confi
 The spec's "done when" stays, with the calculator used by keys alone; point 3 of it becomes: seed 6, with the mouse, comes over the cable and stays; then a seed made to hang comes, and the HP comes back by itself.
 
 **Spec and plan approved with these rulings by the orchestrator, 1 January 2027** (the owner's ruling 2 of 29 November 2026, and their yes of today to this ring).
+
+# The second set: the reviewer on HANDS.md (54361b6), 1 January 2027
+
+CONCERNS, twelve points, all taken. The builder's three places (`a`, `b`, `c`), its planted write past the partition's end and its other answers to the first set are approved. Numbers go on from 18.
+
+19. **One routine empties the line**, over all its rows, in one go; for a human key on the hands' line and for PARTS.md's orders. Seed 4 hangs today on `germos molt undo` with an unfinished line past its first row
+    (the loop at `.rub`, and `.backspace` never leaves a row): until seed 5, mlrig does not send `undo`. A line of 57, 58 and 487 bytes is in the gate, by a key and by an order.
+20. **`facts` says more:** whose line it is (`owner`, `hands`, `none`), whether a human byte came in the last 5 s, and health (`yes`, `no`, or `none` when no part is loaded). Before `restart` and `undo` the helper
+    asks `facts`, and sends neither with hands off, a recent human byte or the owner's line; `hand: off` counts as the owner's stop. Where `facts` is not known (seed 4) the two go as today.
+    `seed try` is refused `hand: line` on the owner's line.
+21. **A copy that cannot be read is not valid**, and a place that cannot be read is not whole. The chooser writes zeros over such a copy, and reads it back, before it starts anything; if that fails too, it goes on by the other
+    copy, writes no record, and makes no try.
+22. **At most 1,056 bytes of COM1 are read in a turn**; the rest of an overlong line is dropped in later turns, and the owner's keys are served between them.
+23. **The keep is patient.** `hand: busy` on any of its steps is sent again until 280 s after the ready line; the new boot is waited for 5 minutes; `facts` decides which seed runs, never the chooser's line alone. Healthy is
+    `facts`' `yes`, or `none` at least 60 s after the ready line: a boot without a part can be kept.
+24. **Said twice, done once.** A repeated `seed end` after a good one gets the same answer. After `try` and `keep` without a clean answer, `facts` decides. An answer counts only when its word and its `NN` fit the line sent.
+25. **Flushed, then said.** The disk's cache is flushed before `seed: kept`, and before the chooser starts a try it has noted, if the firmware offers it. If the seed has no flush today, it is the seed's own driver's, never a
+    part's; say in the plan what it costs.
+26. **`molt take` by the hands is refused at the top of `molt_word`'s road**, before the app is closed or a count is journaled.
+27. **Hands off means the cable too.** While hands are off, the console's copy to COM1 is silent: no echo of a typed key, no note, no answer of Claude's. Only the machine's own lines (`S7:`, `S8:`, `ERR:`, `order:`, `hand:`, ...) go
+    out. At boot the two notes are read before anything of the notebook is shown.
+28. **HANDS.md is GermOS's side and the line.** The helper's socket words, its list, its files and the server's tools go to a page of Kiln's, written with them and not frozen here; HANDS.md keeps what the
+    helper must do so that GermOS and the owner are safe. `open_app` is refused unless `facts` shows the prompt in focus and a line of nobody's.
+29. **hands.py can say every state:** a whole place holding another seed than the record names, a good place refused at the load, a missing file, a wrong sector 0, a copy or a place that cannot be read. An example for each, so that
+    a chooser that skips any one check fails.
+30. **The gate also plants:** a seed of 1,048,064 bytes in each place; every sector outside 7.5's list compared after each case; a mouse move, and a key during a long Enter, stopping an order on a generic, a shadow and a live
+    boot; damaged answers to `end`, `try` and `keep`; the flush, seen in QEMU's trace.
+31. **The firmware's list** (ring 9a's day): the HP lists a legacy USB entry after its two network entries, so GermOS landed behind the network. `bootentry.py` puts it after the last USB entry that stands before the
+    first network entry; with no USB entry there, before the first network entry only if a USB entry is first of all, otherwise it stops and says so. Item 11.
+
+Accepted and told to the owner: a kept seed that only later hangs at its start is started each time, and a stick is the way back.
