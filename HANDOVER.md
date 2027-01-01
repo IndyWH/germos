@@ -3,6 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, builder: **Ring 9b item 4 is DONE, hands part 2, in `stage8/stage8.asm` (77,824 bytes, as item 3's).** `hand_keys` (5.1: all, owner,
+full, refused; `hand: line`), the repeat before `hand: off`, the line's owner (`line_hands`, facts' `line` and `last`), `hands: typed ` notes and the 487, a human
+`hands: ` refused, `hand_refuse` at the top of `molt_word` (a `molt take ` body), `trial_start`, `trial2_start` and `hands_switch`, and `line_empty` (6.7) for a human key
+on the hands' line and in `order_molt` in place of `.rub`. Found: a look takes about 5 ms, less than a frame, so the strip's word is now lit and painted (at most 50 ms,
+two frames) before the last line of an own answer (`word_light`, `word_until`; `stage9/out/probe4_word.py`). No model call. Before the gates: `checkhands: FAIL (5 of 77)`,
+offline 123 green; the 5 red need the record (item 7): `orders/facts-fresh`, `orders/facts-reads-record-afresh`, `orders/busy-human-then-line`,
+`orders/seed-refusals-1054-1055`, `sitting/sitting-busy`. Gates on this commit: in the builder's report. **Next:** the gate's second reading (ruling 65); item 5.
+
 **Last updated:** 1 January 2027, builder: **Ring 9b item 2b is DONE: the hands gate after its review, rulings 45 to 61.** Only `stage9/checkhands.py` and the
 `tworows` fixture changed (the panel's first and last rows, a count, an 11 ms step). Offline: `offline: 123 checks, 0 failed`, each of rulings 45 to 56 with a wrong
 seed's numbers that fail and a right one's that pass, four from a real run. On item 3's seed (b4afc971): `checkhands: FAIL (36 of 200)`, twice with the same red list,

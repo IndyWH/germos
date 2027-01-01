@@ -380,6 +380,10 @@ org 0                           ; file offsets == RVAs
 ; there: what is on screen is exactly what will be on disk.
 %define NOTE_MAX            500
 %define NB_TEXT_OFF         12
+; Ring 9b (stage9/HANDS.md 6.2): a line the hands typed is journaled after the
+; 13 bytes "hands: typed ", so it holds at most NOTE_MAX - 13 = 487 bytes.
+%define HANDS_TYPED_LEN     13
+%define HANDS_MAX           (NOTE_MAX - HANDS_TYPED_LEN)
 
 ; The home image (stage6/HOME.md, ring 6b): the home partition, from Stage
 ; 7 (DISK.md). Sector 0 the header, sectors 1-8 the table of sixteen
@@ -1100,6 +1104,20 @@ handle_key:
         ret
 
 .prompt_key:
+        ; Ring 9b (HANDS.md 6.1): a human key - typed, or a human click's - on
+        ; the hands' line first empties it (6.7); then the key acts. The
+        ; hands' own keys and a molt order's are not a human's (the order has
+        ; already emptied the line).
+        cmp     dword [line_len], 0
+        je      .line_mine
+        cmp     dword [line_hands], 0
+        je      .line_mine
+        cmp     dword [hand_typing], 0
+        jne     .line_mine
+        cmp     dword [order_typing], 0
+        jne     .line_mine
+        call    line_empty              ; preserves everything
+.line_mine:
         cmp     bl, 13
         je      .enter
         cmp     bl, 8
@@ -1114,8 +1132,20 @@ handle_key:
         ; disk always agree), one byte to the wire, and the tee draws the
         ; glyph over the cursor cell; the cursor moves on behind it.
         mov     eax, [line_len]
+        cmp     dword [hand_typing], 0  ; ring 9b: a hands' line holds at most
+        je      .cap                    ; HANDS_MAX bytes (HANDS.md 6.2); the
+        cmp     eax, HANDS_MAX          ; printable is not taken, and the keys
+        jb      .cap                    ; order stops with full (5.1)
+        mov     dword [hand_full], 1
+        ret
+.cap:
         cmp     eax, NOTE_MAX
         jae     .done
+        test    eax, eax                ; ring 9b: the line is whoever's first
+        jnz     .owned                  ; byte this is (HANDS.md 6.1)
+        mov     edx, [hand_typing]
+        mov     [line_hands], edx
+.owned:
         lea     rdx, [line_buf]
         mov     [rdx + rax], bl
         inc     dword [line_len]
@@ -1157,8 +1187,17 @@ handle_key:
         jnz     .reserved
         call    line_is_molt            ; ring 8a: nor "molt "
         test    eax, eax
-        jz      .journal
+        jz      .not_molt
         lea     rsi, [msg_molt_reserved]
+        call    console_puts
+        inc     qword [obs_page + OBS_ERRORS]
+        mov     dword [line_len], 0
+        jmp     finish_line
+.not_molt:
+        call    line_is_hands           ; ring 9b: nor an owner's line beginning
+        test    eax, eax                ; "hands: " (HANDS.md 6.2)
+        jz      .journal
+        lea     rsi, [msg_hands_reserved]
         call    console_puts
         inc     qword [obs_page + OBS_ERRORS]
         mov     dword [line_len], 0
@@ -1170,6 +1209,7 @@ handle_key:
         mov     dword [line_len], 0
         jmp     finish_line
 .journal:
+        call    hands_typed             ; ring 9b: a hands' line after "hands: typed " (6.2)
         call    notebook_append         ; ...the line goes to disk, and only
         call    console_prompt          ; then a new prompt, console-only
         ret
@@ -6139,6 +6179,8 @@ line_is_reserved:
 ; from bang_line; ends in finish_line on a refusal, returns otherwise (no
 ; prompt during a sitting).
 trial_start:
+        cmp     dword [hand_typing], 0  ; ring 9b: never by Claude's hands, before
+        jne     hand_refuse             ; its own refusals (HANDS.md 6.3)
         cmp     qword [obs_page + OBS_MOUSE_ID], 0
         jne     .has_mouse
         lea     rsi, [msg_no_mouse]
@@ -6902,6 +6944,8 @@ trial_verdict:
 ; order, else the sitting begins. Ends in finish_line on a refusal, returns
 ; otherwise (no prompt during a sitting).
 trial2_start:
+        cmp     dword [hand_typing], 0  ; ring 9b: never by Claude's hands, by either
+        jne     hand_refuse             ; road, before its own refusals (HANDS.md 6.3)
         cmp     qword [obs_page + OBS_MOUSE_ID], 0
         jne     .has_mouse
         cmp     dword [part_state], ST_LIVE     ; a live part reset the mouse itself: the
@@ -11085,6 +11129,7 @@ molt_finish:
 %define HND_LINGER_MS   100             ; 3.1 rule 4
 %define HND_BUSY_MS     5000            ; 4: the owner's five seconds
 %define HND_WORD_MS     3000            ; 6.6: the strip's word
+%define HND_WORD_LEAD_MS 50             ; the word painted before the answer: two frames at most, waited for
 %define HND_SEED_NAME   '5'             ; 5.3: the seed's name, fixed in its build
 %define HND_TABLE_MAX   1024            ; the configuration table's entries believed at most
 %define HK_KEYS         1               ; the prefix a hand line begins with
@@ -11477,8 +11522,8 @@ order_do_reset:
         jmp     serial_raw_puts
 
 ; order_molt - RSI, ECX = the order ("molt ..."): any half-typed line older
-; than the five-second rule rubbed out, then "! " and the order typed, and
-; Enter. "order: done" when the word has finished.
+; than the five-second rule emptied (line_empty, ring 9b), then "! " and the
+; order typed, and Enter. "order: done" when the word has finished.
 order_molt:
         cmp     dword [trial_active], 0
         jne     order_busy
@@ -11495,13 +11540,11 @@ order_molt:
         rep     movsb
         call    app_close_if_running
         mov     dword [order_typing], 1
-.rub:
-        cmp     dword [line_len], 0
-        je      .bang
-        mov     ebx, 8
-        call    handle_key
-        jmp     .rub
-.bang:
+        ; Ring 9b (HANDS.md 6.7, ruling 19): any line, the owner's too, emptied
+        ; over all its rows in one go. The Backspaces through handle_key that
+        ; were here stopped at cur_col <= prompt_min, so a line past its first
+        ; row never emptied and the loop hung.
+        call    line_empty
         mov     ebx, '!'
         call    handle_key
         mov     ebx, ' '
@@ -11665,10 +11708,10 @@ msg_restarting:         db 'restarting in 3 s', 0
 ; ------------------------------------------------------ ring 9b: the hands ---
 ; stage9/HANDS.md, plan item 3: the reader (above, in order_poll), the hand
 ; line judged exact, section 4's refusals, facts without the record, look, the
-; linger, the handoff, hands off and on. keys and the line's owner are item 4,
-; the seed orders and the record item 7: until then an exact keys is answered
-; "hand: ?" after section 4's steps, and every seed order, the record never
-; read, "seed: none".
+; linger, the handoff, hands off and on. Item 4 (below echo_putc): keys, the
+; repeat, the line's owner, the hands' notes, the refusals at the words and
+; the emptying. The seed orders and the record are item 7: until then every
+; seed order, the record never read, is "seed: none".
 
 ; com1_get - CF clear and AL = a byte when COM1's receiver holds one; CF set
 ; when it is empty. Clobbers RAX, RDX.
@@ -11793,15 +11836,31 @@ hl_classify:
 
 ; hand_line - ECX = the length of a hand line in hl_buf (HANDS.md 2.2): the
 ; first of section 4's steps that applies gives its answer; then the linger.
-; Step 2, the repeat, is item 4's: no keys is answered with its own answer
-; yet. Clobbers freely.
+; The order begins here: hand_t0 is its time, against which a keys order
+; looks for the owner's byte (5.1). Clobbers freely.
 hand_line:
+        mov     [hand_len], ecx
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     [hand_t0], rax
+        mov     ecx, [hand_len]
         call    hand_exact              ; EAX = the form, 0 when the line is not exact
         test    eax, eax
         jz      .q
         mov     r13d, eax
         cmp     r13d, HF_FACTS
         je      hand_facts              ; never busy, answered with hands off
+        cmp     r13d, HF_KEYS           ; step 2: the repeat, before hands off
+        jne     .not_repeat
+        cmp     dword [hk_last_valid], 0
+        je      .not_repeat
+        lea     rdi, [hl_buf + 12]      ; NN
+        mov     ebx, 2
+        call    hex_value
+        cmp     eax, [hk_last_nn]
+        je      hand_repeat
+.not_repeat:
         cmp     dword [hands_off], 0
         jne     .off
         cmp     r13d, HF_KEEP
@@ -11814,7 +11873,7 @@ hand_line:
         test    eax, eax
         jnz     .busy
         cmp     r13d, HF_KEYS
-        je      .q                      ; item 4 acts on it
+        je      hand_keys               ; step 6: its own refusal, then its keys
 .seed:  lea     rsi, [msg_h_seed_none]  ; step 5: the record not usable (item 7 reads it)
         jmp     hand_say
 .off:   lea     rsi, [msg_h_off]
@@ -12290,10 +12349,13 @@ hand_facts:
         je      .hands
         lea     rsi, [hw_hands_off]
 .hands: call    str_copy
-        lea     rsi, [hw_line_none]     ; item 4: the hands' line
+        lea     rsi, [hw_line_none]     ; whose the prompt line is (6.1)
         cmp     dword [line_len], 0
         je      .line
         lea     rsi, [hw_line_owner]
+        cmp     dword [line_hands], 0
+        je      .line
+        lea     rsi, [hw_line_hands]
 .line:  call    str_copy
         push    rdi
         call    human_recent
@@ -12312,8 +12374,17 @@ hand_facts:
         lea     rsi, [hw_health_yes]
 .health:
         call    str_copy
-        lea     rsi, [hw_last_none]     ; item 4: the repeat's NN
+        lea     rsi, [hw_last_none]     ; the NN step 2 would repeat, or --
+        cmp     dword [hk_last_valid], 0
+        je      .last
+        lea     rsi, [hw_last]
         call    str_copy
+        mov     eax, [hk_last_nn]
+        mov     ecx, 2
+        call    put_hex
+        jmp     .sealed
+.last:  call    str_copy
+.sealed:
         call    seal_send
         jmp     hand_linger
 
@@ -12483,14 +12554,11 @@ look_step:
         mov     eax, [look_rows]
         mov     ecx, 3
         call    put_hex
+        push    rdi
+        call    word_light              ; the strip's word, lit and painted before the
+        pop     rdi                     ; last line (item 4),
         call    seal_send
-        rdtsc                           ; the strip's word, 3,000 ms from the last line
-        shl     rdx, 32
-        or      rax, rdx
-        mov     rcx, [tsc_per_ms]
-        imul    rcx, rcx, HND_WORD_MS
-        add     rax, rcx
-        mov     [hand_word_until], rax
+        call    word_until              ; and 3,000 ms from it
         jmp     hand_linger
 
 ; hand_handoff - HANDS.md 8.7: the chooser's handoff from the configuration
@@ -12623,6 +12691,8 @@ hands_word:
 ; hands_switch - EAX = 1 "! hands off", 0 "! hands on" (HANDS.md 6.4): the
 ; note journaled, the state set, one line on the console; finish_line.
 hands_switch:
+        cmp     dword [hand_typing], 0  ; typed by a human only (HANDS.md 6.3, 6.4)
+        jne     hand_refuse
         mov     [hands_off], eax
         lea     rsi, [note_hands_on]
         mov     ecx, 9
@@ -12643,6 +12713,330 @@ echo_putc:
         cmp     dword [hands_off], 0
         jne     console_putc
         jmp     serial_putc
+
+; --------------------------------------------- ring 9b item 4: keys, the line ---
+; keys (HANDS.md 5.1), the repeat (4, step 2), the line's owner (6.1), the
+; hands' notes (6.2), the refusals at the words (6.3) and the emptying (6.7).
+; A key reaches handle_key by four roads: typed (main_loop, part_loop), a
+; human click on the choices row (click_dispatch), the hands (hand_keys, with
+; hand_typing set) and a molt order (order_molt, with order_typing set). Only
+; the first two are a human's.
+
+; hand_repeat - step 2: the last own answer to a keys order, sent again byte
+; for byte (the same text seals the same), nothing done, the word not lit.
+hand_repeat:
+        lea     rdi, [ans_buf]
+        lea     rsi, [hk_last]
+        mov     ecx, [hk_last_len]
+        rep     movsb
+        call    seal_send
+        jmp     hand_linger
+
+; hand_keys - an exact keys order that passed section 4's steps (5.1). Its own
+; refusal, hand: line, while the prompt line holds the owner's text, whatever
+; has the focus. Else each key in turn through handle_key, marked as the
+; hands' (hand_typing); before each one, a human byte that came after the
+; order began (hand_t0) stops it: owner. A printable handle_key would add to
+; a hands' line of HANDS_MAX bytes is not taken (hand_full): full. An Enter
+; refused at its word (hand_refuse sets hand_refused): refused, that Enter
+; counted. The answer "hand: keys NN TT WHY" is kept for the repeat, lights
+; the strip's word, then the linger. Every value that must outlive a key is
+; in memory: a key may run an app's code, which keeps nothing but RSP.
+; Clobbers freely.
+hand_keys:
+        cmp     dword [line_len], 0
+        je      .mine
+        cmp     dword [line_hands], 0
+        jne     .mine
+        lea     rsi, [msg_h_line]
+        jmp     hand_say
+.mine:
+        lea     rdi, [hl_buf + 12]      ; NN (hand_exact checked every digit)
+        mov     ebx, 2
+        call    hex_value
+        mov     [hk_nn], eax
+        mov     eax, [hand_len]         ; "germos keys NN " then two digits a key,
+        sub     eax, 15 + 9             ; then the check sum: 1 to 24 keys
+        shr     eax, 1
+        mov     [hk_n], eax
+        xor     r8d, r8d
+.decode:
+        cmp     r8d, [hk_n]
+        jae     .decoded
+        lea     rdi, [hl_buf + 15]
+        lea     rdi, [rdi + r8 * 2]
+        mov     ebx, 2
+        call    hex_value
+        lea     rdx, [hk_keys]
+        mov     [rdx + r8], al
+        inc     r8d
+        jmp     .decode
+.decoded:
+        mov     dword [hk_i], 0
+        mov     dword [hand_typing], 1
+.key:
+        mov     eax, [hk_i]
+        cmp     eax, [hk_n]
+        jae     .all
+        mov     rax, [human_tsc]        ; the owner's byte since the order began
+        cmp     rax, [hand_t0]
+        ja      .owner
+        mov     dword [hand_full], 0
+        mov     dword [hand_refused], 0
+        rdtsc                           ; the key's stamp: when the hands gave it
+        shl     rdx, 32
+        or      rax, rdx
+        mov     [key_stamp], rax
+        mov     eax, [hk_i]
+        lea     rdx, [hk_keys]
+        movzx   ebx, byte [rdx + rax]
+        call    handle_key
+        cmp     dword [hand_full], 0
+        jne     .full                   ; not taken
+        inc     dword [hk_i]
+        cmp     dword [hand_refused], 0
+        jne     .refused                ; taken, and nothing after it
+        jmp     .key
+.all:   lea     r12, [hw_why_all]
+        jmp     .say
+.owner: lea     r12, [hw_why_owner]
+        jmp     .say
+.full:  lea     r12, [hw_why_full]
+        jmp     .say
+.refused:
+        lea     r12, [hw_why_refused]
+.say:
+        mov     dword [hand_typing], 0
+        mov     dword [hand_full], 0
+        mov     dword [hand_refused], 0
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_keys]
+        call    str_copy
+        mov     eax, [hk_nn]
+        mov     ecx, 2
+        call    put_hex
+        mov     al, ' '
+        stosb
+        mov     eax, [hk_i]
+        mov     ecx, 2
+        call    put_hex
+        mov     al, ' '
+        stosb
+        mov     rsi, r12
+        call    str_copy
+        lea     rsi, [ans_buf]          ; kept for the repeat: the text, its NN
+        mov     rcx, rdi
+        sub     rcx, rsi
+        mov     [hk_last_len], ecx
+        push    rdi
+        lea     rdi, [hk_last]
+        rep     movsb
+        pop     rdi
+        mov     eax, [hk_nn]
+        mov     [hk_last_nn], eax
+        mov     dword [hk_last_valid], 1
+        push    rdi
+        call    word_light              ; GermOS's own answer (6.6): lit, painted,
+        pop     rdi
+        call    seal_send               ; then said,
+        call    word_until              ; and 3,000 ms from its last line
+        jmp     hand_linger
+
+; hand_refuse - a key of the hands' met a word of 6.3 where it acts:
+; "not by Claude's hands" on the console, one more error on the strip,
+; nothing journaled, nothing else done; the keys order stops with refused.
+; Jumped to from the word's routine, so finish_line's ret is the caller's.
+hand_refuse:
+        mov     dword [hand_refused], 1
+        lea     rsi, [msg_not_by_hands]
+        call    console_puts
+        inc     qword [obs_page + OBS_ERRORS]
+        jmp     finish_line
+
+; word_light - before the last line of GermOS's own answer goes out (6.6):
+; the strip's word lit now, then a wait until the glass core has ended two
+; more frames (the second began after the word was lit, so its strip_format
+; drew it), at most HND_WORD_LEAD_MS, so that the word is in the strip's
+; cells and on the screen when the answer is read; a look sent at once after
+; it, copied within the same frame, finds it (ruling 54). Measured in the
+; twin (stage9/out/probe4_word.py): a look takes about 5 ms, less than a frame.
+; The hands send nothing while they wait for an answer (3.2 rule 1), so no
+; byte of COM1 is lost to the wait. word_until then sets the end, 3,000 ms
+; from the answer's last line. Clobbers RAX, RCX, RDX, R8, R9.
+word_light:
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     r8, rax
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, HND_WORD_MS + HND_WORD_LEAD_MS
+        add     rax, rcx
+        mov     [hand_word_until], rax
+        mov     r9, [obs_page + OBS_FRAMES]
+        add     r9, 2
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, HND_WORD_LEAD_MS
+.wait:  cmp     [obs_page + OBS_FRAMES], r9
+        jae     .ret
+        pause
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        sub     rax, r8
+        cmp     rax, rcx
+        jb      .wait
+.ret:   ret
+
+; word_until - after the last line of GermOS's own answer: the strip's word
+; until HND_WORD_MS from now (6.6). Clobbers RAX, RCX, RDX.
+word_until:
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, HND_WORD_MS
+        add     rax, rcx
+        mov     [hand_word_until], rax
+        ret
+
+; line_is_hands - EAX = 1 when the line is the owner's and begins with the 7
+; bytes "hands: " (6.2), else 0. Preserves everything else.
+line_is_hands:
+        xor     eax, eax
+        cmp     dword [line_len], 7
+        jb      .no
+        cmp     dword [line_hands], 0
+        jne     .no
+        cmp     dword [line_buf], 'hand'
+        jne     .no
+        cmp     word [line_buf + 4], 's:'
+        jne     .no
+        cmp     byte [line_buf + 6], ' '
+        jne     .no
+        mov     eax, 1
+.no:    ret
+
+; hands_typed - at Enter, before notebook_append: a line that is the hands'
+; gets the 13 bytes "hands: typed " in front (6.2). It holds at most
+; HANDS_MAX bytes (handle_key's cap), so the note fits NOTE_MAX; a longer one
+; is cut there, never journaled bare. Preserves everything.
+hands_typed:
+        cmp     dword [line_len], 0
+        je      .ret
+        cmp     dword [line_hands], 0
+        je      .ret
+        push    rax
+        push    rcx
+        push    rdx
+        push    rsi
+        push    rdi
+        mov     ecx, [line_len]
+        cmp     ecx, HANDS_MAX
+        jbe     .len
+        mov     ecx, HANDS_MAX
+.len:   lea     eax, [rcx + HANDS_TYPED_LEN]
+        mov     [line_len], eax
+        lea     rsi, [line_buf]         ; moved up, from the last byte down, by
+.move:  test    ecx, ecx                ; hand: no std, which an interrupt would
+        jz      .moved                  ; meet with DF set
+        dec     ecx
+        mov     dl, [rsi + rcx]
+        mov     [rsi + rcx + HANDS_TYPED_LEN], dl
+        jmp     .move
+.moved: lea     rsi, [note_hands_typed]
+        lea     rdi, [line_buf]
+        mov     ecx, HANDS_TYPED_LEN
+        rep     movsb
+        pop     rdi
+        pop     rsi
+        pop     rdx
+        pop     rcx
+        pop     rax
+.ret:   ret
+
+; line_empty - HANDS.md 6.7: the prompt line emptied, over all its rows, in
+; one go; for a human key on the hands' line and for a molt order. L =
+; line_len, C = con_cols, E = the cursor's cell counted row by row from the
+; conversation's top left. P = E - L, the line's first cell, since nothing
+; is drawn between a prompt and its Enter but the line's echo, across wrapped
+; rows and after any scroll it made. The bounds: P below 0 (the start
+; scrolled off the top of a panel too small for the line) is prompt_min; P is
+; never past E. So only cells from P to E, on the screen and never beyond the
+; cursor, are touched, whatever L says. They become spaces and their rows go
+; dirty; nothing scrolls back. The cursor goes to P and is drawn; line_len 0,
+; the line no one's; one photon_mark. Then exactly L bytes of 0x08 to the
+; UART alone, not through the tee (serial_putc also draws, and console_putc's
+; Backspace never leaves column 0); none while hands are off (6.8). With L = 0
+; nothing at all is done, as order_molt's old loop did nothing. Preserves
+; everything.
+line_empty:
+        push    rax
+        push    rbx
+        push    rcx
+        push    rdx
+        push    rsi
+        push    r8
+        push    r9
+        mov     r8d, [line_len]
+        test    r8d, r8d
+        jz      .out
+        mov     r9d, [cur_row]          ; the cursor's row: the last one touched
+        mov     eax, r9d
+        imul    eax, [con_cols]
+        add     eax, [cur_col]          ; E
+        mov     ecx, [prompt_min]
+        cmp     eax, r8d
+        jb      .p_cap                  ; P below 0
+        mov     ecx, eax
+        sub     ecx, r8d                ; P = E - L
+.p_cap: cmp     ecx, eax
+        jbe     .p_known
+        mov     ecx, eax                ; never past the cursor
+.p_known:
+        call    erase_cursor
+        lea     rsi, [shadow]
+        mov     edx, ecx
+.cell:  cmp     edx, eax
+        jae     .cells_done
+        mov     byte [rsi + rdx], CHAR_SPACE
+        inc     edx
+        jmp     .cell
+.cells_done:
+        mov     eax, ecx                ; P's row and column
+        xor     edx, edx
+        div     dword [con_cols]
+        mov     ebx, eax
+.dirty: cmp     ebx, r9d                ; every row from P's to the cursor's
+        ja      .dirty_done
+        call    conv_dirty_row
+        inc     ebx
+        jmp     .dirty
+.dirty_done:
+        mov     [cur_row], eax
+        mov     [cur_col], edx
+        call    draw_cursor
+        mov     dword [line_len], 0
+        mov     dword [line_hands], 0
+        call    photon_mark
+        cmp     dword [hands_off], 0
+        jne     .out
+.bs:    mov     dx, COM1_LSR
+.wait:  in      al, dx
+        test    al, 0x20                ; transmit holding register empty
+        jz      .wait
+        mov     dx, COM1
+        mov     al, 8
+        out     dx, al
+        dec     r8d
+        jnz     .bs
+.out:   pop     r9
+        pop     r8
+        pop     rsi
+        pop     rdx
+        pop     rcx
+        pop     rbx
+        pop     rax
+        ret
 
 hpx_keys:               db 'germos keys ', 0
 hpx_look:               db 'germos look ', 0
@@ -12673,6 +13067,17 @@ hw_hands_on:            db ' hands on', 0
 hw_hands_off:           db ' hands off', 0
 hw_line_none:           db ' line none', 0
 hw_line_owner:          db ' line owner', 0
+hw_line_hands:          db ' line hands', 0
+hw_last:                db ' last ', 0
+hw_keys:                db 'hand: keys ', 0
+hw_why_all:             db 'all', 0
+hw_why_owner:           db 'owner', 0
+hw_why_full:            db 'full', 0
+hw_why_refused:         db 'refused', 0
+msg_h_line:             db 'hand: line', 0
+msg_not_by_hands:       db "not by Claude's hands", 0
+msg_hands_reserved:     db 'hands: is reserved', 0
+note_hands_typed:       db 'hands: typed '
 hw_human_no:            db ' human no', 0
 hw_human_yes:           db ' human yes', 0
 hw_health_none:         db ' health none', 0
@@ -12780,6 +13185,17 @@ molt_says:
 ; "The four words"): a running app closed; on a boot that loaded a part
 ; the count note first; then the notes scanned and the word acted on.
 molt_word:
+        cmp     dword [hand_typing], 0  ; ring 9b: the hands' take is refused here,
+        je      .owners                 ; before a running app is closed and before
+        cmp     ecx, 10                 ; a count note is journaled: a body that
+        jb      .owners                 ; begins with the 10 bytes "molt take "
+        cmp     dword [rsi], 'molt'     ; (HANDS.md 6.3; every take begins so)
+        jne     .owners
+        cmp     dword [rsi + 4], ' tak'
+        jne     .owners
+        cmp     word [rsi + 8], 'e '
+        je      hand_refuse
+.owners:
         push    rsi
         push    rcx
         call    app_close_if_running
@@ -14429,7 +14845,21 @@ hand_valid:     resd    1               ; the handoff is valid (8.7)
 look_next:      resd    1               ; a look going out: its next row + 1, or 0
 look_cols:      resd    1
 look_rows:      resd    1
+hand_len:       resd    1               ; the hand line's length, as hand_line received it
+hand_typing:    resd    1               ; 6.3: the key handle_key acts on is the hands'
+hand_full:      resd    1               ; handle_key did not take a hands' printable: the line is full
+hand_refused:   resd    1               ; a hands' key met a word of 6.3
+line_hands:     resd    1               ; 6.1: the prompt line's first byte was the hands' (while line_len > 0)
+hk_nn:          resd    1               ; the keys order: its NN, its keys, the next one
+hk_n:           resd    1
+hk_i:           resd    1
+hk_last_valid:  resd    1               ; step 2: a keys order was answered with its own answer
+hk_last_nn:     resd    1
+hk_last_len:    resd    1
+hk_keys:        resb    32
+hk_last:        resb    64              ; that answer's text
         alignb  8
+hand_t0:        resq    1               ; when the hand line being answered began to be acted on
 human_tsc:      resq    1               ; the TSC of the last human byte after the ready line, or 0
 hand_word_until: resq   1               ; the strip's word shows while the glass core's clock is below it
 hand_copy:      resb    64              ; the handoff, as read
