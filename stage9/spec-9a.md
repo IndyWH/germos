@@ -7,8 +7,10 @@ agreed order of work; build it now. Small on purpose: no change to the seed, no 
 
 **The HP starts GermOS with no stick in it.** Done when:
 1. with every stick out, the HP's power button brings GermOS to `S7: keyboard ready`, twice in a row, and once after `germos restart`;
-2. every note and home entry from before is there, byte for byte;
-3. a USB stick still comes first, so the stick is the rescue key (shown by the Ubuntu stick, as both GermOS copies look the same);
+2. every note and home entry from before is there: byte for byte at the end of `install`, by GermOS's own count at each start from the disk, and by
+   `bootdisk.py check` the next time the live Ubuntu runs;
+3. a USB stick still comes first, so the stick is the rescue key (shown by the Ubuntu stick's menu after a restart with the
+   stick in, straight after the first start from the disk; both GermOS copies look the same);
 4. the owner's word.
 
 ## What it starts from
@@ -60,8 +62,9 @@ list; F9, Run UEFI Application, which shows whether the file itself starts from 
 
 1. The seed is not touched. **But pulling the stick no longer keeps GermOS off, and that was ring 8d's guard.** After a bad note was found
    (`disk_unrepairable`), the next start does not refuse: new notes would go over older ones behind the bad one. So the rule from now on: after any line with
-   "Remove the GermOS stick now", or a failed closing check, the HP is switched off and started **only with the Ubuntu stick in**; a copy first, then
-   `bootdisk.py remove`. HP-9a.md says it, and every later ring that tries a part which writes begins its day with `remove`.
+   "Remove the GermOS stick now", or a failed closing check, the HP is switched off and started **only with the Ubuntu stick in**
+   (F9, until the HP has shown that a stick comes first); then `bootdisk.py remove`, which touches no note, and only then the copy: hp-copy.sh leaves the disk
+   read-only, and `remove` could not follow it. HP-9a.md says it, and every later ring that tries a part which writes begins its day with `remove`.
 2. No second copy of the seed on the disk, and no updating over the network, in this ring. That is ring 9b: GermOS writes its own boot partition, with the
    old seed kept beside the new one.
 3. The closing check of ring 8d compares the tables at both ends, so it will call this change different. From this ring on, the saved copy after
@@ -82,6 +85,7 @@ list; F9, Run UEFI Application, which shows whether the file itself starts from 
    Ubuntu in the trial machine.
 3. **The HP day**, then the closure.
 
-Reviews: this document (the reviewer, 1 January: CONCERNS, six findings, all answered above); item 1's code before it may touch the HP; item 2's words.
+Reviews: this document (the reviewer, 1 January: CONCERNS, six findings, all answered above); item 1's code (the reviewer, 1 January: CONCERNS,
+ten points, ruled on in item 2's brief); item 2's words.
 
 **Approved by the orchestrator, 1 January 2027** (the owner's ruling 2 of 29 November 2026).
