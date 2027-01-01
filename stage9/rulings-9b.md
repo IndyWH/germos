@@ -78,3 +78,17 @@ Accepted and told to the owner: a kept seed that only later hangs at its start i
     `DTO UEFI USB Hard Drive`, 000A the Ubuntu stick, 0001 `DTO UEFI USB Floppy/CD`, 0008 and 0009 `IP4` and `IP6 Intel(R) 82579LM Gigabit Network Connection`, 0006 `DTO Legacy USB Floppy/CD`, 0007 `Hard Drive`. GermOS
     belongs right after 0001. Item 11 has this list as a case, and the same list without 000A, and the same with GermOS already after 0006, where ring 9a's day put it: it is moved.
 34. **The owner's keys timed in the interrupt handlers** is approved: a key pressed during a long Enter must count.
+
+# The last read of HANDS.md (6e9823c), 1 January 2027
+
+All taken; they go into HANDS.md, hands.py and the plan at the start of item 2, before the gate is written.
+
+35. **The five minutes wait for the owner.** At 300 s GermOS also waits while the line is the owner's, or a human byte came less than 5,000 ms ago. The next start still goes back.
+36. **A held chooser hands over no partition:** the handoff's first LBA and length are 0. The handoff stays valid, 7.6 then finds no usable record, and no copy is ever read through `disk_gate`, which halts on a failed read.
+37. **Three tests where the twin is kinder than the HP:** (a) 487 bytes emptied with the prompt on the last row, after the screen has scrolled; (b) a `look` while an app redraws two rows together: both old or both new, never one of each;
+    (c) with an app running, a line in pieces 10 ms apart, and a line 50 ms after an answer: read whole, and the app's steps all but stop meanwhile, which a build without the 20 ms or the 100 ms cannot show.
+38. **The linger's line is counted apart** from the turn's 1,056 bytes, with its own 1,056.
+39. **How long a client waits** follows the code: a question up to 150 s, a grow up to 600 s. "Did not answer" is said only after that, when the last thing seen was a question or a grow; otherwise at 90 s.
+40. **The chooser's flush** cannot be seen in the twin's trace if its firmware answers without sending one. The gate proves the call itself: a test build of the chooser that writes one line on COM1 with FlushBlocks' answer.
+41. **A sealed `hand: ?` to `try` or `keep`** means nothing was done: the line may be sent once more.
+42. **Read twice before zeroing:** a record copy that cannot be read is read once again before it is called so.
