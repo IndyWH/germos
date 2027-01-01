@@ -98,3 +98,30 @@ All taken; they go into HANDS.md, hands.py and the plan at the start of item 2, 
 43. The builder's three wordings are in HANDS.md (6.3, 6.4, 6.6), as the gate already tests them.
 44. Until the freeze is applied, HANDS.md, hands.py, checkhands.py, test-9b.sh and the two fixtures are treated as frozen: the builder does not change them, and the orchestrator compares them after every item.
     The gate's own review and item 3 run side by side; what the review finds goes into the gate in an item of its own, before the freeze.
+
+# After the gate's review (CONCERNS, 13 to fix and 4 cheap ones), 1 January 2027
+
+The gate must pass a right seed and fail a wrong one. All 17 points are adopted. `checkhands.py` and its fixtures are open for this one item, then treated as frozen again (ruling 44).
+
+45. **Boot `orders`, its own notes:** `hands: off` and `hands: on` each exactly once, as the owner types both. No case may want them absent.
+46. **The chain with an app running:** HANDS.md 3.1 rule 2 now says what item 3 built: the 20 ms hold from a hand line's first byte, as long as it may still become one. So the chain's first line holds the app too, and the limit stays as it is. The offline check shows a seed without the 20 ms, and one without the 100 ms, failing with the numbers of a run.
+47. **The owner's five seconds:** wait 6.0 s, as ring 8b does.
+48. **The last of the two notes decides** (6.4): a start whose notebook holds `hands: on` and, later, `hands: off` is off, and one with `hands: off` and later `hands: on` is on. Both orders are tried, at the start, before anything is typed.
+49. **Whose Enter:** the hands type `! hands off` without Enter, the owner presses Enter: `hands on`, `line none`, no such note. And the hands' Enter on an empty line while trial two is in progress: `01 refused`.
+50. **Health is not said early:** a `facts` answered before `S8: healthy` has come says `no`. Judge by the order of the lines on COM1, not by the clock.
+51. **A look is one moment:** the app redraws two rows far apart, the panel's first and last, and at least twelve looks are taken. Show that a look read row by row at send time would be caught (offline, from the times of one real look).
+52. **1,056 bytes a turn:** a long line sent without a pause by a thread of its own, long enough that the send is still going when the owner's key comes; the key's echo must come before the send ends. Then one `hand: ?`.
+53. **Keys after an Enter, and keys to an app:** `? q` Enter `ab` left alone: `06 all`. `! calculator` Enter `7`: all taken, and the 7 in the panel.
+54. **The strip's word after `keys`:** a look right after the answer shows `claude ` at row 1's start. And dark after a refusal.
+55. **One line, one answer, everywhere:** the sealed lines of the chain are counted, exactly one for each line.
+56. **A click acts once** (seed 6): after it the app has the focus; a second press would have moved it.
+57. **No half PASS:** an unknown name after `--only` ends with 2 and runs nothing. A run with `--only` says PARTIAL and ends with 1, whatever it found.
+58. **Nothing left behind:** every QEMU ends with its process group, in every way a run can end, Ctrl-C included; queued boots are dropped then.
+59. **An error in one boot** is that boot's failure; the others' results are still printed.
+60. **A picture half written** is waited for, until the 20 s are up.
+61. **Also tried:** CR alone and CR LF as a line's end; a backslash in a look; 0x08 in the silence while hands are off.
+
+# After item 3 (e806be1), 1 January 2027
+
+62. Item 3 is taken in: read whole by the orchestrator, ring 8's gate PASS (tests 1 2 3), the gate's red cases all item 4's, item 7's or ruling 45's.
+63. Until item 4 a typed note that is exactly `hands: off` would turn the hands off at the next start. Harmless, and gone with item 4, which comes before any seed 5 reaches the HP.

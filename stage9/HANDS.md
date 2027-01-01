@@ -87,8 +87,8 @@ control, so bytes that come while GermOS is busy elsewhere for longer than the 1
 1. At the top of each main-loop turn and part-loop turn it reads the bytes waiting, as PARTS.md says, but **at most 1,056
    bytes of COM1 in one turn** (the longest hand line and its CR LF); the linger's line (4) is counted apart, with its own
    1,056. A line that has not ended stays where it is, to be continued at a later turn: there is no time limit on a line.
-2. Once the line so far begins with a prefix of section 2.2, GermOS goes on reading in the same turn until the line's end or
-   the turn's 1,056th byte, waiting at most 20 ms for each next byte. If 20 ms pass with no byte, the turn goes on and the
+2. While the line so far begins with a prefix of section 2.2, or may still come to, and a byte of it came this turn, GermOS
+   goes on reading until the line's end or the turn's 1,056th byte, waiting at most 20 ms for each next byte. If 20 ms pass with no byte, the turn goes on and the
    line stays unfinished.
 3. A line that ends during 1 or 2 is answered in that turn. A line past its limit (1,054 bytes for a hand line, 40 for
    PARTS.md's) is read and dropped at up to 1,056 bytes a turn, the owner's keys and clicks served between; one answer, at its end.
