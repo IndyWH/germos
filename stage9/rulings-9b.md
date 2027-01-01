@@ -92,3 +92,9 @@ All taken; they go into HANDS.md, hands.py and the plan at the start of item 2, 
 40. **The chooser's flush** cannot be seen in the twin's trace if its firmware answers without sending one. The gate proves the call itself: a test build of the chooser that writes one line on COM1 with FlushBlocks' answer.
 41. **A sealed `hand: ?` to `try` or `keep`** means nothing was done: the line may be sent once more.
 42. **Read twice before zeroing:** a record copy that cannot be read is read once again before it is called so.
+
+# After item 2 (dd29309), 1 January 2027
+
+43. The builder's three wordings are in HANDS.md (6.3, 6.4, 6.6), as the gate already tests them.
+44. Until the freeze is applied, HANDS.md, hands.py, checkhands.py, test-9b.sh and the two fixtures are treated as frozen: the builder does not change them, and the orchestrator compares them after every item.
+    The gate's own review and item 3 run side by side; what the review finds goes into the gate in an item of its own, before the freeze.

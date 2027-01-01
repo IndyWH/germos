@@ -300,7 +300,7 @@ with `hands: is reserved` on the console and one more error on the strip.
 
 While a `keys` or `click` order gives its keys, they carry a flag that says the hands typed them. Where these words act, the flag
 refuses them, with `not by Claude's hands` on the console, one more error on the strip, nothing journaled and nothing else done,
-and the order stops with `refused`:
+and the order stops with `refused`; the line ends at that Enter, as any line does:
 
 - `molt take`: at the top of `molt_word`, before a running app is closed and before a count note is journaled, for a body that
   begins with the 10 bytes `molt take `;
@@ -311,7 +311,8 @@ and the order stops with `refused`:
 
 Typed by a human only (6.3). `! hands off` journals the note `hands: off` and says `hands off: Claude can neither type nor look`
 on the console; `! hands on` journals `hands: on` and says `hands on: Claude may type and look`. At boot the last note whose whole
-text is one of these two decides; with neither, hands are on. It is read before anything of the notebook is shown: a walk of the
+text is one of these two decides; with neither, hands are on. It is read before anything of the notebook is shown, so hands
+are off from the ready line on, and a key typed at once is not echoed: a walk of the
 journal of its own, from the newest note back to the first such note, in `seed_main` before `notebook_replay` (the loader's walk
 that counts the notes is frozen).
 
@@ -322,7 +323,8 @@ orders is unchanged.
 
 ### 6.6 The strip's word
 
-For 3,000 ms after the last line of GermOS's own answer to a hand order (not a refusal and not a repeat), and never while a sitting runs,
+For 3,000 ms after the last line of GermOS's own answer to a hand order (not a refusal of section 4 or of the order's own, and not a
+repeat), and never while a sitting runs,
 row 1 of the strip reads `claude` and one space in its columns 0 to 6, and in columns 7 to 17 the first 11 columns of what its mode
 field would hold. `facts` lights nothing.
 
