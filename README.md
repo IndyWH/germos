@@ -28,6 +28,22 @@ Where the 15 seconds from the order to restart to a working prompt go:
 
 The whole system is one file of 73,728 bytes.
 
+### Every driver is its own
+
+There is no Linux underneath, no borrowed kernel and no driver from a manufacturer. Once the HP's firmware has loaded that one file and set the screen mode, it hands over the machine, and everything that touches the hardware was written for GermOS, by Claude, in assembly or straight machine code:
+
+| Hardware | What drives it |
+|---|---|
+| The SATA disk | **a grown driver, 864 bytes.** A median of 18 instructions of work for a read or write, where GermOS's own first driver needed 133 |
+| Keyboard and mouse | **a grown driver, 1,038 bytes.** A median of 10 instructions a byte, where the first driver needed 17 |
+| The Intel network chip | GermOS's own driver, with its own small TCP/IP on top |
+| The screen | GermOS's own text, pointer and windows, drawn straight into the screen's memory |
+| The four processor cores, the serial line and the hardware watchdog | GermOS's own code |
+
+**The two grown drivers are the heart of the project.** The machine asked for a driver made for this one computer. Claude wrote it, and it had to beat the driver already there, by rules fixed before it existed. Then it ran in the old one's shadow on the real machine until it had earned the work: 1,376 keys, 8,877 mouse packets and 3,741 disk sectors without one disagreement. The old drivers are still inside, and if a grown one hangs, the hardware watchdog restarts the machine and the old one takes over.
+
+So the disk GermOS now starts from is looked after by a driver grown for it. Two things are still not its own: the firmware's first push, and the encryption on the way to Claude, which a small relay on the machine next to it takes care of. What the network chip needs was learnt from Intel's datasheet and from reading how Linux handles the same chip.
+
 **Next, ring 9b: hands and eyes.** Claude will be able to type on GermOS and read its screen over a serial cable, through an MCP server on the machine next to it, and hand it a new version of itself in about 19 seconds. A new version has to prove itself before it is kept, or the old one comes back. The person at the keyboard always wins: one key press stops Claude, and its typing is never mistaken for theirs. The plan is [`stage9/plan-9b.md`](stage9/plan-9b.md), with the rulings that changed it in [`stage9/rulings-9b.md`](stage9/rulings-9b.md).
 
 ## The story so far
