@@ -130,3 +130,18 @@ The gate must pass a right seed and fail a wrong one. All 17 points are adopted.
 
 64. The builder's three departures stand: 51 by a counter and a step of at least 11 ms (two letters 62 steps apart would always agree), 52 with a send buffer of 4 KiB, 47 with the window judged to 6.0 s as well.
 65. The gate's second reading and item 4 run side by side. What the reading finds goes into the gate in one more small item, before the freeze.
+
+# After the gate's second reading (CONCERNS, four to fix), 1 January 2027
+
+66. **No line holds the machine.** A turn was bounded in bytes, not in time: one byte every 19 ms would keep the owner's keys waiting for 20 s, stop the watchdog's feeding (the HP resets at about 15 s) and overflow the packet ring. Now every wait for a next byte, in a turn and in the linger, ends at once when a byte of the owner's waits to be served, and the waits for one line, in one turn, end 500 ms after the turn's first byte; the linger's line has its own 500 ms. The line stays unfinished and goes on at a later turn. HANDS.md 3.1 rules 2, 4 and 7 say so; the reader in `stage8.asm` does so.
+    The gate gets the case on a live boot: `germos look ` and 600 bytes 5 ms apart, half a second in a key and the mouse at 100 packets a second. The echo within 1 s, `molt_overflows` 0. Item 3's reader must fail it.
+67. **The strip is painted once a frame:** the looks that judge its word, lit or dark, come 0.2 s after the answer.
+68. **`health none` on a boot with a part is wrong**, before the mark as after it: only `no`, then `yes`.
+69. **The chain's limit** is three steps a line and the two reads' time: a right seed takes 10, the wrong ones 55 and 242.
+70. **The long line** goes out 64 KiB at a time with the socket's own buffer, the key 0.1 s after the first bytes. The case must tell a turn of 1,056 bytes from one without a limit, and say in its text what it cannot tell.
+71. Ctrl-C inside a print does not hang the checker. `offline` or `twin` alone says PARTIAL and ends with 1. Many looks back to back with the mouse moving are tried once and the ring's overflow count looked at; if it is not 0, say so in the report and change nothing.
+
+# After item 4 (65f2091), 1 January 2027
+
+72. Item 4 is taken in: read whole by the orchestrator, ring 8's gate PASS (tests 1 2 3), the gate red only for the record's five cases.
+    **`word_light` goes out again:** it holds every answer for two frames, up to 50 ms, only because the gate looked too soon. With ruling 67 the gate waits, and the word is set after the answer's last line, as item 3 had it.
