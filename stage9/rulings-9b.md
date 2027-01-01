@@ -70,3 +70,11 @@ CONCERNS, twelve points, all taken. The builder's three places (`a`, `b`, `c`), 
     first network entry; with no USB entry there, before the first network entry only if a USB entry is first of all, otherwise it stops and says so. Item 11.
 
 Accepted and told to the owner: a kept seed that only later hangs at its start is started each time, and a stick is the way back.
+
+# After item 1b (6e9823c), 1 January 2027
+
+32. **Seed 4 and `undo`:** the builder's reading is right; `restart` as before, `undo` never sent.
+33. **The firmware's list:** the builder's three cases stand, in place of ruling 31's. On the HP the first one applies, not the stop: as the day printed it, the order before was `0002,000A,0001,0008,0009,0006,0007`, with 0002
+    `DTO UEFI USB Hard Drive`, 000A the Ubuntu stick, 0001 `DTO UEFI USB Floppy/CD`, 0008 and 0009 `IP4` and `IP6 Intel(R) 82579LM Gigabit Network Connection`, 0006 `DTO Legacy USB Floppy/CD`, 0007 `Hard Drive`. GermOS
+    belongs right after 0001. Item 11 has this list as a case, and the same list without 000A, and the same with GermOS already after 0006, where ring 9a's day put it: it is moved.
+34. **The owner's keys timed in the interrupt handlers** is approved: a key pressed during a long Enter must count.
