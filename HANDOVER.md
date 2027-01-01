@@ -3,6 +3,19 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, orchestrator: **Ring 8d is CLOSED, by the owner's closing word, after sitting 2 on the HP. The HP's disk driver is
+now the part it grew itself, `6a5086fda07f5c10`, live, beside i8042 `dd052b56e8cee593`.** Sitting 2 (boots 19 to 25, 11:59 to 12:13): the fetch,
+three shadow starts, the take, three live starts, all healthy, nothing stopped. Shadow: sweeps 3/3 and **3741 reads (1241, 1247, 1253), over the
+3681 asked for; disagreements 0.** Sweeps, old/part ms: 14035/5526, 14038/5524, 14042/5530 (the twin: about 13380/630; the HP's real disk is the
+difference). Live: probation 3/3, 21 notes asked for, the notebook 1222 records at boot 19, 1249, 1262 and 1275 at boots 23 to 25; the last check
+(every sector fingerprinted on boot 25 read again) found nothing. **The closing check PASSED** on the live Ubuntu, and as the first-copy rule asks, the
+closing copy compared as germos with all three opening copies (26, 28 and 29 December): `compare: SAME` three times, 1217 notes, 2 home entries, both
+tables. Not covered by any check: sectors between 67584 and the last 33; live reads are not compared. The logs hold what the owner typed, so they are
+kept on mlrig only. Still to do for the paperwork, in a builder run when tokens allow: README and the stage table's row. **For the next ring:** the
+seed should fill the part's buffer before a shadow read (loader.asm:4922, 6129); neither driver tests PxTFD's drive fault, bit 5.
+**The owner's ruling, 1 January 2027: Claude takes over running the HP ("make it your playground").** What ORCHESTRATION.md's ruling 3 asks for still
+comes first: a reviewed tool for the serial line, and a Kiln guard change by the owner's hand. The HP may now be started with the GermOS stick.
+
 **Last updated:** 29 December 2026, 23:10, orchestrator: **sitting 1 passed; items 27, 28 and 28b are done and merged. Ring 8d is ready for
 sitting 2.** The disk part `6a5086fda07f5c10` (864 bytes, work 18 against 133) beats, the witness agrees, and it went through both sittings in the
 real seed on the twin three times. The reviewer read its source: no way found to write a wrong sector or outside its page. **For sitting 2:**
