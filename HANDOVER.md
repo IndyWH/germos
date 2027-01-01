@@ -3,6 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, builder: **Ring 9b item 3 is DONE, hands part 1, in `stage8/stage8.asm` (77,824 bytes; seed 4 73,728).** The reader (1,056 bytes a
+turn, 20 ms between a hand line's bytes, the 100 ms linger with its own 1,056, one hand line a turn), exactness, section 4's steps but the repeat, `facts` without the record,
+`look` (copied in one go, one line a turn, COM1 unread meanwhile), the strip's word, the handoff, the human stamp (3 instructions in `i8042_service`, 1 in `part_service`),
+`! hands off|on`, the notes' walk, the echo's silence. Until item 4 an exact `keys` is `hand: ?`; until item 7 every seed order is `seed: none`. No model call.
+Gates, on bf0f259 clean (this commit's code): `8d gate: PASS (tests 1 2 3)`; `checkhands: FAIL (34 of 153)`, every item-3 case green; `9b gate: FAIL` (no checkseed.py).
+Red for item 4 (keys, line, refusals, prefix, 487) and item 7 (record, seed orders); `orders/no-refused-notes` can never pass (its boot journals `hands: off` by the owner,
+which `notes-hands-off-on` needs): a question for the gate's review. **Next:** item 4.
+
 **Last updated:** 1 January 2027, builder: **Ring 9b item 2 is DONE, the hands gate, red; stopped for the freeze.** Rulings 33 and 35 to 42 are in HANDS.md (717
 lines), hands.py (a `reread` check, the held handoff) and the plan; owner "they". `hands.py: PASS (71 examples)`, `mutants9b: PASS (8 checks)`. New: `stage9/checkhands.py`,
 `stage9/test-9b.sh` (part `hands`; part `seed` runs checkseed.py once it exists), fixtures `standin9b` (the handoff stand-in) and `tworows` (ruling 37 b). Offline: 83 checks

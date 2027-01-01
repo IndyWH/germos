@@ -963,6 +963,9 @@ seed_main:
         lea     rsi, [msg_kbd]          ; line thirteen; after this the channel
         call    serial_puts             ; carries only the raw echo
         call    molt_ready              ; ring 8a: S8: lines raw from here
+        mov     qword [human_tsc], 0    ; ring 9b: a human byte counts from the ready line on
+        call    hand_handoff            ; ring 9b: the chooser's handoff, read once (HANDS.md 8.7)
+        call    hands_walk              ; ring 9b: hands off or on, before the notebook is shown (6.4)
 
         ; The machine's memory, drawn on the console - and only the console -
         ; immediately above the first prompt (plan decisions 2 and 3).
@@ -1117,7 +1120,7 @@ handle_key:
         mov     [rdx + rax], bl
         inc     dword [line_len]
         mov     al, bl
-        call    serial_putc
+        call    echo_putc               ; ring 9b: the console alone while hands are off (6.8)
         call    draw_cursor
         call    photon_mark
         ret
@@ -1126,9 +1129,9 @@ handle_key:
         mov     rax, [key_stamp]        ; time-to-done starts here (obs tt)
         mov     [enter_stamp], rax
         mov     al, 13                  ; Enter echoes CRLF...
-        call    serial_putc
+        call    echo_putc
         mov     al, 10
-        call    serial_putc
+        call    echo_putc
         call    photon_mark             ; the new line IS Enter's echo: the
                                         ; photon is stamped here, never after a
                                         ; wait that has its own counter (w, tt)
@@ -1186,7 +1189,7 @@ handle_key:
 .bs_draw:
         call    erase_cursor
         mov     al, 8
-        call    serial_putc             ; the tee steps back and erases
+        call    echo_putc               ; the tee steps back and erases
         call    draw_cursor
         call    photon_mark
 .done:
@@ -1604,6 +1607,9 @@ i8042_service:
         test    al, 1                   ; output buffer full?
         jz      .done
         mov     bl, al                  ; the status byte
+        rdtsc                           ; ring 9b: a human byte's time, where it is read
+        mov     [human_tsc], eax        ; (HANDS.md 1): three instructions
+        mov     [human_tsc + 4], edx
         in      al, 0x60                ; reading the byte is the acknowledge
         test    bl, 0x20                ; bit 5: the byte is the mouse's
         jnz     .mouse
@@ -3103,6 +3109,8 @@ body_is_install:
 bang_line:
         test    ecx, ecx
         jz      grow_request                    ; "nothing to grow"
+        call    hands_word                      ; ring 9b: "hands off", "hands on" (HANDS.md 6.4)
+        jz      hands_switch
         call    body_ours                       ; ring 8a: the molt words, a part's name
         cmp     eax, 1
         je      molt_word
@@ -9285,6 +9293,22 @@ strip_format:
 .mode_unknown:
         mov     byte [rdi], '?'
 .mode_done:
+        ; Ring 9b (HANDS.md 6.6): for 3,000 ms after an answer of the hands' own,
+        ; never in a sitting, "claude " in columns 0-6 and the mode field's first
+        ; 11 columns in 7-17.
+        cmp     dword [trial_active], 0
+        jne     .word_done
+        mov     rax, [obs_page + OBS_NOW]
+        cmp     rax, [hand_word_until]
+        jae     .word_done
+        mov     rax, [strip_line]       ; the field's columns 0-7
+        mov     edx, [strip_line + 7]   ; and 7-10
+        mov     [strip_line + 7], rax
+        mov     [strip_line + 14], edx
+        mov     dword [strip_line], 'clau'
+        mov     word [strip_line + 4], 'de'
+        mov     byte [strip_line + 6], ' '
+.word_done:
         mov     rax, [obs_page + OBS_QUESTIONS]
         lea     rdi, [strip_line + STRIP1_Q]
         mov     ecx, 3
@@ -10115,6 +10139,7 @@ part_service:
         shl     rdx, 32
         or      rax, rdx
         mov     r14, rax                ; the stamp
+        mov     [human_tsc], rax        ; ring 9b: a human byte's time (HANDS.md 1): one instruction
         mov     r15d, [raw_seq]         ; the sequence number
         mov     ebp, -1                 ; the entry, or none when full
         cmp     dword [cmp_ended], 0    ; shadow's comparison over: the part is given nothing more
@@ -11051,6 +11076,31 @@ molt_finish:
 ; a click takes. Called from the top of both loops. Clobbers freely.
 
 %define ORDER_MAX       40
+; Ring 9b (stage9/HANDS.md): the hand lines' numbers.
+%define HND_LINE_MAX    1054            ; 2.3: the longest exact hand line
+%define HND_TURN_MAX    1056            ; 3.1: COM1's bytes read in a turn, and in a linger
+%define HND_BUF         1056            ; the line's bytes kept; past it they are counted once more, not kept
+%define HND_PFX_MAX     13              ; 2.2: the longest prefix, "germos facts "
+%define HND_GAP_MS      20              ; 3.1 rule 2
+%define HND_LINGER_MS   100             ; 3.1 rule 4
+%define HND_BUSY_MS     5000            ; 4: the owner's five seconds
+%define HND_WORD_MS     3000            ; 6.6: the strip's word
+%define HND_SEED_NAME   '5'             ; 5.3: the seed's name, fixed in its build
+%define HND_TABLE_MAX   1024            ; the configuration table's entries believed at most
+%define HK_KEYS         1               ; the prefix a hand line begins with
+%define HK_LOOK         2
+%define HK_FACTS        3
+%define HK_SEED         4
+%define HF_KEYS         1               ; the form an exact hand line matches
+%define HF_LOOK         2
+%define HF_FACTS        3
+%define HF_BEGIN        4
+%define HF_PUT          5
+%define HF_END          6
+%define HF_TRY          7
+%define HF_KEEP         8
+%define LOOK_CELLS      0x22000         ; look's copy: 512 columns by 260 rows, glass_init's largest
+%define ANS_BUF         1664            ; an answer: a look row of 512 cells escaped, and its seal
 %define ORDER_BUSY_MS   5000
 %define ORDER_NOTICE_MS 3000
 %define ORDER_RESET_MS  200
@@ -11074,42 +11124,71 @@ order_poll:
         mov     dword [hold_pending], 0
         lea     rsi, [msg_order_hold_ok]
         jmp     serial_raw_puts
-.rx:                                    ; ring 8d (M1): every byte waiting, to the line's end, this turn
-        mov     dx, COM1 + 5
-        in      al, dx
-        test    al, 1
+.rx:
+        ; Ring 9b (HANDS.md 3.1): a look going out sends its next line and COM1 is
+        ; not read (rule 5); a line that ended in the linger is answered before
+        ; any byte is read (rule 4); else every byte waiting, to the line's end,
+        ; as ring 8d's M1 reads them, but at most HND_TURN_MAX bytes this turn
+        ; (rule 1), waiting up to HND_GAP_MS for each next byte after one has come
+        ; this turn while the line is, or may still become, a hand line (rule 2).
+        cmp     dword [look_next], 0
+        jne     look_step
+        cmp     dword [hl_ready], 0
+        je      .read
+        mov     dword [hl_ready], 0
+        jmp     hl_line_end
+.read:
+        mov     dword [hl_budget], HND_TURN_MAX
+        xor     ebp, ebp                ; bytes read this turn
+.next:
+        cmp     dword [hl_budget], 0
+        je      .ret
+        call    com1_get
+        jnc     .got
+        test    ebp, ebp
         jz      .ret
-        mov     dx, COM1
-        in      al, dx
+        cmp     dword [hl_len], 0
+        je      .ret
+        cmp     dword [hl_dead], 0
+        jne     .ret
+        mov     ecx, HND_GAP_MS
+        call    com1_wait
+        jc      .ret                    ; no byte in 20 ms: the line stays unfinished
+.got:
+        inc     ebp
+        dec     dword [hl_budget]
         cmp     al, 13
         je      .eol
         cmp     al, 10
         je      .eol
-        mov     ecx, [order_len]
-        cmp     ecx, ORDER_MAX
-        jae     .full
-        lea     rdx, [order_buf]
-        mov     [rdx + rcx], al
-        inc     dword [order_len]
-        jmp     .rx
-.ret:   ret
-.full:  mov     dword [order_over], 1
-        jmp     .rx
+        call    hl_take
+        jmp     .next
 .eol:
-        mov     ecx, [order_len]
-        test    ecx, ecx
-        jz      .ret                    ; the LF of a CR LF
+        cmp     dword [hl_len], 0
+        je      .next                   ; an empty line is ignored (the LF of a CR LF)
+        jmp     hl_line_end
+.ret:   ret
+
+; hl_line_end - the serial line in hl_buf has ended: a hand line goes to
+; hand_line; any other is PARTS.md's, at most ORDER_MAX bytes, as ring 8b
+; answers it. One line a turn. Clobbers freely.
+hl_line_end:
+        mov     ecx, [hl_len]
+        mov     r12d, [hl_kind]
+        mov     dword [hl_len], 0
+        mov     dword [hl_kind], 0
+        mov     dword [hl_dead], 0
         mov     dword [order_heard], 1  ; ring 8d: this boot was asked something (link_line)
-        mov     dword [order_len], 0
-        cmp     dword [order_over], 0
-        mov     dword [order_over], 0
-        jne     order_unknown
-        lea     rsi, [order_buf]
+        test    r12d, r12d
+        jnz     hand_line
+        cmp     ecx, ORDER_MAX
+        ja      order_unknown
+        lea     rsi, [hl_buf]
         lea     rdi, [ow_germos]
         mov     edx, 7
         call    order_prefix
         jne     order_unknown
-        lea     rsi, [order_buf + 7]
+        lea     rsi, [hl_buf + 7]
         sub     ecx, 7
         lea     rdi, [ow_count]
         call    order_word
@@ -11582,6 +11661,1038 @@ msg_order_unhealthy:    db 'order: not healthy yet', 13, 10, 0
 msg_order_reset_failed: db 'order: reset failed', 13, 10, 0
 msg_order_count:        db 'order: count ', 0
 msg_restarting:         db 'restarting in 3 s', 0
+
+; ------------------------------------------------------ ring 9b: the hands ---
+; stage9/HANDS.md, plan item 3: the reader (above, in order_poll), the hand
+; line judged exact, section 4's refusals, facts without the record, look, the
+; linger, the handoff, hands off and on. keys and the line's owner are item 4,
+; the seed orders and the record item 7: until then an exact keys is answered
+; "hand: ?" after section 4's steps, and every seed order, the record never
+; read, "seed: none".
+
+; com1_get - CF clear and AL = a byte when COM1's receiver holds one; CF set
+; when it is empty. Clobbers RAX, RDX.
+com1_get:
+        mov     dx, COM1_LSR
+        in      al, dx
+        test    al, 1
+        jz      .none
+        mov     dx, COM1
+        in      al, dx
+        clc
+        ret
+.none:  stc
+        ret
+
+; com1_wait - ECX = milliseconds: CF clear and AL = the first byte COM1
+; receives within them, or CF set when none came. Clobbers RAX, RDX.
+com1_wait:
+        push    rcx
+        push    r8
+        push    r9
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     r8, rax
+        mov     r9, [tsc_per_ms]
+        imul    r9, rcx
+.poll:  call    com1_get
+        jnc     .out                    ; CF clear: a byte
+        pause
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        sub     rax, r8
+        cmp     rax, r9
+        jb      .poll
+        stc
+.out:   pop     r9
+        pop     r8
+        pop     rcx
+        ret
+
+; hl_take - AL = a byte of the serial line, not its end: kept in hl_buf while
+; the line is shorter than HND_BUF (every index stays below it), counted up to
+; HND_BUF + 1, which is past every limit; while the line is at most HND_PFX_MAX
+; long, whether it begins with, or may still become, one of section 2.2's
+; prefixes. Preserves everything.
+hl_take:
+        push    rcx
+        push    rdx
+        mov     ecx, [hl_len]
+        cmp     ecx, HND_BUF
+        ja      .out                    ; counted out: one byte past the buffer says it all
+        jae     .count
+        lea     rdx, [hl_buf]
+        mov     [rdx + rcx], al
+.count:
+        inc     ecx
+        mov     [hl_len], ecx
+        cmp     ecx, HND_PFX_MAX
+        ja      .out
+        cmp     dword [hl_dead], 0
+        jne     .out
+        call    hl_classify
+.out:   pop     rdx
+        pop     rcx
+        ret
+
+; hl_classify - the line so far (hl_len bytes, at most HND_PFX_MAX) against
+; section 2.2's prefixes: hl_kind the prefix it begins with, hl_dead set when
+; it agrees with none of them in their first bytes. Preserves everything.
+hl_classify:
+        push    rax
+        push    rbx
+        push    rcx
+        push    rdx
+        push    rsi
+        push    rdi
+        xor     ebx, ebx                ; agrees with one
+        lea     rdi, [hpx_keys]
+        mov     eax, HK_KEYS
+        call    .one
+        lea     rdi, [hpx_look]
+        mov     eax, HK_LOOK
+        call    .one
+        lea     rdi, [hpx_facts]
+        mov     eax, HK_FACTS
+        call    .one
+        lea     rdi, [hpx_seed]
+        mov     eax, HK_SEED
+        call    .one
+        test    ebx, ebx
+        jnz     .alive
+        mov     dword [hl_dead], 1
+.alive: pop     rdi
+        pop     rsi
+        pop     rdx
+        pop     rcx
+        pop     rbx
+        pop     rax
+        ret
+.one:                                   ; RDI = a NUL-terminated prefix, EAX = its kind
+        push    rax
+        xor     ecx, ecx
+.len:   cmp     byte [rdi + rcx], 0
+        je      .have
+        inc     ecx
+        jmp     .len
+.have:  mov     edx, ecx                ; the prefix's length
+        cmp     ecx, [hl_len]
+        jbe     .cmp
+        mov     ecx, [hl_len]
+.cmp:   lea     rsi, [hl_buf]
+        repe    cmpsb
+        pop     rax
+        jne     .ret
+        mov     ebx, 1
+        cmp     edx, [hl_len]
+        ja      .ret
+        mov     [hl_kind], eax
+.ret:   ret
+
+; hand_line - ECX = the length of a hand line in hl_buf (HANDS.md 2.2): the
+; first of section 4's steps that applies gives its answer; then the linger.
+; Step 2, the repeat, is item 4's: no keys is answered with its own answer
+; yet. Clobbers freely.
+hand_line:
+        call    hand_exact              ; EAX = the form, 0 when the line is not exact
+        test    eax, eax
+        jz      .q
+        mov     r13d, eax
+        cmp     r13d, HF_FACTS
+        je      hand_facts              ; never busy, answered with hands off
+        cmp     dword [hands_off], 0
+        jne     .off
+        cmp     r13d, HF_KEEP
+        je      .seed                   ; not busy, for a sitting or the owner
+        cmp     dword [trial_active], 0
+        jne     .busy
+        cmp     r13d, HF_LOOK
+        je      hand_look               ; busy for a sitting only
+        call    human_recent
+        test    eax, eax
+        jnz     .busy
+        cmp     r13d, HF_KEYS
+        je      .q                      ; item 4 acts on it
+.seed:  lea     rsi, [msg_h_seed_none]  ; step 5: the record not usable (item 7 reads it)
+        jmp     hand_say
+.off:   lea     rsi, [msg_h_off]
+        jmp     hand_say
+.busy:  lea     rsi, [msg_h_busy]
+        jmp     hand_say
+.q:     lea     rsi, [msg_h_q]
+        ; fall through
+
+; hand_say - RSI = a NUL-terminated answer text: sealed and sent, then the
+; linger. Clobbers freely.
+hand_say:
+        lea     rdi, [ans_buf]
+        call    str_copy
+        call    seal_send
+        jmp     hand_linger
+
+; seal_send - RDI = the end of a text begun at ans_buf: " ", its check sum,
+; CR LF, sent raw on COM1 (HANDS.md 2.4). Clobbers RAX, RCX, RDX, RSI, RDI.
+seal_send:
+        lea     rsi, [ans_buf]
+        mov     rcx, rdi
+        sub     rcx, rsi
+        mov     eax, 0xFFFFFFFF
+        call    crc32_update
+        not     eax
+        mov     byte [rdi], ' '
+        inc     rdi
+        mov     ecx, 8
+        call    put_hex
+        mov     word [rdi], 0x0A0D
+        mov     byte [rdi + 2], 0
+        lea     rsi, [ans_buf]
+        call    serial_raw_puts
+        ret
+
+; hand_linger - after the last line of an answer to a hand line (3.1 rule 4):
+; up to HND_LINGER_MS for a first byte; a byte that comes begins the next
+; line, read with up to HND_GAP_MS between bytes, whatever its prefix, at most
+; HND_TURN_MAX bytes; a line that ends here is answered at the next turn's top
+; (hl_ready); an empty line is ignored and the wait goes on. Clobbers freely.
+hand_linger:
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     r14, [tsc_per_ms]
+        imul    r14, r14, HND_LINGER_MS
+        add     r14, rax                ; the linger's end
+        mov     r15d, HND_TURN_MAX      ; its own bytes, counted apart (ruling 38)
+.wait:
+        test    r15d, r15d
+        jz      .ret
+        call    com1_get
+        jnc     .byte
+        pause
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        cmp     rax, r14
+        jb      .wait
+.ret:   ret
+.byte:
+        dec     r15d
+        cmp     al, 13
+        je      .end
+        cmp     al, 10
+        je      .end
+        call    hl_take
+.more:
+        test    r15d, r15d
+        jz      .ret                    ; the linger's bytes spent: the line goes on at a later turn
+        mov     ecx, HND_GAP_MS
+        call    com1_wait
+        jc      .ret                    ; no byte in 20 ms: the line stays unfinished
+        dec     r15d
+        cmp     al, 13
+        je      .end
+        cmp     al, 10
+        je      .end
+        call    hl_take
+        jmp     .more
+.end:
+        cmp     dword [hl_len], 0
+        je      .wait                   ; an empty line: the wait goes on to its end
+        mov     dword [hl_ready], 1
+        ret
+
+; human_recent - EAX = 1 when a human byte came less than HND_BUSY_MS ago
+; (HANDS.md 4), else 0. Clobbers RCX, RDX.
+human_recent:
+        mov     rcx, [human_tsc]
+        test    rcx, rcx
+        jz      .no
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        sub     rax, rcx
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, HND_BUSY_MS
+        cmp     rax, rcx
+        jae     .no
+        mov     eax, 1
+        ret
+.no:    xor     eax, eax
+        ret
+
+; hand_exact - ECX = the length of the line in hl_buf: EAX = its form (HF_*)
+; when it is exact (HANDS.md 2.3), else 0. The length is checked against
+; HND_LINE_MAX first, so every byte read lies below it and inside hl_buf.
+; Clobbers RAX, RBX, RCX, RDX, RSI, RDI, R8.
+hand_exact:
+        cmp     ecx, HND_LINE_MAX
+        ja      .no
+        cmp     ecx, 10                 ; a text byte, a space and eight digits at least
+        jb      .no
+        lea     rsi, [hl_buf]
+        lea     edx, [rcx - 9]          ; the text's length
+        cmp     byte [rsi + rdx], ' '
+        jne     .no
+        lea     rdi, [rsi + rdx + 1]
+        mov     ebx, 8
+        call    hex_value               ; EAX, or CF
+        jc      .no
+        mov     r8d, eax                ; the check sum stated
+        mov     ecx, edx
+        mov     eax, 0xFFFFFFFF
+        call    crc32_update
+        not     eax
+        cmp     eax, r8d
+        jne     .no
+        ; The forms of section 5 (RSI = the text, EDX = its length).
+        cmp     edx, 11
+        jne     .not_look
+        lea     rdi, [hpx_look]
+        mov     ecx, 11
+        call    hand_lit
+        jne     .no
+        mov     eax, HF_LOOK
+        ret
+.not_look:
+        cmp     edx, 12
+        jne     .not_facts
+        lea     rdi, [hpx_facts]
+        mov     ecx, 12
+        call    hand_lit
+        jne     .no
+        mov     eax, HF_FACTS
+        ret
+.not_facts:
+        cmp     edx, 15
+        jne     .not_end
+        lea     rdi, [hf_end]
+        mov     ecx, 15
+        call    hand_lit
+        mov     eax, HF_END
+        je      .ret
+        lea     rdi, [hf_try]
+        mov     ecx, 15
+        call    hand_lit
+        jne     .no
+        mov     eax, HF_TRY
+        ret
+.not_end:
+        cmp     edx, 25                 ; germos seed keep SSSSSSSS
+        jne     .not_keep
+        lea     rdi, [hf_keep]
+        mov     ecx, 17
+        call    hand_lit
+        jne     .no
+        lea     rdi, [rsi + 17]
+        mov     ecx, 8
+        call    hex_run
+        jc      .no
+        mov     eax, HF_KEEP
+        ret
+.not_keep:
+        cmp     edx, 91                 ; germos seed begin LLLLLLLL SHA
+        jne     .not_begin
+        lea     rdi, [hf_begin]
+        mov     ecx, 18
+        call    hand_lit
+        jne     .no
+        lea     rdi, [rsi + 18]
+        mov     ecx, 8
+        call    hex_run
+        jc      .no
+        cmp     byte [rsi + 26], ' '
+        jne     .no
+        lea     rdi, [rsi + 27]
+        mov     ecx, 64
+        call    hex_run
+        jc      .no
+        mov     eax, HF_BEGIN
+        ret
+.not_begin:
+        cmp     edx, 1045               ; germos seed put IIII DATA
+        jne     .not_put
+        lea     rdi, [hf_put]
+        mov     ecx, 16
+        call    hand_lit
+        jne     .no
+        lea     rdi, [rsi + 16]
+        mov     ecx, 4
+        call    hex_run
+        jc      .no
+        cmp     byte [rsi + 20], ' '
+        jne     .no
+        lea     rdi, [rsi + 21]
+        mov     ecx, 1024
+        call    hex_run
+        jc      .no
+        mov     eax, HF_PUT
+        ret
+.not_put:                               ; germos keys NN K..., 1 to 24 keys
+        cmp     edx, 17
+        jb      .no
+        cmp     edx, 15 + 2 * 24
+        ja      .no
+        test    edx, 1                  ; 15 + 2k: odd
+        jz      .no
+        lea     rdi, [hpx_keys]
+        mov     ecx, 12
+        call    hand_lit
+        jne     .no
+        lea     rdi, [rsi + 12]
+        mov     ecx, 2
+        call    hex_run
+        jc      .no
+        cmp     byte [rsi + 14], ' '
+        jne     .no
+        mov     r8d, 15
+.key:   cmp     r8d, edx
+        jae     .keys_ok
+        lea     rdi, [rsi + r8]
+        mov     ebx, 2
+        call    hex_value
+        jc      .no
+        call    key_allowed
+        jc      .no
+        add     r8d, 2
+        jmp     .key
+.keys_ok:
+        mov     eax, HF_KEYS
+        ret
+.no:    xor     eax, eax
+.ret:   ret
+
+; hand_lit - RSI = the text, RDI = a literal, ECX = its length, at most the
+; text's: ZF set when the text begins with it. Preserves RSI, RDI, RDX.
+hand_lit:
+        push    rsi
+        push    rdi
+        repe    cmpsb
+        pop     rdi
+        pop     rsi
+        ret
+
+; key_allowed - EAX = a key's byte: CF clear when section 5.1 allows it
+; (0x20 to 0x7E, Enter, Backspace, Tab, Esc). Preserves everything.
+key_allowed:
+        cmp     eax, 0x20
+        jb      .ctl
+        cmp     eax, 0x7E
+        ja      .bad
+        clc
+        ret
+.ctl:   cmp     eax, 0x0D
+        je      .ok
+        cmp     eax, 0x08
+        je      .ok
+        cmp     eax, 0x09
+        je      .ok
+        cmp     eax, 0x1B
+        je      .ok
+.bad:   stc
+        ret
+.ok:    clc
+        ret
+
+; hex_digit - AL = a byte: AL = its value and CF clear for 0-9 and a-f; CF set
+; for any other byte. Preserves everything else.
+hex_digit:
+        cmp     al, '0'
+        jb      .bad
+        cmp     al, '9'
+        jbe     .dec
+        cmp     al, 'a'
+        jb      .bad
+        cmp     al, 'f'
+        ja      .bad
+        sub     al, 'a' - 10
+        clc
+        ret
+.dec:   sub     al, '0'
+        clc
+        ret
+.bad:   stc
+        ret
+
+; hex_value - RDI = digits, EBX = their count, 1 to 8: EAX = the value and CF
+; clear, or CF set at a byte that is not a lowercase digit. Preserves the rest.
+hex_value:
+        push    rcx
+        push    rdx
+        xor     edx, edx
+        xor     ecx, ecx
+.d:     cmp     ecx, ebx
+        jae     .done
+        mov     al, [rdi + rcx]
+        call    hex_digit
+        jc      .out
+        shl     edx, 4
+        movzx   eax, al
+        or      edx, eax
+        inc     ecx
+        jmp     .d
+.done:  mov     eax, edx
+        clc
+.out:   pop     rdx
+        pop     rcx
+        ret
+
+; hex_run - RDI = digits, ECX = their count: CF set at a byte that is not a
+; lowercase digit. Preserves everything but RAX, RCX.
+hex_run:
+        test    ecx, ecx
+        jz      .ok
+        mov     al, [rdi + rcx - 1]
+        call    hex_digit
+        jc      .ret
+        dec     ecx
+        jmp     hex_run
+.ok:    clc
+.ret:   ret
+
+; put_hex - RDI = a destination, EAX = a value, ECX = the digits, 1 to 8:
+; that many lowercase digits, most significant first; RDI advanced.
+; Clobbers RAX, RCX, RDX.
+put_hex:
+        mov     edx, eax
+        push    rcx
+.d:     mov     eax, edx
+        and     eax, 0x0F
+        cmp     al, 10
+        jb      .dec
+        add     al, 'a' - 10
+        jmp     .put
+.dec:   add     al, '0'
+.put:   mov     [rdi + rcx - 1], al
+        shr     edx, 4
+        dec     ecx
+        jnz     .d
+        pop     rcx
+        add     rdi, rcx
+        ret
+
+; put_esc - AL = a byte of a look row or an app's name, RDI = a destination:
+; the byte as it is, or a backslash and two digits (HANDS.md 5.2). DL = the
+; lowest byte sent as it is (0x20 for a row, 0x21 for a name). RDI advanced.
+; Preserves everything else.
+put_esc:
+        cmp     al, dl
+        jb      .esc
+        cmp     al, 0x7E
+        ja      .esc
+        cmp     al, '\'
+        je      .esc
+        stosb
+        ret
+.esc:   push    rax
+        push    rcx
+        push    rdx
+        mov     byte [rdi], '\'
+        inc     rdi
+        movzx   eax, al
+        mov     ecx, 2
+        call    put_hex
+        pop     rdx
+        pop     rcx
+        pop     rax
+        ret
+
+; put_focus_app - RDI = a destination: " focus app|prompt app NAME|-"
+; (HANDS.md 5.2, 5.3). RDI advanced. Clobbers RAX, RCX, RDX, RSI.
+put_focus_app:
+        lea     rsi, [hw_focus_prompt]
+        cmp     dword [app_running], 0
+        je      .focus
+        cmp     qword [obs_page + OBS_FOCUS], FOCUS_APP
+        jne     .focus
+        lea     rsi, [hw_focus_app]
+.focus: call    str_copy
+        lea     rsi, [hw_app]
+        call    str_copy
+        cmp     dword [app_running], 0
+        je      .dash
+        lea     rsi, [obs_page + OBS_NAME]
+        cmp     byte [rsi], 0
+        je      .dash
+        mov     ecx, APP_NAME_MAX
+        mov     dl, 0x21
+.name:  lodsb
+        test    al, al
+        jz      .ret
+        call    put_esc
+        dec     ecx
+        jnz     .name
+.ret:   ret
+.dash:  mov     al, '-'
+        stosb
+        ret
+
+; put_screen - RDI = a destination: " screen CCC RRR". RDI advanced.
+; Clobbers RAX, RCX, RDX, RSI.
+put_screen:
+        lea     rsi, [hw_screen]
+        call    str_copy
+        mov     eax, [scr_cols]
+        mov     ecx, 3
+        call    put_hex
+        mov     al, ' '
+        stosb
+        mov     eax, [scr_rows]
+        mov     ecx, 3
+        call    put_hex
+        ret
+
+; hand_facts - HANDS.md 5.3, without the record (item 7 reads it): its line,
+; then the linger. Changes nothing, lights nothing. Clobbers freely.
+hand_facts:
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_facts_seed]
+        call    str_copy
+        cmp     dword [hand_valid], 0
+        je      .no_hand
+        lea     rsi, [hw_place]
+        call    str_copy
+        mov     eax, [hand_copy + 32]   ; started: 0 the file, 1 to 3 a place
+        lea     rsi, [hw_file]
+        test    eax, eax
+        jz      .place
+        add     al, 'a' - 1
+        stosb
+        jmp     .placed
+.place: call    str_copy
+.placed:
+        lea     rsi, [hw_try_no]
+        cmp     dword [hand_copy + 36], 0
+        je      .try
+        lea     rsi, [hw_try_yes]
+.try:   call    str_copy
+        lea     rsi, [hw_sha]
+        call    str_copy
+        xor     ebx, ebx
+        lea     r8, [hand_copy + 48]    ; lea first: [label + reg] is never RIP-relative
+.sha:   movzx   eax, byte [r8 + rbx]
+        mov     ecx, 2
+        call    put_hex
+        inc     ebx
+        cmp     ebx, 8
+        jb      .sha
+        jmp     .record
+.no_hand:
+        lea     rsi, [hw_no_hand]
+        call    str_copy
+.record:
+        lea     rsi, [hw_no_record]     ; item 7: the record, read at the order
+        call    str_copy
+        call    put_screen
+        call    put_focus_app
+        lea     rsi, [hw_hands_on]
+        cmp     dword [hands_off], 0
+        je      .hands
+        lea     rsi, [hw_hands_off]
+.hands: call    str_copy
+        lea     rsi, [hw_line_none]     ; item 4: the hands' line
+        cmp     dword [line_len], 0
+        je      .line
+        lea     rsi, [hw_line_owner]
+.line:  call    str_copy
+        push    rdi
+        call    human_recent
+        pop     rdi
+        lea     rsi, [hw_human_no]
+        test    eax, eax
+        jz      .human
+        lea     rsi, [hw_human_yes]
+.human: call    str_copy
+        lea     rsi, [hw_health_none]
+        cmp     dword [part_loaded], 0
+        je      .health
+        lea     rsi, [hw_health_no]
+        cmp     dword [health_done], 0
+        je      .health
+        lea     rsi, [hw_health_yes]
+.health:
+        call    str_copy
+        lea     rsi, [hw_last_none]     ; item 4: the repeat's NN
+        call    str_copy
+        call    seal_send
+        jmp     hand_linger
+
+; hand_look - HANDS.md 5.2: the screen's cells copied now, between two steps
+; of a running app, each from the first of the four surfaces whose region
+; holds it, without the block cursor or the arrow; the screen line sent now,
+; each row and the end at the next turns' tops (look_step). Clobbers freely.
+hand_look:
+        mov     ecx, [scr_cols]
+        mov     [look_cols], ecx
+        mov     eax, LOOK_CELLS
+        xor     edx, edx
+        div     ecx                     ; the rows the copy can hold
+        mov     ecx, [scr_rows]
+        cmp     ecx, eax
+        jbe     .rows
+        mov     ecx, eax
+.rows:  mov     [look_rows], ecx
+        imul    ecx, [look_cols]
+        lea     rdi, [look_copy]
+        mov     al, ' '
+        rep     stosb
+        lea     rbp, [obs_page + OBS_SURF_APP]  ; the last surface first: the first one's cells win
+        mov     r11d, 4
+.surface:
+        xor     r8d, r8d                ; the surface's row
+.srow:  cmp     r8, [rbp + SURF_ROWS]
+        jae     .next_surface
+        mov     rax, [rbp + SURF_ROW0]
+        add     rax, r8
+        cmp     eax, [look_rows]
+        jae     .next_surface
+        xor     r9d, r9d                ; its column
+.scol:  cmp     r9, [rbp + SURF_COLS]
+        jae     .next_row
+        mov     rdx, [rbp + SURF_COL0]
+        add     rdx, r9
+        cmp     edx, [look_cols]
+        jae     .next_row
+        mov     r10, r8
+        imul    r10, [rbp + SURF_COLS]
+        add     r10, r9
+        add     r10, [rbp + SURF_CELLS]
+        movzx   ecx, byte [r10]         ; the surface's cell
+        mov     r10d, eax
+        imul    r10d, [look_cols]
+        add     r10d, edx
+        lea     rsi, [look_copy]
+        mov     [rsi + r10], cl
+        inc     r9
+        jmp     .scol
+.next_row:
+        inc     r8
+        jmp     .srow
+.next_surface:
+        sub     rbp, 64
+        dec     r11d
+        jnz     .surface
+        ; The screen line, from the state now.
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_look_screen]
+        call    str_copy
+        mov     eax, [look_cols]
+        mov     ecx, 3
+        call    put_hex
+        mov     al, ' '
+        stosb
+        mov     eax, [look_rows]
+        mov     ecx, 3
+        call    put_hex
+        lea     rsi, [hw_cursor]
+        call    str_copy
+        lea     rbp, [obs_page + OBS_SURF_STRIP]
+        mov     r11d, 4
+.cursor:
+        mov     rax, [rbp + SURF_CURSOR]
+        test    eax, 1 << 31
+        jnz     .cursor_on
+        add     rbp, 64
+        dec     r11d
+        jnz     .cursor
+        mov     al, '-'
+        stosb
+        jmp     .pointer
+.cursor_on:
+        mov     r8d, eax
+        movzx   eax, ax
+        add     rax, [rbp + SURF_COL0]
+        mov     ecx, 3
+        call    put_hex
+        mov     al, ' '
+        stosb
+        mov     eax, r8d
+        shr     eax, 16
+        and     eax, 0x7FFF
+        add     rax, [rbp + SURF_ROW0]
+        mov     ecx, 3
+        call    put_hex
+.pointer:
+        lea     rsi, [hw_pointer]
+        call    str_copy
+        cmp     qword [obs_page + OBS_PACKETS], 0
+        jne     .pointer_on
+        mov     al, '-'
+        stosb
+        jmp     .focus
+.pointer_on:
+        mov     r8, [obs_page + OBS_PTR_CELL]
+        movzx   eax, r8w
+        mov     ecx, 3
+        call    put_hex
+        mov     al, ' '
+        stosb
+        mov     rax, r8
+        shr     rax, 16
+        and     eax, 0xFFFF
+        mov     ecx, 3
+        call    put_hex
+.focus:
+        call    put_focus_app
+        call    seal_send
+        mov     dword [look_next], 1    ; row 0 at the next turn's top
+        ret
+
+; look_step - at a turn's top while a look goes out (3.1 rule 5): one line,
+; the next row or the end; after the end the strip's word (6.6) and the
+; linger. Clobbers freely.
+look_step:
+        mov     ebx, [look_next]
+        dec     ebx                     ; the row
+        cmp     ebx, [look_rows]
+        jae     .end
+        inc     dword [look_next]
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_look_row]
+        call    str_copy
+        mov     eax, ebx
+        mov     ecx, 3
+        call    put_hex
+        mov     al, ' '
+        stosb
+        mov     ecx, [look_cols]
+        mov     eax, ebx
+        imul    eax, ecx
+        lea     rsi, [look_copy]
+        add     rsi, rax                ; the row's first cell
+.trail: test    ecx, ecx                ; trailing spaces dropped
+        jz      .cells
+        cmp     byte [rsi + rcx - 1], ' '
+        jne     .cells
+        dec     ecx
+        jmp     .trail
+.cells: mov     dl, 0x20
+.cell:  test    ecx, ecx
+        jz      .send
+        lodsb
+        call    put_esc
+        dec     ecx
+        jmp     .cell
+.send:  call    seal_send
+        ret
+.end:
+        mov     dword [look_next], 0
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_look_end]
+        call    str_copy
+        mov     eax, [look_rows]
+        mov     ecx, 3
+        call    put_hex
+        call    seal_send
+        rdtsc                           ; the strip's word, 3,000 ms from the last line
+        shl     rdx, 32
+        or      rax, rdx
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, HND_WORD_MS
+        add     rax, rcx
+        mov     [hand_word_until], rax
+        jmp     hand_linger
+
+; hand_handoff - HANDS.md 8.7: the chooser's handoff from the configuration
+; table, once, at the ready line; its 64 bytes kept and judged. Every pointer
+; followed is checked to lie below 4 GiB, the identity map's end. Clobbers
+; RAX, RCX, RDX, RSI, RDI, R8, R9.
+hand_handoff:
+        mov     dword [hand_valid], 0
+        mov     rax, [system_table]
+        test    rax, rax
+        jz      .ret
+        mov     rcx, [rax + 0x68]       ; NumberOfTableEntries
+        mov     rdx, [rax + 0x70]       ; ConfigurationTable
+        cmp     rcx, HND_TABLE_MAX
+        ja      .ret
+        mov     r8, rcx
+        imul    r8, r8, 24
+        add     r8, rdx
+        jc      .ret
+        mov     r9, 0x100000000
+        cmp     r8, r9
+        ja      .ret
+        lea     rsi, [hand_guid]
+        mov     r8, [rsi]
+        mov     r9, [rsi + 8]
+.entry: test    rcx, rcx
+        jz      .ret
+        cmp     [rdx], r8
+        jne     .step
+        cmp     [rdx + 8], r9
+        je      .found
+.step:  add     rdx, 24
+        dec     rcx
+        jmp     .entry
+.found: mov     rsi, [rdx + 16]         ; the handoff's page
+        mov     rax, 0x100000000 - 64
+        cmp     rsi, rax
+        ja      .ret
+        lea     rdi, [hand_copy]
+        mov     ecx, 64
+        rep     movsb
+        lea     rsi, [hand_copy]        ; valid: mark, version, size, zeros, CRC, fields
+        mov     rax, 'GERMHAND'
+        cmp     [rsi], rax
+        jne     .ret
+        cmp     dword [rsi + 8], 1
+        jne     .ret
+        cmp     dword [rsi + 12], 64
+        jne     .ret
+        cmp     dword [rsi + 56], 0
+        jne     .ret
+        mov     eax, 0xFFFFFFFF
+        mov     ecx, 60
+        call    crc32_update
+        not     eax
+        cmp     eax, [rsi + 60]
+        jne     .ret
+        mov     eax, [rsi + 32]         ; started
+        cmp     eax, 3
+        ja      .ret
+        mov     ecx, [rsi + 36]         ; try
+        cmp     ecx, 1
+        ja      .ret
+        jb      .why
+        test    eax, eax                ; try 1 only with a place
+        jz      .ret
+.why:   mov     eax, [rsi + 44]
+        dec     eax
+        cmp     eax, 8
+        ja      .ret
+        mov     dword [hand_valid], 1
+.ret:   ret
+
+; hands_walk - HANDS.md 6.4: the journal from the newest note back to the
+; first whose whole text is "hands: off" or "hands: on"; it decides, and with
+; neither hands are on. Through nb_read_old: the disk part gets no turn, as in
+; molt_scan's walk. Clobbers RAX, RBX, RCX, RSI, RDI.
+hands_walk:
+        mov     dword [hands_off], 0
+        mov     ebx, [nb_count]
+.note:  test    ebx, ebx
+        jz      .ret
+        lea     rdi, [sector_buf]
+        call    nb_read_old
+        movzx   ecx, word [sector_buf + 8]
+        lea     rsi, [sector_buf + NB_TEXT_OFF]
+        lea     rdi, [note_hands_off]
+        cmp     ecx, 10
+        je      .cmp_off
+        cmp     ecx, 9
+        jne     .older
+        lea     rdi, [note_hands_on]
+        repe    cmpsb
+        je      .ret                    ; hands on
+        jmp     .older
+.cmp_off:
+        repe    cmpsb
+        jne     .older
+        mov     dword [hands_off], 1
+        ret
+.older: dec     ebx
+        jmp     .note
+.ret:   ret
+
+; hands_word - RSI, ECX = a "!" body: ZF set for "hands off" (EAX = 1) or
+; "hands on" (EAX = 0). Preserves RSI, RCX.
+hands_word:
+        push    rsi
+        push    rcx
+        push    rdi
+        cmp     ecx, 9
+        jne     .not_off
+        lea     rdi, [bang_hands_off]
+        repe    cmpsb
+        mov     eax, 1
+        jmp     .out
+.not_off:
+        cmp     ecx, 8
+        jne     .no
+        lea     rdi, [bang_hands_on]
+        repe    cmpsb
+        mov     eax, 0
+        jmp     .out
+.no:    or      ecx, 1                  ; ZF clear
+.out:   pop     rdi
+        pop     rcx
+        pop     rsi
+        ret
+
+; hands_switch - EAX = 1 "! hands off", 0 "! hands on" (HANDS.md 6.4): the
+; note journaled, the state set, one line on the console; finish_line.
+hands_switch:
+        mov     [hands_off], eax
+        lea     rsi, [note_hands_on]
+        mov     ecx, 9
+        lea     rdx, [msg_hands_on]
+        test    eax, eax
+        jz      .note
+        lea     rsi, [note_hands_off]
+        mov     ecx, 10
+        lea     rdx, [msg_hands_off]
+.note:  call    nb_write
+        mov     rsi, rdx
+        call    console_puts
+        jmp     finish_line
+
+; echo_putc - AL = an echo byte of handle_key's: serial_putc's tee, or while
+; hands are off the console alone (HANDS.md 6.8). Preserves everything.
+echo_putc:
+        cmp     dword [hands_off], 0
+        jne     console_putc
+        jmp     serial_putc
+
+hpx_keys:               db 'germos keys ', 0
+hpx_look:               db 'germos look ', 0
+hpx_facts:              db 'germos facts ', 0
+hpx_seed:               db 'germos seed ', 0
+hf_end:                 db 'germos seed end'
+hf_try:                 db 'germos seed try'
+hf_keep:                db 'germos seed keep '
+hf_begin:               db 'germos seed begin '
+hf_put:                 db 'germos seed put '
+msg_h_q:                db 'hand: ?', 0
+msg_h_off:              db 'hand: off', 0
+msg_h_busy:             db 'hand: busy', 0
+msg_h_seed_none:        db 'seed: none', 0
+hw_facts_seed:          db 'facts: seed ', HND_SEED_NAME, 0
+hw_place:               db ' place ', 0
+hw_file:                db 'file', 0
+hw_no_hand:             db ' place none try no sha -', 0
+hw_try_no:              db ' try no', 0
+hw_try_yes:             db ' try yes', 0
+hw_sha:                 db ' sha ', 0
+hw_no_record:           db ' seq - good - state -', 0
+hw_screen:              db ' screen ', 0
+hw_focus_prompt:        db ' focus prompt', 0
+hw_focus_app:           db ' focus app', 0
+hw_app:                 db ' app ', 0
+hw_hands_on:            db ' hands on', 0
+hw_hands_off:           db ' hands off', 0
+hw_line_none:           db ' line none', 0
+hw_line_owner:          db ' line owner', 0
+hw_human_no:            db ' human no', 0
+hw_human_yes:           db ' human yes', 0
+hw_health_none:         db ' health none', 0
+hw_health_no:           db ' health no', 0
+hw_health_yes:          db ' health yes', 0
+hw_last_none:           db ' last --', 0
+hw_look_screen:         db 'look: screen ', 0
+hw_cursor:              db ' cursor ', 0
+hw_pointer:             db ' pointer ', 0
+hw_look_row:            db 'look: row ', 0
+hw_look_end:            db 'look: end ', 0
+hand_guid:              dd 0xA0E320C5   ; a0e320c5-7fa1-4be7-924e-eb16e80d738d
+                        dw 0x7FA1, 0x4BE7
+                        db 0x92, 0x4E, 0xEB, 0x16, 0xE8, 0x0D, 0x73, 0x8D
+note_hands_off:         db 'hands: off'
+note_hands_on:          db 'hands: on'
+bang_hands_off:         db 'hands off'
+bang_hands_on:          db 'hands on'
+msg_hands_off:          db 'hands off: Claude can neither type nor look', 0
+msg_hands_on:           db 'hands on: Claude may type and look', 0
 
 ; ------------------------------------------------------ the words -------
 
@@ -13217,8 +14328,6 @@ cnt_d:          resd    1               ; disagreements
 cnt_dnotes:     resd    1
 part_events:    resd    1               ; the part's events this boot, keys and packets
 orders_on:      resd    1               ; ring 8b: the notebook held a molt note at boot
-order_len:      resd    1               ; the serial line so far
-order_over:     resd    1               ; the line ran past ORDER_MAX
 order_typing:   resd    1               ; an order is at the keys
 order_i:        resd    1
 order_body_len: resd    1
@@ -13226,7 +14335,6 @@ restart_pending: resd   1
                 alignb  8
 restart_at:     resq    1               ; the TSC of the reset
 order_last_key: resq    1               ; the TSC of the last key handle_key took
-order_buf:      resb    48
 order_body:     resb    48
 order_out:      resb    80
 tsc_t0:         resq    1
@@ -13309,6 +14417,25 @@ order_heard:    resd    1               ; an order line was read this boot (orde
 sw_old_tsc:     resq    1               ; the sweep's two sides, port start-ups included
 sw_part_tsc:    resq    1
 hold_at:        resq    1
+
+; Ring 9b (stage9/HANDS.md): the serial line, the hands' state, look's copy.
+hl_len:         resd    1               ; the serial line's bytes so far, counted to HND_BUF + 1
+hl_kind:        resd    1               ; HK_*: the hand prefix it begins with, or 0
+hl_dead:        resd    1               ; it agrees with no hand prefix: no 20 ms waits
+hl_ready:       resd    1               ; a line ended in the linger: answered at the next turn's top
+hl_budget:      resd    1               ; the turn's bytes left
+hands_off:      resd    1               ; 6.4
+hand_valid:     resd    1               ; the handoff is valid (8.7)
+look_next:      resd    1               ; a look going out: its next row + 1, or 0
+look_cols:      resd    1
+look_rows:      resd    1
+        alignb  8
+human_tsc:      resq    1               ; the TSC of the last human byte after the ready line, or 0
+hand_word_until: resq   1               ; the strip's word shows while the glass core's clock is below it
+hand_copy:      resb    64              ; the handoff, as read
+hl_buf:         resb    HND_BUF
+ans_buf:        resb    ANS_BUF
+look_copy:      resb    LOOK_CELLS
 
 ; The obs page (GLASS.md, "The obs page"): one page, page-aligned, its
 ; address on line fourteen.
