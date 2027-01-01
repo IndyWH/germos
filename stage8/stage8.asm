@@ -11127,9 +11127,9 @@ molt_finish:
 %define HND_PFX_MAX     13              ; 2.2: the longest prefix, "germos facts "
 %define HND_GAP_MS      20              ; 3.1 rule 2
 %define HND_LINGER_MS   100             ; 3.1 rule 4
+%define HND_HOLD_MS     500             ; 3.1 rules 2 and 4: a turn's waits, and the linger, at most (ruling 66)
 %define HND_BUSY_MS     5000            ; 4: the owner's five seconds
 %define HND_WORD_MS     3000            ; 6.6: the strip's word
-%define HND_WORD_LEAD_MS 50             ; the word painted before the answer: two frames at most, waited for
 %define HND_SEED_NAME   '5'             ; 5.3: the seed's name, fixed in its build
 %define HND_TABLE_MAX   1024            ; the configuration table's entries believed at most
 %define HK_KEYS         1               ; the prefix a hand line begins with
@@ -11176,6 +11176,13 @@ order_poll:
         ; as ring 8d's M1 reads them, but at most HND_TURN_MAX bytes this turn
         ; (rule 1), waiting up to HND_GAP_MS for each next byte after one has come
         ; this turn while the line is, or may still become, a hand line (rule 2).
+        ; No line holds the machine (ruling 66): every such wait ends at once when
+        ; a byte of the owner's waits (owner_waits, against this turn's start),
+        ; and all of them HND_HOLD_MS after the turn's first byte (hl_end).
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     [hl_since], rax         ; the turn's start
         cmp     dword [look_next], 0
         jne     look_step
         cmp     dword [hl_ready], 0
@@ -11197,9 +11204,13 @@ order_poll:
         cmp     dword [hl_dead], 0
         jne     .ret
         mov     ecx, HND_GAP_MS
-        call    com1_wait
-        jc      .ret                    ; no byte in 20 ms: the line stays unfinished
+        call    hl_wait
+        jc      .ret                    ; no byte in 20 ms, the owner's byte, or 500 ms: unfinished
 .got:
+        test    ebp, ebp
+        jnz     .counted
+        call    hl_deadline             ; the turn's first byte: its waits end HND_HOLD_MS on
+.counted:
         inc     ebp
         dec     dword [hl_budget]
         cmp     al, 13
@@ -11727,31 +11738,91 @@ com1_get:
 .none:  stc
         ret
 
-; com1_wait - ECX = milliseconds: CF clear and AL = the first byte COM1
-; receives within them, or CF set when none came. Clobbers RAX, RDX.
-com1_wait:
+; hl_wait - ECX = milliseconds: CF clear and AL = the first byte COM1
+; receives within them; CF set when none came, when hl_end has passed (the
+; turn's or the linger's HND_HOLD_MS, HANDS.md 3.1 rules 2 and 4), or at once
+; when a byte of the owner's waits to be served (owner_waits): no line holds
+; the machine (ruling 66). Clobbers RAX, RDX.
+hl_wait:
         push    rcx
         push    r8
-        push    r9
         rdtsc
         shl     rdx, 32
         or      rax, rdx
-        mov     r8, rax
-        mov     r9, [tsc_per_ms]
-        imul    r9, rcx
+        mov     r8, [tsc_per_ms]
+        imul    r8, rcx
+        add     r8, rax                 ; this wait's end
+        cmp     r8, [hl_end]
+        jbe     .poll
+        mov     r8, [hl_end]            ; never past the turn's or the linger's end
 .poll:  call    com1_get
         jnc     .out                    ; CF clear: a byte
+        call    owner_waits
+        jnz     .none                   ; the owner's byte is served first
         pause
         rdtsc
         shl     rdx, 32
         or      rax, rdx
-        sub     rax, r8
-        cmp     rax, r9
+        cmp     rax, r8
         jb      .poll
-        stc
-.out:   pop     r9
-        pop     r8
+.none:  stc
+.out:   pop     r8
         pop     rcx
+        ret
+
+; owner_waits - ZF clear when a byte of the owner's waits to be served
+; (HANDS.md 3.1 rule 2): a human byte came since this turn began (hl_since;
+; a mouse byte not yet a packet is in no ring), or a ring the loop serves
+; holds an entry: the mouse ring; the raw ring with a part loaded; the live
+; key queue on a live boot, else the keyboard ring. ZF set when none does.
+; Interrupts stay on: each head and tail is one aligned dword. Preserves every
+; register; the flags are not preserved.
+owner_waits:
+        push    rax
+        mov     rax, [human_tsc]
+        cmp     rax, [hl_since]
+        ja      .yes
+        mov     eax, [mse_tail]
+        cmp     eax, [mse_head]
+        jne     .yes
+        cmp     dword [part_state], 0
+        je      .kbd
+        mov     eax, [raw_tail]
+        cmp     eax, [raw_head]
+        jne     .yes
+        cmp     dword [part_state], ST_LIVE
+        jne     .kbd
+        mov     eax, [lkq_tail]         ; live: the generic's keyboard ring is not fed
+        cmp     eax, [lkq_head]
+        jne     .yes
+        jmp     .no
+.kbd:   mov     eax, [kbd_tail]
+        cmp     eax, [kbd_head]
+        jne     .yes
+.no:    xor     eax, eax                ; ZF set
+        pop     rax
+        ret
+.yes:   or      eax, 1                  ; ZF clear
+        pop     rax
+        ret
+
+; hl_deadline - hl_end = now + HND_HOLD_MS: the end of a turn's waits for a
+; line, or of the linger (ruling 66). Preserves every register; the flags are
+; not preserved.
+hl_deadline:
+        push    rax
+        push    rcx
+        push    rdx
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, HND_HOLD_MS
+        add     rax, rcx
+        mov     [hl_end], rax
+        pop     rdx
+        pop     rcx
+        pop     rax
         ret
 
 ; hl_take - AL = a byte of the serial line, not its end: kept in hl_buf while
@@ -11914,20 +11985,25 @@ seal_send:
 ; up to HND_LINGER_MS for a first byte; a byte that comes begins the next
 ; line, read with up to HND_GAP_MS between bytes, whatever its prefix, at most
 ; HND_TURN_MAX bytes; a line that ends here is answered at the next turn's top
-; (hl_ready); an empty line is ignored and the wait goes on. Clobbers freely.
+; (hl_ready); an empty line is ignored and the wait goes on. Every wait ends
+; at once when a byte of the owner's waits, and the whole linger HND_HOLD_MS
+; after its start (ruling 66): it never lasts longer. Clobbers freely.
 hand_linger:
+        call    hl_deadline             ; the linger's own 500 ms, from its start
         rdtsc
         shl     rdx, 32
         or      rax, rdx
         mov     r14, [tsc_per_ms]
         imul    r14, r14, HND_LINGER_MS
-        add     r14, rax                ; the linger's end
+        add     r14, rax                ; the first byte's wait ends
         mov     r15d, HND_TURN_MAX      ; its own bytes, counted apart (ruling 38)
 .wait:
         test    r15d, r15d
         jz      .ret
         call    com1_get
         jnc     .byte
+        call    owner_waits
+        jnz     .ret                    ; the owner's byte is served first
         pause
         rdtsc
         shl     rdx, 32
@@ -11946,8 +12022,8 @@ hand_linger:
         test    r15d, r15d
         jz      .ret                    ; the linger's bytes spent: the line goes on at a later turn
         mov     ecx, HND_GAP_MS
-        call    com1_wait
-        jc      .ret                    ; no byte in 20 ms: the line stays unfinished
+        call    hl_wait
+        jc      .ret                    ; no byte in 20 ms, the owner's byte, or 500 ms: unfinished
         dec     r15d
         cmp     al, 13
         je      .end
@@ -12554,11 +12630,8 @@ look_step:
         mov     eax, [look_rows]
         mov     ecx, 3
         call    put_hex
-        push    rdi
-        call    word_light              ; the strip's word, lit and painted before the
-        pop     rdi                     ; last line (item 4),
         call    seal_send
-        call    word_until              ; and 3,000 ms from it
+        call    word_until              ; the strip's word, 3,000 ms from the last line
         jmp     hand_linger
 
 ; hand_handoff - HANDS.md 8.7: the chooser's handoff from the configuration
@@ -12835,11 +12908,8 @@ hand_keys:
         mov     eax, [hk_nn]
         mov     [hk_last_nn], eax
         mov     dword [hk_last_valid], 1
-        push    rdi
-        call    word_light              ; GermOS's own answer (6.6): lit, painted,
-        pop     rdi
-        call    seal_send               ; then said,
-        call    word_until              ; and 3,000 ms from its last line
+        call    seal_send
+        call    word_until              ; GermOS's own answer (6.6): the word, 3,000 ms from its last line
         jmp     hand_linger
 
 ; hand_refuse - a key of the hands' met a word of 6.3 where it acts:
@@ -12853,42 +12923,10 @@ hand_refuse:
         inc     qword [obs_page + OBS_ERRORS]
         jmp     finish_line
 
-; word_light - before the last line of GermOS's own answer goes out (6.6):
-; the strip's word lit now, then a wait until the glass core has ended two
-; more frames (the second began after the word was lit, so its strip_format
-; drew it), at most HND_WORD_LEAD_MS, so that the word is in the strip's
-; cells and on the screen when the answer is read; a look sent at once after
-; it, copied within the same frame, finds it (ruling 54). Measured in the
-; twin (stage9/out/probe4_word.py): a look takes about 5 ms, less than a frame.
-; The hands send nothing while they wait for an answer (3.2 rule 1), so no
-; byte of COM1 is lost to the wait. word_until then sets the end, 3,000 ms
-; from the answer's last line. Clobbers RAX, RCX, RDX, R8, R9.
-word_light:
-        rdtsc
-        shl     rdx, 32
-        or      rax, rdx
-        mov     r8, rax
-        mov     rcx, [tsc_per_ms]
-        imul    rcx, rcx, HND_WORD_MS + HND_WORD_LEAD_MS
-        add     rax, rcx
-        mov     [hand_word_until], rax
-        mov     r9, [obs_page + OBS_FRAMES]
-        add     r9, 2
-        mov     rcx, [tsc_per_ms]
-        imul    rcx, rcx, HND_WORD_LEAD_MS
-.wait:  cmp     [obs_page + OBS_FRAMES], r9
-        jae     .ret
-        pause
-        rdtsc
-        shl     rdx, 32
-        or      rax, rdx
-        sub     rax, r8
-        cmp     rax, rcx
-        jb      .wait
-.ret:   ret
-
 ; word_until - after the last line of GermOS's own answer: the strip's word
-; until HND_WORD_MS from now (6.6). Clobbers RAX, RCX, RDX.
+; until HND_WORD_MS from now (6.6). The glass core paints the strip once a
+; frame, so a look or a picture finds it from the next frame on (ruling 67;
+; ruling 72 took out item 4's wait for it). Clobbers RAX, RCX, RDX.
 word_until:
         rdtsc
         shl     rdx, 32
@@ -14861,6 +14899,8 @@ hk_last:        resb    64              ; that answer's text
         alignb  8
 hand_t0:        resq    1               ; when the hand line being answered began to be acted on
 human_tsc:      resq    1               ; the TSC of the last human byte after the ready line, or 0
+hl_since:       resq    1               ; the TSC at this turn's start: a human byte after it waits (owner_waits)
+hl_end:         resq    1               ; the TSC at which a turn's waits for a line, or the linger, end
 hand_word_until: resq   1               ; the strip's word shows while the glass core's clock is below it
 hand_copy:      resb    64              ; the handoff, as read
 hl_buf:         resb    HND_BUF

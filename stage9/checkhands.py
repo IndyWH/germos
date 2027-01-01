@@ -19,7 +19,8 @@ socket behind the cage's one door. Every boot's cases run in order; up to --jobs
 each other. --seed 5 expects seed 5 (facts' name 5); --seed 6 expects 6 and adds seed 6's boot (point, click).
 
 Every case prints one line: "case <boot>/<name>: ok" or "case <boot>/<name>: FAIL - waited for <what>; came
-<what>[; <more>]". The last line is "checkhands: PASS (<n> checks)" or "checkhands: FAIL (<k> of <n>)".
+<what>[; <more>]". The last line is "checkhands: PASS (<n> checks)" or "checkhands: FAIL (<k> of <n>)"; a run
+of offline or twin alone, or with --only, says "checkhands: PARTIAL (...)" and ends with 1 (rulings 57, 71).
 Exit 0 on PASS. No port is opened, no model is called; images and logs only, under stage9/out/checkhands/.
 """
 
@@ -92,6 +93,11 @@ CLICK_WANT = {"app": "calculator", "focus": "app"}                      # ruling
 NOTES_ORDERS = {"hands: off": 1, "hands: on": 1}                        # ruling 45: as the owner types both
 ORDERS_ABSENT = ["hands: typed ! trial", "hands: typed ! trial 2", "hands: typed ! hands off",
                  "hands: typed ! hands on"]
+STRIP_AFTER_S = 0.2               # ruling 67: the strip is painted once a frame; its word judged this long after the answer
+NO_HOLD_S = 1.0                   # ruling 66: the owner's key echoed within 1 s while a hand line trickles in
+TRICKLE = (600, 0.005)            # ruling 66: 'germos look ' and 600 bytes 5 ms apart
+MOUSE_HZ = 100                    # ruling 66: mouse packets a second meanwhile
+OBS_MOLT_OVF = 0x360              # PARTS.md: molt_overflows in the obs page, on a boot that loaded a part
 NUMBERS = {}                      # what the twin measured, written to stage9/out/checkhands/numbers.txt
 
 # What one real run measured (run 1 of item 2b, 1 January 2027, 21:43 UTC: item 3's seed, sha256 b4afc971...,
@@ -101,7 +107,13 @@ NUMBERS = {}                      # what the twin measured, written to stage9/ou
 RUN_CHAIN = {"rate": 99.5, "steps": 10, "t_chain": 2.698, "t_reads": 0.0, "spans": 2.333, "gaps": 0.451}
 RUN_HUMAN_NO_S = 5.19             # human no after the owner's key: 10 ms inside the old wait of 5.2 s
 RUN_LOOK = {"delta": 0.687, "rate": 89.2}      # row 002 to row 040 of a look; tworows' steps a second
-RUN_MID_SEND = {"t_echo": 0.066, "t_end": 0.372}   # a line of 101,388 bytes: the key's echo, the send's end
+# Item 4b's runs, 1 January 2027 (stage9/out/item4b-*.txt): ruling 70's long line on item 4b's seed (ea30812c...) and
+# on a test build of item 4's seed with its turn's byte limit lifted (stage9/out/nolimit4b.py, 3e62f5ae...); ruling
+# 66's case on item 4b's seed and on item 4's (afcdaee7..., item 3's reader): seconds from the key to its echo.
+RUN_MID_SEND = {"t_key": 0.1, "t_echo": 0.1, "t_end": 0.638, "bytes": 262156}
+RUN_MID_SEND_NOLIMIT = {"t_key": 0.1, "t_echo": 13.104, "t_end": 12.896, "bytes": 4194316}
+RUN_NO_HOLD = {"t_echo": 0.0001, "overflows": 0}
+RUN_NO_HOLD_ITEM4 = {"t_echo": 2.639, "overflows": 709}
 
 # ============================================================== the codec =====
 # The checker's own, written from HANDS.md 1, 2 and 5; hands.py's is held against it only in
@@ -457,9 +469,13 @@ def judge_note_counts(notes, counts, absent=()):
 
 
 def judge_health_order(before, health):
-    """Ruling 50: facts' health against the order of the lines on COM1, not the clock. before: every byte of
-    COM1 before the line that holds facts' answer."""
+    """Rulings 50 and 68: on a boot with a part, facts' health against the order of the lines on COM1, not the
+    clock: no before S8: healthy, yes after it, and never none. before: every byte of COM1 before the line that
+    holds facts' answer."""
     seen = b"S8: healthy" in before
+    if health not in ("no", "yes"):
+        return ["facts says health %s on a boot with a part (%s S8: healthy): only no, then yes"
+                % (health, "after" if seen else "before")]
     if seen and health != "yes":
         return ["S8: healthy came before facts' answer, yet it says health %s" % health]
     if not seen and health == "yes":
@@ -493,6 +509,23 @@ def judge_mid_send(t_echo, t_end):
         return ["the key's echo came %.2f s after the long line's send ended: the line was read without a pause"
                 % (t_echo - t_end)]
     return []
+
+
+def judge_no_hold(t_key, t_echo, overflows, answers):
+    """Ruling 66 (HANDS.md 3.1 rules 2, 4 and 7): while a hand line trickles in, the owner's key is echoed within
+    NO_HOLD_S of its press, the packet ring never overflows (molt_overflows 0), and the line still gets its one
+    answer at its end."""
+    p = []
+    if t_echo is None:
+        p.append("the owner's key was not echoed")
+    elif t_echo - t_key > NO_HOLD_S:
+        p.append("the owner's key was echoed %.2f s after its press, not within %.1f s: the line held the machine"
+                 % (t_echo - t_key, NO_HOLD_S))
+    if overflows is None or overflows != 0:
+        p.append("molt_overflows is %s, not 0: the packet ring overflowed while the line came" % overflows)
+    if answers != [b"hand: ?"]:
+        p.append("the line's answers are %r, not one hand: ?" % ([a[:30] for a in answers[:3]],))
+    return p
 
 
 def chain_without(run, which):
@@ -570,10 +603,10 @@ def judge_emptied(before, after, p_cell, length, then_key=None):
 
 
 def judge_chain(steps, lines, rate, t_chain, t_reads):
-    """Ruling 37 (c) and HANDS.md 3.1 rule 7: while lines come in a chain, at most one app step a line, with
-    the steps of the time the two reads took beside the chain (t_reads) allowed at the idle rate; and the
-    idle rate high enough that a seed stepping on as when idle would be seen."""
-    allowed = lines + 2 + rate * t_reads
+    """Ruling 37 (c), HANDS.md 3.1 rule 7 and ruling 69: while lines come in a chain, at most three app steps a
+    line, with the steps of the time the two reads took beside the chain (t_reads) allowed at the idle rate; and
+    the idle rate high enough that a seed stepping on as when idle would be seen."""
+    allowed = 3 * lines + rate * t_reads
     idle = rate * t_chain
     p = []
     if steps > allowed:
@@ -1042,11 +1075,28 @@ class Twin:
                 self.cv.wait(0.2)
         raise RuntimeError("xp gave nothing")
 
-    def obs_steps(self):
+    def obs_page(self):
         m = re.findall(rb"S7: obs page 0x([0-9a-f]+)", self.since(0))
         if not m:
             raise RuntimeError("no obs page line")
-        return self.xp64(int(m[-1], 16) + 0xC0)      # GLASS.md: steps, the step calls completed
+        return int(m[-1], 16)
+
+    def obs_steps(self):
+        return self.xp64(self.obs_page() + 0xC0)      # GLASS.md: steps, the step calls completed
+
+    def echo_time(self, pos, ch, limit):
+        """When the byte ch first came on COM1 after pos outside the machine's own lines (an echo), or None."""
+        end = time.time() + limit
+        while True:
+            data = self.since(pos)
+            spans = [m.span() for m in MACHINE_RX.finditer(data)]
+            for i in [k for k in range(len(data)) if data[k:k + 1] == ch]:
+                if not any(a <= i < b for a, b in spans):
+                    return self.time_at(pos + i)
+            if time.time() >= end or self.proc.poll() is not None:
+                return None
+            with self.cv:
+                self.cv.wait(0.02)
 
     # -- hand lines
     def next_nn(self):
@@ -1193,6 +1243,13 @@ def came_of(ex):
     return "nothing in %.0f s" % ex["waited_s"]
 
 
+def after_answer(ex, s=STRIP_AFTER_S):
+    """Ruling 67: the strip is painted once a frame; a look or picture that judges its word comes s after the
+    answer's last line."""
+    t = ex.get("t_end") or ex.get("t_sent_end") or time.time()
+    time.sleep(max(0.0, t + s - time.time()))
+
+
 def facts_of(tw):
     ex = tw.ask(o_word(b"facts"))
     return ex, (ex["answers"][0] if ex["answers"] else None)
@@ -1328,6 +1385,7 @@ def boot_orders(b):
     def look_shot():
         before = tw.shot("look-before")
         ex, p, screen = look_now(tw)
+        after_answer(ex)
         after = tw.shot("look-after")
         if screen:
             p += judge_look_vs_shot(screen, after, before)
@@ -1362,6 +1420,7 @@ def boot_orders(b):
         g = tw.shot("word-gone")
         p = judge_strip_word(g, False)
         ex, text = facts_of(tw)
+        after_answer(ex)
         g2 = tw.shot("facts-lights-nothing")
         p += judge_strip_word(g2, False) + judge_answer(ex, "facts", None, FACTS_RX)
         return "the strip's word gone after 3 s, and facts lighting nothing", came_of(ex), p
@@ -1375,6 +1434,7 @@ def boot_orders(b):
         if not p:
             ex2, text = facts_of(tw)
             p += judge_facts(text, {"line": "hands", "last": "%02x" % state["nn"]})
+            after_answer(ex)                    # ruling 67: 0.2 s after keys' answer, within its 3 s
             ex3, p3, screen = look_now(tw)      # within 3 s of keys' answer: the strip's word lit (ruling 54)
             p += p3 + judge_strip_in_look(screen, True)
             if screen and screen["cursor"]:
@@ -1480,6 +1540,7 @@ def boot_orders(b):
         ex = tw.ask(o_keys(nn, b"a"))
         came.append(came_of(ex))
         p += judge_answer(ex, "keys", nn, b"hand: busy")
+        after_answer(ex)                     # ruling 67
         ex, p3, screen = look_now(tw)        # right after a refusal: the strip's word dark (ruling 54)
         came.append(came_of(ex)[:40])
         p += p3 + judge_strip_in_look(screen, False)
@@ -1538,19 +1599,23 @@ def boot_orders(b):
     b.case("seed-refusals-1054-1055", seed_refusals)
 
     def long_line():
-        """Ruling 52: a long line sent without a pause by a thread of its own, the socket's buffer kept small so
-        that the send lasts as long as the seed takes to read it; the owner's key comes while it still goes out,
-        and its echo must come before the send ends; then one hand: ?."""
+        """Rulings 52 and 70: a long line sent without a pause by a thread of its own, 64 KiB at a time with the
+        socket's own buffer; the owner's key 0.1 s after the first bytes, while the line still goes out, and its
+        echo must come before the send ends; then one hand: ?. It tells a turn with a limit from one without: a
+        seed that reads the whole line in one turn echoes the key only at the line's end, which the twin reads
+        after the send has ended (the socket's buffer still holds its last bytes). It cannot tell 1,056 bytes
+        from another limit (4,096 bytes, or ruling 66's 500 ms), nor a reader without a limit whose waits end at
+        the owner's key, if the twin's serial ever runs dry meanwhile; it counts no turn's bytes."""
         pos = tw.mark()
-        st = {"sent": 12, "t_end": None}
+        st = {"sent": 12, "t_end": None, "t0": None}
         echoed = threading.Event()
-        old = tw.sk.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)
-        tw.sk.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        sndbuf = tw.sk.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)
 
         def sender():
             try:
+                st["t0"] = time.time()
                 tw.sk.sendall(b"germos look ")
-                chunk, more, stop_at = b"a" * 1024, 64, time.time() + 40
+                chunk, more, stop_at = b"a" * 65536, 1, time.time() + 40
                 while more > 0 and time.time() < stop_at and st["sent"] < (4 << 20):
                     tw.sk.sendall(chunk)
                     st["sent"] += len(chunk)
@@ -1561,29 +1626,36 @@ def boot_orders(b):
                 pass
             st["t_end"] = time.time()
         th = threading.Thread(target=sender, daemon=True)
-        t0 = time.time()
         th.start()
-        while st["sent"] < 16 * 1024 and time.time() < t0 + 10 and th.is_alive():
-            time.sleep(0.01)
+        while st["t0"] is None:
+            time.sleep(0.001)
+        t0 = st["t0"]
+        time.sleep(max(0.0, t0 + 0.1 - time.time()))
         going = th.is_alive()
+        t_key = time.time()
         tw.type("k")
-        m, at = tw.wait_rx(rb"k", pos, 30)
-        t_echo = tw.time_at(at - 1) if m else None
+        t_echo = tw.echo_time(pos, b"k", 30)
         echoed.set()
         th.join(60)
-        tw.sk.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, old)
-        early = sealed_count(tw.since(pos)[:at - pos]) > 0
-        tw.wait_rx(rb"hand: [^\r\n]*\r\n|order: [^\r\n]*\r\n", at if m else pos, 30)
+        m, at = tw.wait_rx(rb"hand: [^\r\n]*\r\n|order: [^\r\n]*\r\n", pos, 30)
+        t_answer = tw.time_at(at - 1) if m else None
         time.sleep(1.0)                          # a second answer to one line would come within a turn
-        answers = [a for a in (answer_in(x.rstrip(b"\r")) for x in tw.since(pos).split(b"\n")) if a]
-        NUMBERS["mid_send"] = {"t_echo": round(t_echo - t0, 3) if t_echo else None,
-                               "t_end": round(st["t_end"] - t0, 3) if st["t_end"] else None, "bytes": st["sent"]}
+        data = tw.since(pos)
+        cut = (len(data) if t_echo is None else
+               next((k for k in range(len(data)) if tw.time_at(pos + k) >= t_echo), len(data)))
+        early = sealed_count(data[:cut]) > 0
+        answers = [a for a in (answer_in(x.rstrip(b"\r")) for x in data.split(b"\n")) if a]
+        rate = st["sent"] / (t_answer - t0) if t_answer and t_answer > t0 else None
+        NUMBERS["mid_send"] = {"t_key": round(t_key - t0, 3), "t_echo": round(t_echo - t0, 3) if t_echo else None,
+                               "t_end": round(st["t_end"] - t0, 3) if st["t_end"] else None, "bytes": st["sent"],
+                               "sndbuf": sndbuf, "rate": round(rate) if rate else None}
         p = [] if going else ["the long line's send ended before the owner's key was pressed"]
         p += judge_mid_send(t_echo, st["t_end"]) + judge_once(len(answers), early)
         if answers[:1] != [b"hand: ?"]:
             p.append("the answer is %r, not 'hand: ?'" % (answers[:1],))
         tw.type("\b")
-        return ("the owner's key echoed while a line of %d bytes still went out, then one hand: ?" % st["sent"]), \
+        return ("the owner's key, 0.1 s into a line sent 64 KiB at a time, echoed while the line (%d bytes) still "
+                "went out, then one hand: ? (a turn with a limit, not its size)" % st["sent"]), \
             " | ".join(a.decode("latin-1")[:40] for a in answers[:2]) or "nothing", p
     b.case("long-line-key-mid-send", long_line)
 
@@ -1849,8 +1921,8 @@ def boot_app(b):
 
     def pieces():
         """Ruling 37 (c): CHAIN facts lines, each one byte every 10 ms, each sent 50 ms after the last byte of the
-        answer before. 3.1 rules 2, 4 and 7 allow at most one app step a line (the answer at the next turn's top);
-        a seed without the 20 ms or the 100 ms runs the app on as when idle."""
+        answer before. 3.1 rules 2, 4 and 7 allow about one app step a line (the answer at the next turn's top),
+        and ruling 69 three; a seed without the 20 ms or the 100 ms runs the app on as when idle."""
         s_a, t_a = tw.obs_steps(), time.time()
         time.sleep(2.0)
         s_b, t_b = tw.obs_steps(), time.time()
@@ -1879,7 +1951,7 @@ def boot_app(b):
         time.sleep(0.3)
         p += judge_count(sealed_count(tw.since(pos)), CHAIN)     # one line, one answer (ruling 55)
         return ("%d lines in pieces 10 ms apart, each 50 ms after an answer, with the app running: read whole, and "
-                "at most one app step a line" % CHAIN), "%s; %d steps, %.0f idle" % ("; ".join(came), steps, idle), p
+                "at most three app steps a line" % CHAIN), "%s; %d steps, %.0f idle" % ("; ".join(came), steps, idle), p
     b.case("pieces-app-steps", pieces)
 
     def two_rows():
@@ -2031,6 +2103,69 @@ def boot_kinds(b, kind):
             return "look's pointer a cell after a mouse packet, cell by cell the screen", came_of(ex)[:80], p
         b.case("look-pointer-after-mouse", pointer)
 
+    if kind == "live":
+        def no_line_holds():
+            """Ruling 66 (HANDS.md 3.1 rules 2, 4 and 7): 'germos look ' and 600 bytes 5 ms apart, the owner's key
+            half a second in, the mouse at 100 packets a second meanwhile: the key echoed within 1 s,
+            molt_overflows 0, one hand: ? at the line's end. A reader whose turn is bounded in bytes alone reads
+            the whole line in one turn, 3 s, while the key waits and the raw ring fills. Last on its boot: such a
+            seed has stopped its pets (PARTS.md, the overflow between two turns)."""
+            tw.quiet()
+            obs = tw.obs_page()
+            pos = tw.mark()
+            stop, st = threading.Event(), {"moves": 0, "t0": None, "t_end": None}
+
+            def mouse():
+                nxt = time.time()
+                while not stop.is_set():
+                    tw.tell("mouse_move %d 0" % (1 if st["moves"] % 2 == 0 else -1))
+                    st["moves"] += 1
+                    nxt += 1.0 / MOUSE_HZ
+                    time.sleep(max(0.0, nxt - time.time()))
+
+            def sender():
+                try:
+                    st["t0"] = time.time()
+                    tw.sk.sendall(b"germos look ")
+                    for _ in range(TRICKLE[0]):
+                        time.sleep(TRICKLE[1])
+                        tw.sk.sendall(b"a")
+                    tw.sk.sendall(b"\n")
+                except OSError:
+                    pass
+                st["t_end"] = time.time()
+            t_mouse = time.time()
+            mth = threading.Thread(target=mouse, daemon=True)
+            sth = threading.Thread(target=sender, daemon=True)
+            mth.start()
+            sth.start()
+            time.sleep(0.5)
+            t_key = time.time()
+            tw.key("k")
+            t_echo = tw.echo_time(pos, b"k", 10)
+            sth.join(30)
+            tw.wait_rx(rb"hand: [^\r\n]*\r\n", pos, ANSWER_S)
+            stop.set()
+            mth.join(5)
+            t_stop = time.time()
+            tw.last_human = t_stop
+            time.sleep(0.5)                  # a second answer to one line would come within a turn
+            answers = [a for a in (answer_in(x.rstrip(b"\r")) for x in tw.since(pos).split(b"\n")) if a]
+            ovf = tw.xp64(obs + OBS_MOLT_OVF)
+            NUMBERS["no_hold"] = {"t_echo": round(t_echo - t_key, 4) if t_echo else None,
+                                  "send_s": round(st["t_end"] - st["t0"], 3) if st["t_end"] and st["t0"] else None,
+                                  "packets_a_second": round(st["moves"] / max(0.001, t_stop - t_mouse), 1),
+                                  "overflows": ovf}
+            p = judge_no_hold(t_key, t_echo, ovf, answers)
+            tw.type("\b")
+            return ("the owner's key echoed within %.0f s while 'germos look ' and %d bytes came %d ms apart, the mouse "
+                    "at %d packets a second; molt_overflows 0; one hand: ?" % (NO_HOLD_S, TRICKLE[0],
+                                                                           TRICKLE[1] * 1000, MOUSE_HZ)), \
+                ("echo %s s after the key; %d moves; molt_overflows %s; %s" % (
+                    NUMBERS["no_hold"]["t_echo"], st["moves"], ovf,
+                    " | ".join(a.decode("latin-1")[:30] for a in answers[:2]) or "no answer")), p
+        b.case("no-line-holds-the-machine", no_line_holds)
+
     if kind == "shadow":
         def molt_take():
             tw.quiet()
@@ -2123,6 +2258,7 @@ def boot_sitting(b):
             p += ["%s: %s" % (order, x) for x in judge_answer(ex, order, nn, want)]
         ex, text = facts_of(tw)
         p += judge_answer(ex, "facts", None, FACTS_RX)
+        after_answer(ex)
         g2 = tw.shot("sitting-after")
         p += judge_strip_word(g2, False)
         tw.type("\x1b")
@@ -2672,6 +2808,10 @@ def offline():
       judge_chain(chain_without(rc, "20"), CHAIN, rc["rate"], rc["t_chain"], rc["t_reads"]))
     f("46: a seed without the 100 ms, run 1's numbers: %.0f steps" % chain_without(rc, "100"),
       judge_chain(chain_without(rc, "100"), CHAIN, rc["rate"], rc["t_chain"], rc["t_reads"]))
+    g("69: the limit three steps a line and the reads' time (%.0f): a right seed's %d steps pass"
+      % (3 * CHAIN + rc["rate"] * rc["t_reads"], rc["steps"]),
+      judge_chain(rc["steps"], CHAIN, rc["rate"], rc["t_chain"], rc["t_reads"]))
+    f("69: three steps a line and one more fail", judge_chain(3 * CHAIN + 1, CHAIN, rc["rate"], rc["t_chain"], 0.0))
     # 47
     g("47: a right seed busy until 5.6 s after the key is waited out (the old 5.2 s was not)", judge_quiet(5.6))
     g("47: run 1's human no at %.2f s is waited out" % RUN_HUMAN_NO_S, judge_quiet(RUN_HUMAN_NO_S))
@@ -2697,13 +2837,15 @@ def offline():
     g("50: health yes after S8: healthy", judge_health_order(ready + b"S8: healthy\r\n", "yes"))
     f("50: health yes before S8: healthy (the old case let it through)", judge_health_order(ready, "yes"))
     f("50: health no after S8: healthy", judge_health_order(ready + b"S8: healthy\r\n", "no"))
-    # 52
-    rm = RUN_MID_SEND
-    g("52: run 1: the key echoed at %.2f s, the send ended at %.2f s" % (rm["t_echo"], rm["t_end"]),
-      judge_mid_send(rm["t_echo"], rm["t_end"]))
-    f("52: a seed reading the long line in one go: the echo after the send's end",
-      judge_mid_send(rm["t_end"] + 0.05, rm["t_end"]))
-    f("52: the key never echoed", judge_mid_send(None, rm["t_end"]))
+    f("68: health none before S8: healthy on a boot with a part", judge_health_order(ready, "none"))
+    f("68: health none after S8: healthy on a boot with a part", judge_health_order(ready + b"S8: healthy\r\n", "none"))
+    # 52 and 70
+    for label, rm, judge in (("item 4b's seed", RUN_MID_SEND, g),
+                             ("a test build without the turn's byte limit", RUN_MID_SEND_NOLIMIT, f)):
+        judge("70: %s, a real run: the key at %.2f s, echoed at %.3f s, the send of %d bytes 64 KiB at a time ended at "
+              "%.3f s" % (label, rm["t_key"], rm["t_echo"], rm["bytes"], rm["t_end"]),
+              judge_mid_send(rm["t_echo"], rm["t_end"]))
+    f("52: the key never echoed", judge_mid_send(None, RUN_MID_SEND["t_end"]))
     # 53
     f("53: '? q' Enter 'ab' stopped after the question", judge_answer(
         made_exchange([sealed(b"hand: keys 05 04 all")]), "keys", 5, b"hand: keys 05 06 all"))
@@ -2750,6 +2892,28 @@ def offline():
     with open(half, "ab") as fh:
         fh.write(bytes(12))
     g("60: the same picture written whole", [] if ppm_whole(half) else ["not whole"])
+    # 66: no line holds the machine, a right seed's run and item 4's (item 3's reader), both real
+    for label, run, judge in (("item 4b's seed", RUN_NO_HOLD, g), ("item 4's seed, item 3's reader", RUN_NO_HOLD_ITEM4, f)):
+        judge("66: %s, a real run: the key echoed %s s after its press, molt_overflows %s" % (
+            label, run["t_echo"], run["overflows"]),
+            judge_no_hold(0.0, run["t_echo"], run["overflows"], [b"hand: ?"]))
+    f("66: the key echoed in time but the packet ring overflowed", judge_no_hold(0.0, 0.05, 3, [b"hand: ?"]))
+    f("66: the key never echoed", judge_no_hold(0.0, None, 0, [b"hand: ?"]))
+    f("66: the line answered once a turn", judge_no_hold(0.0, 0.05, 0, [b"hand: ?"] * 4))
+    # 67
+    t = time.time()
+    after_answer({"t_end": t})
+    waited = time.time() - t
+    g("67: a look that judges the strip's word comes %.2f s after the answer" % waited,
+      [] if waited >= STRIP_AFTER_S else ["%.3f s" % waited])
+    # 71
+    for what in ("offline", "twin"):
+        line, code = verdict([True] * 5, is_partial(what, None))
+        g("71: %s alone, every case ok, says PARTIAL and ends with 1" % what,
+          [] if code == 1 and line.startswith("PARTIAL") else ["%s, exit %d" % (line, code)])
+    line, code = verdict([True] * 5, is_partial("all", None))
+    g("71: all, every case ok, says PASS", [] if code == 0 and line.startswith("PASS") else ["%s" % line])
+    g("71: SIGINT while say()'s lock is held, as inside a print: the checker ends with 130", ctrl_c_in_print())
 
     for name, problems in good:
         result("offline/good: " + name, not problems, "PASS", "; ".join(problems) or "PASS", problems)
@@ -2778,21 +2942,56 @@ def result(name, ok, waited, came, problems):
         say("case %s: FAIL - waited for %s; came %s%s" % (name, waited, came, ("; " + extra) if extra else ""))
 
 
+def is_partial(what, only):
+    """Rulings 57 and 71: a run of one part (offline or twin alone) or with --only is never a PASS."""
+    return what != "all" or only is not None
+
+
 def verdict(res, partial):
-    """Ruling 57: the last line and the exit code. A run with --only is never a PASS."""
+    """Rulings 57 and 71: the last line and the exit code. A partial run is never a PASS."""
     bad = res.count(False)
     if partial:
-        return "PARTIAL (%d checks, %d failed; a run with --only is never a PASS)" % (len(res), bad), 1
+        return "PARTIAL (%d checks, %d failed; a run of one part or with --only is never a PASS)" % (len(res), bad), 1
     if res and not bad:
         return "PASS (%d checks)" % len(res), 0
     return "FAIL (%d of %d)" % (bad, len(res)), 1
 
 
 def stopped(signum, _frame):
-    """Ruling 58: Ctrl-C, SIGTERM or SIGHUP: every QEMU's process group ended, nothing more run."""
+    """Rulings 58 and 71: Ctrl-C, SIGTERM or SIGHUP: every QEMU's process group ended, nothing more run. The
+    line goes out by os.write, never through say()'s lock or print: the signal may come inside a print, whose
+    lock the main thread then holds."""
     end_all()
-    say("checkhands: stopped by signal %d; every QEMU ended" % signum)
+    try:
+        os.write(1, b"checkhands: stopped by signal %d; every QEMU ended\n" % signum)
+    except OSError:
+        pass
     os._exit(128 + signum)
+
+
+STOP_CHILD = """
+import os, signal, sys, threading
+sys.path.insert(0, %r)
+import checkhands
+signal.signal(signal.SIGINT, checkhands.stopped)
+threading.Timer(8, lambda: os._exit(99)).start()
+with checkhands._lock:
+    os.kill(os.getpid(), signal.SIGINT)
+    for _ in range(1000):
+        sum(range(1000))
+os._exit(98)
+"""
+
+
+def ctrl_c_in_print():
+    """Ruling 71's offline example: a child holds say()'s lock, as a print does, and gets SIGINT: it must end
+    with 130 and its line. A handler that says its line through say() waits for the lock forever; the child's
+    own timer then ends it with 99 after 8 s."""
+    r = subprocess.run([sys.executable, "-c", STOP_CHILD % HERE], capture_output=True, timeout=30)
+    if r.returncode == 130 and b"stopped by signal 2" in r.stdout:
+        return []
+    return ["the child ended with %d%s" % (r.returncode, " (hung on the lock)" if r.returncode == 99 else ""),
+            (r.stdout + r.stderr).decode("latin-1")[-160:]]
 
 
 def main(argv):
@@ -2836,7 +3035,7 @@ def main(argv):
     finally:
         end_all()
     say("checkhands: %.0f s in all" % (time.time() - t0))
-    line, code = verdict(results, only is not None)
+    line, code = verdict(results, is_partial(what, only))
     say("checkhands: " + line)
     return code
 

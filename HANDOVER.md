@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, builder: **Ring 9b item 4b is DONE: no line holds the machine, rulings 66 to 72.** HANDS.md 3.1 rules 1, 2, 4, 7 (and a line in 3.2, 3.3):
+every wait for a next byte ends at once when the owner's byte waits; a turn's waits end 500 ms after its first byte; the linger at most 500 ms from its start (not from its line's
+first byte: that would allow 600). The reader: `hl_wait`, `owner_waits`, `hl_deadline`; `word_light` out (72). Seed 77,824 bytes. The new live case: item 4's seed echo 2.64 s,
+`molt_overflows` 709 (red); this one at once, 0. Rulings 67 to 71 in checkhands.py, each with an offline example (137 checks), real runs for 66 and 70 (a no-limit test build fails
+70). 600 looks back to back, mouse at 100/s: `molt_overflows` 0 (`stage9/out/looks71-600.txt`). Red before the gates: the 5 record cases (item 7). Gates on this commit: in the
+builder's report; freeze proposal rewritten. **Next:** the reviewer on the gate and the freeze; item 5.
+
 **Last updated:** 1 January 2027, builder: **Ring 9b item 4 is DONE, hands part 2, in `stage8/stage8.asm` (77,824 bytes, as item 3's).** `hand_keys` (5.1: all, owner,
 full, refused; `hand: line`), the repeat before `hand: off`, the line's owner (`line_hands`, facts' `line` and `last`), `hands: typed ` notes and the 487, a human
 `hands: ` refused, `hand_refuse` at the top of `molt_word` (a `molt take ` body), `trial_start`, `trial2_start` and `hands_switch`, and `line_empty` (6.7) for a human key

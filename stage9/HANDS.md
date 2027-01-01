@@ -86,27 +86,38 @@ control, so bytes that come while GermOS is busy elsewhere for longer than the 1
 
 1. At the top of each main-loop turn and part-loop turn it reads the bytes waiting, as PARTS.md says, but **at most 1,056
    bytes of COM1 in one turn** (the longest hand line and its CR LF); the linger's line (4) is counted apart, with its own
-   1,056. A line that has not ended stays where it is, to be continued at a later turn: there is no time limit on a line.
+   1,056. A turn is bounded in time as well as in bytes (2). A line that has not ended stays where it is, to be continued at a
+   later turn: there is no time limit on a line, only on a turn.
 2. While the line so far begins with a prefix of section 2.2, or may still come to, and a byte of it came this turn, GermOS
-   goes on reading until the line's end or the turn's 1,056th byte, waiting at most 20 ms for each next byte. If 20 ms pass with no byte, the turn goes on and the
-   line stays unfinished.
+   goes on reading until the line's end or the turn's 1,056th byte, waiting at most 20 ms for each next byte. **No line holds
+   the machine:** every wait for a next byte, in a turn and in the linger (4), ends at once when a byte of the owner's waits to
+   be served (a human byte came since the turn began, or a key or mouse byte the i8042 delivered is still in a ring the loop
+   has not served), and a turn's waits end 500 ms after the turn's first byte. When a wait ends so, or 20 ms pass with no byte,
+   the turn goes on and the line stays unfinished. Bytes that come back to back are read without a wait, so a turn still
+   reads at most 1,056 bytes, 92 ms of the wire.
 3. A line that ends during 1 or 2 is answered in that turn. A line past its limit (1,054 bytes for a hand line, 40 for
    PARTS.md's) is read and dropped at up to 1,056 bytes a turn, the owner's keys and clicks served between; one answer, at its end.
 4. **The linger.** After the last line of every answer to a hand line, refusals included, GermOS waits up to 100 ms for a
    byte. If one comes it is the first byte of the next line, and GermOS reads that line as in 2, whatever its prefix; an empty
-   line here is ignored and the wait goes on to its 100 ms. A line that ends in the linger is answered at the top of the next
-   turn, before any byte is read. At most one hand line is answered in a turn.
+   line here is ignored and the wait goes on to its 100 ms. The linger has its own 500 ms, counted from its start, so that
+   with its first wait it never lasts longer; and it ends at once, as in 2, when a byte of the owner's waits. A line that ends
+   in the linger is answered at the top of the next turn, before any byte is read; one that has not ended goes on at a later
+   turn. At most one hand line is answered in a turn.
 5. While a `look` answer is being sent, over several turns, GermOS does not read COM1.
 6. No linger follows an answer to a line of PARTS.md's.
 7. No app step runs while GermOS waits for a hand line's next byte (2) or lingers (4): a line whose bytes come within 20 ms
-   of each other, sent within 100 ms of an answer's last line, is read whole while a running app waits.
+   of each other, sent within 100 ms of an answer's last line, is read whole while a running app waits, if it has come whole
+   within the 500 ms of 2 or 4 and no byte of the owner's waited meanwhile. The owner's keys, the packet ring and the
+   watchdog's pets never wait longer than those 500 ms for a line.
 
 ### 3.2 The hands
 
 1. **One line in flight.** Send a line, then nothing until its answer is whole (the one line, or `look: end`), but rule 3's LF.
-2. Send the next line within 50 ms of the last byte of the previous answer when there is one. A line sent later may meet a long
-   turn and lose bytes; it is then answered `hand: ?` or `order: ?`, or not at all until rule 3. After `hand: ?` or `order: ?`
-   send the same line again at once; after the third in a row, report that the line is damaged.
+2. Send the next line within 50 ms of the last byte of the previous answer when there is one, and whole, at once: a line whose
+   bytes take longer than 500 ms to come is read over more than one turn (3.1 rule 2). A line sent later may meet a long
+   turn and lose bytes, and so may one whose wait the owner's key or mouse ends; it is then answered `hand: ?` or `order: ?`,
+   or not at all until rule 3. After `hand: ?` or `order: ?` send the same line again at once; after the third in a row,
+   report that the line is damaged.
 3. If no answer has begun 3 s after a line was sent, send one LF, and one more every 3 s. With no answer, report that GermOS
    did not answer only after 150 s when the last thing seen was a question, 600 s when it was a grow (the seed waits so
    long for the broker), and otherwise after 90 s.
@@ -123,6 +134,8 @@ control, so bytes that come while GermOS is busy elsewhere for longer than the 1
 
 A `keys` order of 24 keys: 73 bytes, 6.3 ms on the wire. A whole `look` of the HP's 120 × 67 screen, every row full: about 9,840
 bytes, 0.85 s and 69 main-loop turns. A seed of 73,728 bytes: 144 `put` lines, 151,920 bytes, 13.2 s; about 20 s in all.
+The longest `put` line, 1,056 bytes with its CR LF, comes in 92 ms, well inside a turn's 500 ms. One byte every 19 ms keeps a
+turn at most 500 ms, about 26 bytes, and the line goes on at the next turn.
 
 ## 4. Who may: the refusals, and which one wins
 
