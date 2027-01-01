@@ -6,7 +6,8 @@ as stage8's stand-in for hp-helper.py was (never the HP, never a serial port, ne
 
 CONFIG: sock, case (a folder of its own), disk (a plain file that stands in for the HP's disk), product, and
 optionally kill_install_after (K: the first install is killed after its K-th write, as a cut line and a hung-up
-shell would, and the line is cut at the same moment). The HP's tools are on the session's PATH (CASE/hpbin):
+shell would, and the line is cut at the same moment), and busy_checks (B: after an install has started, the next B
+checks answer as bootdisk.py does for a disk in use, exit 1, without running it). The HP's tools are on the session's PATH (CASE/hpbin):
 the real bash, python3, wget, sha256sum and the rest; stand-ins for sudo (no password; the HP's disk's name
 becomes the plain file), lsblk (the HP's one SATA disk and the live USB), findmnt (the live USB at /cdrom),
 cat (the product name), pgrep (this session only), systemd-run (the shut-down: the session ends 5 s later) and
@@ -46,6 +47,16 @@ if me == "sudo":
     if args == ["id", "-u"]:        # root, as on the live Ubuntu (the stand-in itself runs as germos)
         print(0)
         sys.exit(0)
+    if args[:3] == ["python3", "bootdisk.py", "install"]:
+        open(os.path.join(cfg["case"], "installed"), "w").close()
+    b, count = cfg.get("busy_checks", 0), os.path.join(cfg["case"], "busy-count")
+    if b and args[:3] == ["python3", "bootdisk.py", "check"] and os.path.exists(os.path.join(cfg["case"], "installed")):
+        n = int(open(count).read()) if os.path.exists(count) else 0
+        if n < b:       # as bootdisk.py says it when the desktop has the new partition mounted for a moment
+            open(count, "w").write("%%d" %% (n + 1))
+            print("the disk: %%ssda, a block device 8:0, %%d sectors of 512 bytes" %% (dev, cfg.get("hp_bytes", %(hp)d) // 512))
+            print("STOPPED: sda is in use: mounted at /media/ubuntu/GERMOS; sda3 is in use: held by dm-0")
+            sys.exit(1)
     k = cfg.get("kill_install_after")
     used = os.path.join(cfg["case"], "killed-once")
     if k and args[:3] == ["python3", "bootdisk.py", "install"] and not os.path.exists(used):

@@ -8,8 +8,11 @@ entry   stage9/bootentry.py against a pretend efibootmgr that keeps its own list
         the firmware drops, an order naming an entry that does not exist, not UEFI; the list after each judged
         exactly, and no entry ever deleted.
 replay  stage9/boot-day.py on a terminal against a stand-in HP over a unix socket (stage9/standin9a.py): the good
-        road, the same again, the --remove road, a lost line in install and the second start after it, a STOPPED
-        from bootdisk.py, a wrong sum, a computer that is not the HP. The disk is a sparse file of the HP's size.
+        road, the same again (n at the question: the HP stays on), the --remove road, --remove on an installed disk
+        with an old note changed and with a copy that is not whole (the old tables by exact bytes, every store sector
+        as it was), the check after the install finding the disk in use once (Y at the question) and twice, a lost
+        line in install and the second start after it, a STOPPED from bootdisk.py (and --remove on that disk), a
+        wrong sum, a computer that is not the HP. The disk is a sparse file of the HP's size.
 ubuntu  stage9/rehearse9a.py: the real Ubuntu 26.04.1 in QEMU on a disk made by seed 4, with the real efibootmgr
         (its own file, run beside the other two).
 
@@ -240,8 +243,8 @@ def ctl(sock, word):
     return json.loads(got or b"{}")
 
 
-def day_run(case, sock, sums, extra=(), limit=400):
-    """boot-day.py on a terminal, the owner played: the login line when asked, y at the shut-down."""
+def day_run(case, sock, sums, extra=(), limit=400, answer=b"y\n"):
+    """boot-day.py on a terminal, the owner played: the login line when asked, the answer (y) at the shut-down."""
     pid, fd = pty.fork()
     if pid == 0:
         os.execv(sys.executable, [sys.executable, "-B", os.path.join(HERE, "boot-day.py"), "--twin", sock, "--sums", sums,
@@ -263,7 +266,7 @@ def day_run(case, sock, sums, extra=(), limit=400):
         if "Shut the HP down now?" in buf and "off" not in done:
             done.add("off")
             time.sleep(0.5)
-            os.write(fd, b"y\n")
+            os.write(fd, answer)
     else:
         os.kill(pid, signal.SIGKILL)
         buf += "\n(NO END IN %d s)\n" % limit
@@ -286,7 +289,7 @@ def in_order(text, parts):
 
 class Case:
     def __init__(self, name, base, esp, product="HP Compaq Elite 8300 SFF", kill=None, change_esp=False, disk_from=None,
-                 efi=None):
+                 efi=None, busy=0):
         self.dir = os.path.join(OUT, "replay", name)
         if os.path.exists(self.dir):
             shutil.rmtree(self.dir)
@@ -299,7 +302,7 @@ class Case:
         with open(self.efi, "w") as fh:
             json.dump(efi or {"order": ["0003", "0001", "0002"], "entries": {n: ENTRIES[n] for n in ("0001", "0002", "0003")},
                               "part_guid": "4a1d9c52-7e3b-4f60-9d8e-5b2c0f9a6e17"}, fh)
-        cfg = {"sock": self.sock, "case": self.dir, "disk": self.disk, "product": product, "kill_install_after": kill}
+        cfg = {"sock": self.sock, "case": self.dir, "disk": self.disk, "product": product, "kill_install_after": kill, "busy_checks": busy}
         cfgp = os.path.join(self.dir, "standin.json")
         with open(cfgp, "w") as fh:
             json.dump(cfg, fh)
@@ -310,8 +313,8 @@ class Case:
             time.sleep(0.1)
         self.srv = serve(os.path.join(self.dir, "served"), FILES_PORT)
 
-    def run(self, *extra):
-        return day_run(self.dir, self.sock, self.sums, extra)
+    def run(self, *extra, answer=b"y\n"):
+        return day_run(self.dir, self.sock, self.sums, extra, answer=answer)
 
     def wait_off(self, limit=20):
         end = time.time() + limit
@@ -364,7 +367,26 @@ GOOD = ["Part: GermOS's boot partition on the HP's disk.", "On the HP, press Ctr
         "PASSED: GermOS's boot partition is on the HP's disk, it is in the HP's boot list, and every note is still there.",
         "Shut the HP down now? Type y and press Enter.", "The HP shuts down in a few seconds. Two things are left:",
         "1. When the HP asks, take the UBUNTU stick out, and press Enter on the HP.",
-        "2. When the HP is off, press its power button once.", "Next: tell Claude the HP is off."]
+        "2. When the HP is off, tell Claude. Press its power button only when Claude says so.",
+        "Next: when the HP is off, tell Claude."]
+
+
+def installed_disk(base, esp, path):
+    """base with the boot partition installed by bootdisk.py itself: the tables new, the image, the copy."""
+    rehearse8d.sparse_duplicate(base, path)
+    d = bootdisk.Disk(path, True)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            bootdisk.install(d, esp)
+    finally:
+        os.close(d.fd)
+    return path
+
+
+def old_tables_exact(disk):
+    """Every sector of the old tables, as DISK.md's own code makes them (checkboot.tables_here), read back."""
+    old, _ = checkboot.tables_here(N_HP)
+    return [lba for lba, data in sorted(old.items()) if checkboot.read(disk, lba) != data]
 
 
 def replay_part():
@@ -395,15 +417,19 @@ def replay_part():
         result("boot-day.py, the good road: login, walls, files by their sums, check, install, check, the entry (right "
                "after USB: %s), sync, PASSED, the shut-down and the last two things; every tool line shown and in the log"
                % ",".join(e["order"]), p)
-        rc, scr = c.run()           # the HP started again with the Ubuntu stick: the next day
+        rc, scr = c.run(answer=b"n\n")      # the HP started again with the Ubuntu stick: the next day; it stays on
         p = [] if rc == 0 else ["exit %d" % rc]
         p += [x for x in [in_order(scr, ["On the HP, press Ctrl+Alt+T", "This is the HP.", "The files on the HP are still right.",
                                          "    PASSED: the boot partition is there", "The boot partition is on the disk already.",
                                          "    an entry of ours is there already: Boot0000; it is used",
-                                         "    the boot order is already right", "PASSED: GermOS's boot partition"])] if x]
+                                         "    the boot order is already right", "PASSED: GermOS's boot partition",
+                                         "Shut the HP down now?", "The helper has logged out of the HP.", "The HP stays on.",
+                                         "Next: tell Claude the HP is still on."])] if x]
         p += [] if "Writing the boot partition" not in scr and c.efi_after()["order"] == want_order else ["it wrote again"]
-        result("boot-day.py again on the same HP: the disk new, nothing written, the entry used, PASSED", p)
-        c.wait_off()
+        p += [] if "when the HP is off" not in scr and "power button" not in scr else ["a word of the shut-down was said"]
+        p += [] if not ctl(c.sock, "status").get("off") else ["the stand-in HP went off"]
+        result("boot-day.py again on the same HP, n at the question: the disk new, nothing written, the entry used, "
+               "PASSED, logged out, the HP on, and the last line says so", p)
         calls = len(c.efi_after().get("calls", []))
         rc, scr = c.run("--remove")
         p = [] if rc == 0 else ["exit %d" % rc]
@@ -419,6 +445,80 @@ def replay_part():
         result("boot-day.py --remove: check, remove, check; the firmware's list left alone; logged out, the HP left on", p)
     finally:
         c.close()
+
+    # --remove in the emergency it is for: check stops after its line says the tables are ours with the boot partition.
+    for name, change, words, aside in (
+            ("rm-notes", {2049: b"an old note changed ".ljust(SECTOR, b"!")},
+             "    STOPPED: 1 of the notes store's sectors in the copy read otherwise today",
+             "The notes on the HP's disk differ from the copy the install made; that is for Claude to look at."),
+            ("rm-copy", {bootdisk.COPY_AT + 2048: bytes(SECTOR)},
+             "    STOPPED: the tables are new, but LBA 1,048,576 holds no whole copy",
+             "The copy the install made is not whole on the HP's disk; that is for Claude to look at.")):
+        src = installed_disk(base, esp, os.path.join(work, name + ".img"))
+        checkboot.write(src, change)
+        c = Case(name, base, esp, disk_from=src)
+        os.remove(src)
+        try:
+            stores = checkboot.read(c.disk, 2048, HEAD - 2048)
+            kept = checkboot.read(c.disk, bootdisk.COPY_AT, HEAD) + checkboot.read(c.disk, 69632, 131072)
+            rc, scr = c.run("--remove")
+            p = [] if rc == 0 else ["exit %d: %s" % (rc, scr.strip().split("\n")[-1])]
+            p += [x for x in [in_order(scr, ["Part: taking GermOS's boot partition away.", "Checking the HP's disk.",
+                                             "    the disk: GermOS's disk with the boot partition", words, aside,
+                                             "Taking the boot partition out of the disk's tables.",
+                                             "    PASSED: both tables are back to GermOS's old bytes",
+                                             "Checking the HP's disk again.",
+                                             "    the disk: GermOS's disk without the boot partition",
+                                             "    PASSED: no boot partition",
+                                             "PASSED: the boot partition is out of the disk's tables",
+                                             "The helper has logged out of the HP.",
+                                             "Next: leave the HP on, as it is, and tell Claude."])] if x]
+            p += [] if scr.count("that is for Claude to look at") == 1 else ["the plain line said %d times" %
+                                                                            scr.count("that is for Claude to look at")]
+            bad = old_tables_exact(c.disk)
+            p += [] if not bad else ["%d table sectors are not the old bytes, first LBA %d" % (len(bad), bad[0])]
+            p += [] if checkboot.read(c.disk, 2048, HEAD - 2048) == stores else ["a store sector changed"]
+            p += [] if checkboot.read(c.disk, bootdisk.COPY_AT, HEAD) + checkboot.read(c.disk, 69632, 131072) == kept \
+                else ["the copy or the partition's sectors changed"]
+            p += [] if not c.efi_after().get("calls") else ["the firmware's list was touched"]
+            result("boot-day.py --remove on an installed disk with %s: check stops after saying the tables are ours, "
+                   "remove runs, one plain line for Claude; the old tables by exact bytes, every store sector as it was"
+                   % ("one old note sector changed" if name == "rm-notes" else "a copy that is not whole"), p)
+        finally:
+            c.close()
+
+    # The check after the install meets a disk in use: once, then 10 s later once more (Y at the question);
+    # twice, and it stops with check's words.
+    for name, busy in (("busy1", 1), ("busy2", 2)):
+        c = Case(name, base, esp, busy=busy)
+        try:
+            rc, scr = c.run(answer=b"Y\n")
+            count = open(os.path.join(c.dir, "busy-count")).read() if os.path.exists(os.path.join(c.dir, "busy-count")) else ""
+            waited = "Something on the HP is looking at its disk for a moment. Checking once more in 10 seconds."
+            p = [] if scr.count(waited) == 1 and scr.count("Checking the HP's disk again.") == 1 else \
+                ["waited %d times, checked again %d times" % (scr.count(waited), scr.count("Checking the HP's disk again."))]
+            if busy == 1:
+                p += [] if rc == 0 else ["exit %d: %s" % (rc, scr.strip().split("\n")[-1])]
+                p += [x for x in [in_order(scr, ["    PASSED: the boot partition is in both tables",
+                                                 "Checking the HP's disk again.", "    STOPPED: sda is in use", waited,
+                                                 "    PASSED: the boot partition is there",
+                                                 "PASSED: GermOS's boot partition", "Shut the HP down now?",
+                                                 "The HP shuts down in a few seconds.",
+                                                 "Next: when the HP is off, tell Claude."])] if x]
+                p += [] if c.wait_off() else ["the stand-in HP did not go off after Y"]
+                p += [] if count == "1" else ["in use %r times" % count]
+            else:
+                p += [] if rc == 1 else ["exit %d" % rc]
+                p += [x for x in [in_order(scr, ["Checking the HP's disk again.", "    STOPPED: sda is in use", waited,
+                                                 "    STOPPED: sda is in use",
+                                                 "The helper stopped: the check of the HP's disk stopped (its words are above).",
+                                                 "Leave the HP as it is. Tell Claude."])] if x]
+                p += [] if count == "2" and "Adding GermOS" not in scr else ["in use %r times, or it went on" % count]
+            result("boot-day.py, the check after the install finds the disk in use %s" % (
+                "once: 10 s later once more, PASSED, and Y shuts the HP down" if busy == 1 else
+                "twice: no third check, it stops with check's words, the entry not made"), p)
+        finally:
+            c.close()
 
     # A lost line in install (the tool killed after its third write, as a hung-up shell), and the second start.
     c = Case("lost", base, esp, kill=3)
@@ -459,6 +559,14 @@ def replay_part():
         p += [] if checkboot.digest(c.disk) == before and "Writing" not in scr else ["the disk changed"]
         p += [] if not c.efi_after().get("calls") else ["the firmware's list was touched"]
         result("boot-day.py, a STOPPED from bootdisk.py's check: the helper stops with its words, nothing written", p)
+        rc, scr = c.run("--remove")
+        p = [] if rc == 1 else ["exit %d" % rc]
+        p += [x for x in [in_order(scr, ["Checking the HP's disk.", "    STOPPED: not GermOS's disk as this tool knows it",
+                                         "The helper stopped: the check of the HP's disk stopped (its words are above).",
+                                         "Leave the HP as it is. Tell Claude."])] if x]
+        p += [] if checkboot.digest(c.disk) == before and "Taking the boot partition" not in scr else ["the disk changed"]
+        p += [] if "for Claude to look at" not in scr else ["the plain line was said"]
+        result("boot-day.py --remove on a disk that is not ours as bootdisk.py knows it: still a stop, nothing written", p)
     finally:
         c.close()
     os.remove(bad)

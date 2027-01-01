@@ -24,7 +24,13 @@ PASSED in one plain line, the shut-down (y), and the last two things to do. Star
 line, it looks first (the helper's way) and goes on from where the HP's disk is, by check's own words: old, or
 half-way (check's STOPPED that names install), is installed; new goes straight on to the entry. install may run
 again by its own rule. What bootdisk.py and bootentry.py say is shown as it comes and kept whole in the log, in
-stage9/out/day/. A STOPPED of bootentry.py is a stop of that step only: the install stands.
+stage9/out/day/. A STOPPED of bootentry.py is a stop of that step only: the install stands. The check after a
+write that stops only because the disk is in use (a desktop looking at it for a moment) is run once more, 10 s later.
+
+--remove is for an emergency, so a check that stops after its own line says the tables are GermOS's with the boot
+partition, or half-way (an old note changed, the copy not whole), does not stop it: remove judges the tables itself
+and writes no note, and one plain line says the notes or the copy are for Claude to look at. Its end is remove's
+own PASSED and the last check's line that the tables are old. Tables that are not ours stay a stop.
 Standard library only. It refuses to run as root, without a terminal, or beside a second copy of itself.
 """
 
@@ -40,6 +46,7 @@ import secrets
 import signal
 import stat
 import sys
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -78,6 +85,13 @@ H.WHAT.update({"install": "the install of the boot partition", "remove": "the re
 H.ASK_WHAT.update({"check": "to check its disk", "fetch": "to fetch a file", "sums": "to check the fetched files"})
 
 WAIT_TELL = "Leave the HP as it is. Tell Claude."
+# check's own line on the tables (bootdisk.judge): printed before any stop that comes after the tables are read
+ON_OLD = "the disk: GermOS's disk without the boot partition"
+ON_NEW = "the disk: GermOS's disk with the boot partition"
+ON_HALF = "the disk: half-way between the two"
+# a stop only because the disk is in use (bootdisk.device_facts' reasons, or the exclusive open refused)
+IN_USE = re.compile(r"[A-Za-z0-9]+ is in use: [^;]*|\S+ cannot be opened for this tool alone: Device or resource busy")
+WAIT_USE = 10
 
 
 def devpath(name):
@@ -226,18 +240,51 @@ class Day(H.Helper):
         ends = [x.strip() for x in out.split("\n") if x.strip().startswith(("PASSED:", "STOPPED:"))]
         return ends[-1] if ends else ""
 
-    def check(self, again=False):
-        """check on the HP's disk, its lines shown as they come: "old", "new" or "half-way" (by its words)."""
+    @staticmethod
+    def in_use_only(last):
+        """Whether check's STOPPED names nothing but the disk being in use."""
+        why = last[len("STOPPED: "):] if last.startswith("STOPPED: ") else ""
+        return bool(why) and all(IN_USE.fullmatch(p) for p in why.split("; "))
+
+    @staticmethod
+    def aside(last):
+        """The one plain line on why the check before a removal stopped, when the tables are ours all the same."""
+        if "of the notes store's sectors in the copy read otherwise today" in last:
+            why = "The notes on the HP's disk differ from the copy the install made"
+        elif "holds no whole copy of this disk" in last:
+            why = "The copy the install made is not whole on the HP's disk"
+        else:
+            why = "The check stopped before its end (its words are above)"
+        return why + "; that is for Claude to look at. The removal goes on: it touches no note."
+
+    def check(self, again=False, mode="install"):
+        """check on the HP's disk, its lines shown as they come: "old", "new" or "half-way" (by its words).
+        The second check (again) meets a desktop that looks at a changed disk for a moment: a stop only because the
+        disk is in use is checked once more, 10 s later. mode "remove": a stop after check's own line says the tables
+        are ours with the boot partition, or half-way, is no stop (remove judges the tables itself), and the one
+        plain line on why is said. mode "after": after remove's PASSED, only check's line on the tables counts."""
         self.say("Checking the HP's disk again." if again else "Checking the HP's disk.")
         rc, out = self.run("check", 300, stream=True, folder=self.state["folder"], disk=self.disk)
         last = self.verdict(out)
+        if again and rc == 1 and self.in_use_only(last):
+            self.log("note", "the check stopped only because the disk was in use: once more in %d s" % WAIT_USE)
+            self.say("Something on the HP is looking at its disk for a moment. Checking once more in %d seconds." % WAIT_USE)
+            time.sleep(WAIT_USE)
+            rc, out = self.run("check", 300, stream=True, folder=self.state["folder"], disk=self.disk)
+            last = self.verdict(out)
+        if mode == "after" and ON_OLD in out:
+            return "old"
         if rc == 0 and last.startswith("PASSED:"):
-            if "the disk: GermOS's disk without the boot partition" in out:
+            if ON_OLD in out:
                 return "old"
-            if "the disk: GermOS's disk with the boot partition" in out:
+            if ON_NEW in out:
                 return "new"
         if rc == 1 and last.startswith("STOPPED: the disk is half-way") and "install" in last and "remove" in last:
             return "half-way"
+        if mode == "remove" and rc == 1 and last.startswith("STOPPED:") and (ON_NEW in out or ON_HALF in out):
+            self.log("note", "check stopped after its line on the tables, which are ours: remove goes on (%s)" % last)
+            self.say(self.aside(last))
+            return "new" if ON_NEW in out else "half-way"
         self.run("sync", 300)
         raise H.Stop("the check of the HP's disk stopped (its words are above)", [WAIT_TELL])
 
@@ -276,11 +323,12 @@ class Day(H.Helper):
         else:
             self.say("PASSED: GermOS's boot partition is on the HP's disk, and every note is still there. The HP's own "
                      "boot list did not take GermOS (the words are above): the HP may find it by itself.")
-        self.shut_down()
-        return "Next: tell Claude the HP is off." if entry_ok else "Next: tell Claude the HP is off, and that the boot list did not take GermOS."
+        off = self.shut_down()
+        nolist = "" if entry_ok else ", and that the boot list did not take GermOS"
+        return ("Next: when the HP is off, tell Claude%s." if off else "Next: tell Claude the HP is still on%s.") % nolist
 
     def remove_road(self):
-        state = self.check()
+        state = self.check(mode="remove")
         if state == "old":
             self.say("The boot partition is not in the disk's tables; there is nothing to take away.")
         else:
@@ -289,7 +337,7 @@ class Day(H.Helper):
             if rc != 0 or not last.startswith("PASSED:"):
                 self.run("sync", 300)
                 raise H.Stop("the removal stopped on the HP (its words are above)", [WAIT_TELL])
-            if self.check(again=True) != "old":
+            if self.check(again=True, mode="after") != "old":
                 self.run("sync", 300)
                 raise H.Stop("the check after the removal does not say the boot partition is gone", [WAIT_TELL])
         self.run("sync", 300)
@@ -298,24 +346,28 @@ class Day(H.Helper):
         return "Next: leave the HP on, as it is, and tell Claude."
 
     def shut_down(self):
+        """The shut-down's question; y or Y is yes. True when the HP goes off (or was asked to), False when it stays on.
+        The power button is Claude's word, never this helper's: Claude first makes sure the start's lines are kept."""
         self.say("Shut the HP down now? Type y and press Enter.", bell=True)
         self.flush_keys()
-        if self.read_owner() != "y":
+        if self.read_owner() not in ("y", "Y"):
             self.logout()
             self.say("The HP stays on.")
-            return
+            return False
         try:
             rc, _ = self.run("poweroff", 30, silent=True)
         except (H.Silent, H.LineLost):
-            return self.line_gone("The HP did not answer. Look at the HP. If it asks, take the UBUNTU stick out and press "
-                                  "Enter on the HP. If its desktop is still there, shut it down from its own menu.")
+            self.line_gone("The HP did not answer. Look at the HP. If it asks, take the UBUNTU stick out and press "
+                           "Enter on the HP. If its desktop is still there, shut it down from its own menu.")
+            return True
         if rc != 0:
             raise H.Stop("the HP refused to shut down", ["Shut the HP down from its own menu. Then tell Claude."])
         self.state["line"] = "free"
         self.save()
         self.say("The HP shuts down in a few seconds. Two things are left:",
                  "1. When the HP asks, take the UBUNTU stick out, and press Enter on the HP.",
-                 "2. When the HP is off, press its power button once.")
+                 "2. When the HP is off, tell Claude. Press its power button only when Claude says so.")
+        return True
 
     def main(self):
         self.say("Part: GermOS's boot partition on the HP's disk." if self.mode == "install" else

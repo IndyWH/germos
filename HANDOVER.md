@@ -3,6 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 1 January 2027, 18:00, builder: **Ring 9a item 2b is DONE: the reviewer's findings on item 2.** No model call; the three
+served files unchanged (sums as below). boot-day.py: `--remove` goes on to remove when check stops after its own line says the tables are ours
+with the boot partition, or half-way (an old note changed, a copy not whole), with one plain line for Claude; the end is remove's PASSED and the
+tables old; tables not ours stay a stop. The check after a write that stops only because the disk is in use is run once more 10 s later. y or Y;
+"Next: tell Claude the HP is still on." when it stays on; the power button only when Claude says so. HP-9a.md: 13 steps (the first takes the GermOS
+stick out; no F9 but in the rescue), `hp down`/`hp up`/`S8: healthy`/the last `hp restart`, the image made beforehand as the owner.
+Gates: `checkday: PASS (42 checks)` (replay 12, Ubuntu 16/16, 857 s), `checkboot: PASS (60 checks)` offline. Logs: `stage9/out/checkday-all-item2b.log`.
+
 **Last updated:** 1 January 2027, 16:50, builder: **Ring 9a item 2 is DONE: the day, and the reviewer's ten findings on item 1.** No model call;
 no frozen file, seed or stage8 file changed (hp-helper.py is imported, unchanged). bootdisk.py: a disk set read-only is refused when opening to
 write ("start the live Ubuntu again, then the same word"); check on a half-way disk is a STOPPED naming install and remove; with new pieces it
