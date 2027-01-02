@@ -227,3 +227,8 @@ All 13 are adopted. HANDS.md, hands.py, checkseed.py, test-seeds.md and badseed9
 121. Kiln's helper keeps a seed only when `facts` gives the name the sent file carries (`facts: seed NAME`, once, with its NUL): place, try and sum come from the chooser, the name from the seed that runs. So every seed's file holds that text in plain, with one name (HANDS.md 5.3; item 9 changes it to 6).
 122. At the visit 9a's image is checked by its sum before the day: it is the way back.
 123. Item 6d (b459a7f) is taken in, and **both gates are frozen**: eleven paths, applied from the two proposals with every sum checked, after the reviewer's GO. A path that must be opened again is opened by the owner's hand.
+
+# After item 7 (bfe046c), 2 January 2027
+
+124. Item 7 is taken in, pending its storage review. Its two readings stand: `seed_write` refuses the running place too, and `seed: not kept` waits for a look that is going out.
+125. **`road/facts3` is the gate's fault:** its ready line has no line end, and a look's row that shows that line counts as one. The gate is opened by the owner's hand with a diff the builder proposes and the reviewer reads (item 7b). Until then seed 5 is not recorded. Item 11 goes on meanwhile.
