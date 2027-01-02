@@ -193,3 +193,19 @@ All 13 are adopted. HANDS.md, hands.py, checkseed.py, test-seeds.md and badseed9
 
 100. Item 5c is taken in, its six departures with it. At seq ffffffff either is right: no write, or the record of seq 0 written to the other copy and refused by its read-back.
 101. The seed gate's second reading and item 6 run side by side. Both gates are to be treated as frozen (ruling 44); what the reading finds goes in by an item of its own, then the one freeze for both.
+
+# After the seed gate's second reading (CONCERNS, three small ones, then the freeze), 2 January 2027
+
+102. **The five minutes are waited for in the guest's seconds** too, with a limit of 600 s of the host's. A hold that did not cover the guest's 300 s, or a quiet boot that did not reach its 320 s, is red in words of its own: "the run was too slow to judge".
+103. **The builds are compared** with the number taken out of nasm's own labels (`..@N.`), and "only adds lines" means: the release's lines stand in the test build, all of them, in order.
+104. HANDS.md 5.4: a repeated `seed end` is answered with nothing of the place read and nothing written. The record is read, as for every `seed` order (7.6).
+105. **Sector 0 unreadable or wrong: the handoff names no partition** (first LBA and length 0), as from a held chooser. The seed then reads none of it, where a read that fails would stop the machine. HANDS.md 8.2, 8.7 and section 10's row say so, and hands.py, the gate and the chooser follow.
+106. The wording left over: 0xE7 in checkseed.py's comments, the count of binaries and the folder in badseed9b.asm's head. And one boot more: a `seed keep` with both live parts, as every keep on the HP will be.
+107. For item 6's review: every `%ifdef` block, the range check on the chooser's own buffers, the locked watchdog, UnloadImage after a failed load, seq and why in the page installed. For item 7's: that each read-back is compared, not only read.
+
+# After item 6 (c2b55a6), 2 January 2027
+
+108. Item 6 is taken in. **A handoff that cannot be installed:** a place is a refused load; the file is started all the same, with none, and the seed then says place none. HANDS.md 8.7 says so in one sentence.
+109. PLANT_NOTE's write is refused by the chooser's own bound, before the firmware is asked. That is right; test-seeds.md says so. The firmware's refusal is then tried by the fault table's kind 3 alone.
+110. `checkboot.py`'s "seed 4 at both paths" is 9a's image and stays as it is. Item 11's day tool checks the 9b image by what `mkesp9b.py` reads back.
+111. A hang before the note is written is the firmware's own five-minute watchdog's, and would come again at every start: then a stick. The owner is told so before the visit, and the visit keeps the stick at hand.
