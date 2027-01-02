@@ -417,6 +417,31 @@ PROTECTED = (
     "stage8/copy8d.py",
     "stage8/hp-copy.sh",
     "stage8/hp-flash8d.sh",
+    # Ring 9b (stage9/plan-9b.md items 2, 2b, 4b, 5b, 5c, 6b, 6c and 6d): the criterion stage9/HANDS.md,
+    # its reference stage9/hands.py, the hands gate's checker and the gate itself (its
+    # part "seed" runs stage9/checkseed.py, frozen in the same go just below), and the
+    # gate's two fixtures: the handoff stand-in that starts the seed until the chooser
+    # exists, and rulings 37 (b), 51 and 77's app of the panel's first and last rows.
+    # Deliberately NOT frozen here: stage8/stage8.asm (the seed's half),
+    # stage9/chooser.asm and stage9/mkesp9b.py (items 6 and 8), the day's tools
+    # (stage9/boot-day.py, stage9/bootentry.py, stage9/bootdisk.py, watched), and the
+    # plan, the spec and the rulings (the orchestrator's).
+    "stage9/HANDS.md",
+    "stage9/hands.py",
+    "stage9/checkhands.py",
+    "stage9/test-9b.sh",
+    "stage9/fixtures/standin9b.asm",
+    "stage9/fixtures/standin9b.bin",
+    "stage9/fixtures/tworows.asm",
+    "stage9/fixtures/tworows.bin",
+    # Ring 9b (stage9/plan-9b.md items 5, 5b, 5c, 6b, 6c and 6d): the seed gate's checker, the paper on
+    # its test seeds and the chooser's test builds, and the bad seeds' fixture (assembled
+    # by the checker at every run; no binary committed). Frozen with the hands gate in one
+    # go. Deliberately NOT frozen here: stage9/chooser.asm, stage9/mkesp9b.py (items 6
+    # and 8) and stage8/stage8.asm (item 7).
+    "stage9/checkseed.py",
+    "stage9/test-seeds.md",
+    "stage9/fixtures/badseed9b.asm",
     # 29 November 2026, the orchestrator's freeze (ORCHESTRATION.md): the builder
     # runs unattended now, so its own guards, the plan gate and the team's rules
     # are out of its reach. Only the orchestrator, outside this session, edits them.

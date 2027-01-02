@@ -221,3 +221,9 @@ All 13 are adopted. HANDS.md, hands.py, checkseed.py, test-seeds.md and badseed9
 118. Item 6b (971583d) is taken in.
 119. Item 6c (4dcbe2b) is taken in. Ruling 114's four have no case of their own: the twin cannot show them, and they are short enough to read. They are read twice, by the orchestrator and the reviewer.
 120. **The gate does not hold the firmware to its spelling.** `range/start` was red once because OVMF's own line came with a letter doubled. After `start none` it is enough that the firmware says something of its own: a line that begins `BdsDxe:`, or a boot option started. The chooser's and the seed's own lines stay exact.
+
+# After the second reading of the chooser (GO) and of item 6b's gate (GO), 2 January 2027
+
+121. Kiln's helper keeps a seed only when `facts` gives the name the sent file carries (`facts: seed NAME`, once, with its NUL): place, try and sum come from the chooser, the name from the seed that runs. So every seed's file holds that text in plain, with one name (HANDS.md 5.3; item 9 changes it to 6).
+122. At the visit 9a's image is checked by its sum before the day: it is the way back.
+123. Item 6d (b459a7f) is taken in, and **both gates are frozen**: eleven paths, applied from the two proposals with every sum checked, after the reviewer's GO. A path that must be opened again is opened by the owner's hand.
