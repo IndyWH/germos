@@ -18,7 +18,7 @@ assembled; test-seeds.md naming every test seed; the chooser's four builds (item
 twin, with OVMF in QEMU: disks laid out as the HP's (ring 9a's tables, the notes, the home store, the boot
 partition at LBA 69,632), each boot with a copy of OVMF's flash of its own under its folder, so that the
 firmware writes no NvVars file to the boot partition (the -bios firmware does, on every boot). QEMU's trace is
-on: every DMA and PIO transfer with its sector, every ATA command (the flush, 0xEA or 0xE7), every byte
+on: every DMA and PIO transfer with its sector, every ATA command (the old driver's flush is 0xEA), every byte
 written to COM1's transmitter, every write to the TCO's registers and its expiries, and a monitor command of
 the checker's own as a marker, so that the order of the writes, the flush and the answers is read from one
 stream. After every case the whole disk file is compared, sector by sector, with what it was plus exactly
@@ -37,6 +37,11 @@ every sector the seed writes read back before its answer and every seed sector a
 flush (0xEA) before a keep's answer and before a try's reset, the five minutes by the guest's own clock (the obs
 page's TSC), a line answered hand: ? sent again as the hands do and counted, the second update with the HP's
 two live parts, and the high bits of a length and a put.
+
+After the gate's second reading (item 6b, rulings 102 to 109): the five minutes waited for in the guest's seconds
+too, at most 600 s of the host's, and a run too slow for them red in words of its own; the builds compared with
+nasm's own label numbers taken out, the release's lines standing in a test build, all, in order; after sector 0
+unreadable or wrong the handoff names no partition; a keep with the HP's two live parts.
 
 Every case prints one line: "case <boot>/<name>: ok" or "case <boot>/<name>: FAIL [item N] - waited for
 <what>; came <what>[; <more>]", N being the item whose work turns it (6, the chooser; 7, the seed's side;
@@ -111,6 +116,8 @@ RESET_TOL = 0.08                             # ruling 95: the arming's last writ
 FIRMWARE_S = 60.0                            # ruling 95: a reset (the expiry, or a triple fault) to the next chooser line
 RESET_FAULT = (0.0, FIRMWARE_S)              # a triple fault resets at once: the try's line to the next one
 KEEP_S = 300.0                               # 5.4: the five minutes after the ready line
+HOST_LIMIT_S = 600.0                         # ruling 102: the five minutes waited for in the guest's seconds, at most
+TOO_SLOW = "the run was too slow to judge"   # this long of the host's after the ready line; a run past it is red so
 BUSY_S = 5.0                                 # HANDS.md 4: the owner's 5,000 ms
 FIVE_EARLY, FIVE_LATE = 1.5, 4.0             # the gate's slack: the guest's clock, and the first turn after
 QUIET_S = ch.QUIET_S                         # ruling 47: 6.0 s after the owner's last byte
@@ -248,7 +255,8 @@ def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, n
     success and does not land) or PAST (it goes past the partition and fails); returns: places (0 the file)
     whose StartImage returns (8.2: unloaded, then as a refused load); flush_fails: rule 6's flush fails.
     Returns {line, lines, what, try, why, seq, attempted, landed, final, evidence, armed, halt_after_arm,
-    held}: line and the rest are the last start's, lines every start's line in order."""
+    held}: line and the rest are the last start's, lines every start's line in order; held: the handoff names
+    no partition (a held chooser's, or after rule 1 failed: ruling 105)."""
     faults = faults or {}
     d = dict(disk)
     unread = {s for s in faults if UNREAD in kinds(faults, s)}
@@ -337,6 +345,7 @@ def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, n
             write(PLACE_AT[r["tp"]], Z)
 
     if not sector0:                                       # rule 1
+        st["held"] = True                                 # ruling 105: the handoff names no partition
         return the_file("own")
     st["read"] = True
     for s in RECORD_AT:                                   # rule 2: a copy that fails is read once more, at once
@@ -584,7 +593,7 @@ def stream_pos(events, needle, start=0):
 
 
 def judge_flush(events, target, answer):
-    """5.4, the keep: the record written at target, then the disk's cache flushed (0xEA or 0xE7), then the
+    """5.4, the keep: the record written at target, then the disk's cache flushed (the old driver's 0xEA), then the
     answer's bytes on COM1; nothing written in between."""
     w = next((i for i, e in enumerate(events) if e[1] == "W" and e[2] <= ESP_FIRST + target < e[2] + e[3]), None)
     if w is None:
@@ -671,6 +680,27 @@ def judge_five(t_ready, t_notkept, holds=(), last_human=None):
     if t > allowed + FIVE_LATE:
         p.append("'seed: not kept' at %.1f s, not at the first turn after %.1f s" % (t, allowed))
     return p
+
+
+def judge_hold(holds_g, nk_g):
+    """Ruling 102: the owner's hold (from, to), in the guest's seconds after the ready line, covers the guest's
+    300 s, unless 'seed: not kept' (at nk_g) came before the hold ended, or before it began: then the seed is
+    judged as it is. Otherwise the run was too slow to judge."""
+    if not holds_g or (nk_g is not None and nk_g <= holds_g[-1][1]):
+        return []
+    a, b = holds_g[0][0], holds_g[-1][1]
+    if a <= KEEP_S <= b:
+        return []
+    return ["%s: the owner's hold was %.1f to %.1f s of the guest's after the ready line, not over its %.0f s"
+            % (TOO_SLOW, a, b, KEEP_S)]
+
+
+def judge_reached(reached_g, until, what):
+    """Ruling 102: the wait reached until of the guest's seconds after the ready line within the host's limit."""
+    if reached_g >= until:
+        return []
+    return ["%s: the guest's clock reached %.1f s after the ready line in %.0f s of the host's, not the %.0f s %s"
+            % (TOO_SLOW, reached_g, HOST_LIMIT_S, until, what)]
 
 
 def judge_same_bytes(first, again):
@@ -863,21 +893,42 @@ def judge_quiet_past(serial_after_ready, t_ready, t_until, times):
     return p
 
 
+MACRO_LABEL_RX = re.compile(r"\.\.@[0-9]+\.")    # ruling 103: nasm's own labels for %%name, ..@N.name
+
+
 def pp_lines(text):
-    return [ln.rstrip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("%line")]
+    """The source lines after nasm -E: %line directives left out, and the number taken out of nasm's own labels
+    (..@N.), which counts the macro calls before and so moves when a test build adds one (ruling 103)."""
+    return [MACRO_LABEL_RX.sub("..@N.", ln.rstrip()) for ln in text.splitlines()
+            if ln.strip() and not ln.lstrip().startswith("%line")]
+
+
+def first_missing(a, b):
+    """Ruling 103: the index of the first line of a that does not stand in b in order (a not a subsequence of b),
+    or None when every line of a stands in b, all of them, in order."""
+    j = 0
+    for i, ln in enumerate(a):
+        while j < len(b) and b[j] != ln:
+            j += 1
+        if j == len(b):
+            return i
+        j += 1
+    return None
 
 
 def judge_preprocessed(rel, test, kind):
-    """Ruling 90: the release build is the test build. rel and test are the sources after nasm -E; SHOW_FLUSH and
-    PLANT_FAULTS ('adds') may only add lines; PLANT_NOTE ('one') changes one place: one run of lines, at most
-    four of the release's."""
+    """Rulings 90 and 103: the release build is the test build. rel and test are the sources after nasm -E, the
+    numbers of nasm's own labels taken out; SHOW_FLUSH and PLANT_FAULTS ('adds') only add lines: the release's
+    lines stand in the test build, all of them, in order; PLANT_NOTE ('one') changes one place: one run of
+    lines, at most four of the release's."""
     import difflib
     a, b = pp_lines(rel), pp_lines(test)
-    ops = [o for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
     if kind == "adds":
-        bad = [o for o in ops if o[0] != "insert"]
-        return ["the test build changes or drops the release's line %d (%r)" % (bad[0][1] + 1, a[bad[0][1]][:60])] \
-            if bad else ([] if ops else ["the test build adds nothing"])
+        i = first_missing(a, b)
+        if i is not None:
+            return ["the release's line %d (%r) does not stand in the test build, in order" % (i + 1, a[i][:60])]
+        return [] if len(b) > len(a) else ["the test build adds nothing"]
+    ops = [o for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
     if len(ops) != 1:
         return ["the test build differs from the release in %d places, not one" % len(ops)]
     if ops[0][2] - ops[0][1] > 4:
@@ -1680,7 +1731,8 @@ def ex_boot(words, build=None, mem=None, past=False):
         seeds = b.ctx["seeds"]
         plant, faults, refuse, kw = parse_words(words, seed=seeds["pad"], other=seeds["other"], junk=seeds["junk"])
         if kw["note"] == "lost" and past:
-            kw["note"] = PAST                  # the plan's PLANT_NOTE: the `trying` write past the partition's end
+            kw["note"] = PAST                  # the plan's PLANT_NOTE: the `trying` write past the partition's end,
+                                               # refused by the chooser's own bound before the firmware is asked (109)
         elif kw["note"] == "lost":             # ruling 86: on the real chooser, PLANT_FAULTS' kind 4 on that write's copy
             kw["note"] = None
             i, _ = newest_of(plant)
@@ -2000,6 +2052,8 @@ class GuestClock:
 
     def __init__(self, tw):
         self.tw, self.samples, self.errors = tw, [], []
+        self.now, self.sleep = time.time, time.sleep      # the offline check puts a slow clock of its own here
+        self.limited = False                              # ruling 102: a wait ended by the host's 600 s
 
     def sample(self):
         try:
@@ -2007,10 +2061,46 @@ class GuestClock:
         except Exception as exc:   # noqa: BLE001
             self.errors.append("%s: %s" % (type(exc).__name__, exc))
 
+    def rate(self):
+        """The guest's milliseconds per host second over the samples, /1000; 1.0 until two samples differ."""
+        if len(self.samples) < 2 or self.samples[-1][0] <= self.samples[0][0]:
+            return 1.0
+        (h1, g1), (h2, g2) = self.samples[0], self.samples[-1]
+        return max((g2 - g1) / (h2 - h1) / 1000.0, 0.01)
+
     def to_guest(self, t):
         (h1, g1), (h2, g2) = self.samples[0], self.samples[-1]
         rate = (g2 - g1) / (h2 - h1) if h2 > h1 else 1.0
         return (g1 + (t - h1) * rate) / 1000.0
+
+    def guest_since(self, t_ready, t=None):
+        """The guest's seconds from the host time t_ready to t (now); the host's when no sample came."""
+        t = self.now() if t is None else t
+        if not self.samples:
+            return t - t_ready
+        return self.to_guest(t) - self.to_guest(t_ready)
+
+    def wait_guest(self, t_ready, g, waiter=None):
+        """Ruling 102: wait until g of the guest's seconds have passed since the ready line (host time t_ready),
+        but never past HOST_LIMIT_S of the host's after it. waiter(s), when given, waits up to s host seconds and
+        may end the wait by giving something back (a line that came), which is returned; else None. A sample
+        every 30 s at most, then every half second near g. A wait that the host's limit ended sets limited."""
+        end = t_ready + HOST_LIMIT_S
+        while True:
+            now = self.now()
+            left = g - self.guest_since(t_ready, now)
+            if left <= 0:
+                return None
+            if now >= end:
+                self.limited = True
+                return None
+            host_left = left / self.rate()
+            step = min(host_left - 1.0, 30.0) if host_left > 2.0 else min(host_left, 0.5)
+            step = max(0.05, min(step, end - now))
+            got = waiter(step) if waiter else self.sleep(step)
+            self.sample()
+            if got:
+                return got
 
     def known(self):
         return len(self.samples) >= 2 and self.samples[-1][0] - self.samples[0][0] > 30
@@ -2026,11 +2116,31 @@ class GuestClock:
                           [(rel(t_ready + a), rel(t_ready + b_)) for a, b_ in holds],
                           rel(last_human) if last_human is not None else None)
 
-    def wait_sampling(self, until, every=60.0):
-        """Sleep until the host time until, a sample every minute."""
-        while time.time() < until:
-            time.sleep(min(every, max(0.0, until - time.time())))
-            self.sample()
+
+class _SlowGuest:
+    """Ruling 102's offline clock: the host's time made up (sleep moves it on), the guest's running at rate of it."""
+
+    def __init__(self, rate, t0=1000.0):
+        self.t = self.t0 = t0
+        self.rate = rate
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+    def guest_ms(self):
+        return self.t, (self.t - self.t0) * self.rate * 1000.0
+
+
+def slow_clock(rate):
+    """A GuestClock on _SlowGuest(rate), sampled at its ready line (host time t0)."""
+    fk = _SlowGuest(rate)
+    clock = GuestClock(fk)
+    clock.now, clock.sleep = fk.now, fk.sleep
+    clock.sample()
+    return fk, clock
 
 
 class Road:
@@ -2367,17 +2477,18 @@ def never_kept_boot(b):
         p = judge_live(tw.since(0), tw.obs_disk(), disk_sha) + p
         return "both live parts loaded, S8: healthy, facts: health yes, state trying", came_of(ex), p
     b.case("live", c_live)
-    nk = None
-    if t_ready:
-        clock.wait_sampling(t_ready + KEEP_S - 10)
-        nk = tw.wait_line_n(rb"seed: not kept [0-9a-f]{8}\r\n", 1, 50)
+    nk, reached = None, 0.0
+    if t_ready:                                                # ruling 102: in the guest's seconds, at most 600 of the host's
+        nk = clock.wait_guest(t_ready, KEEP_S + 40, lambda s: tw.wait_line_n(rb"seed: not kept [0-9a-f]{8}\r\n", 1, s))
         clock.sample()
+        reached = clock.guest_since(t_ready)
 
     def c_five():
         if t_ready is None:
             return "the ready line", "none", ["no ready line"]
         t = tw.time_at(nk.end() - 1) if nk else None
-        p = clock.judged(t_ready, t)
+        p = (judge_reached(reached, KEEP_S + FIVE_LATE, "the five minutes need") if not nk else []) or \
+            clock.judged(t_ready, t)
         if nk and ch.answer_in(nk.group(0).rstrip(b"\r\n")) != b"seed: not kept":
             p.append("'seed: not kept' not sealed")
         if nk:
@@ -2386,7 +2497,7 @@ def never_kept_boot(b):
             p += judge_flush_before_reset(tw.ev(0), stream_pos(tw.ev(0), b"seed: not kept") or 0, "'seed: not kept'")
         return "seed: not kept at 300 s of the guest's clock, sealed, then the flush and the reset", \
             ("%.1f s of the guest's" % (clock.to_guest(t) - clock.to_guest(t_ready))) if (nk and clock.known()) else \
-            ("none in %.0f s" % (KEEP_S + 40) if not nk else "its clock unknown"), p
+            ("none in %.1f s of the guest's" % reached if not nk else "its clock unknown"), p
     b.case("five", c_five)
     m2 = model_chooser(m1["final"], {}, set())
     i_s = (stream_pos(tw.ev(0), b"seed: not kept") if nk else None) or tw.sync()
@@ -2809,7 +2920,9 @@ def try_refusals_boot(b):
 def five_boot(kind):
     """5.4, the five minutes held back by the owner (ruling 35): 'line', their text on the prompt line from
     290 s to 320 s; 'keys', a mouse move every second from 293 s to 318 s; 'sitting', a sitting from 290 s to
-    320 s (ruling 96). Judged by the guest's own clock (ruling 95), the flush before the reset."""
+    320 s (ruling 96). Judged by the guest's own clock (ruling 95), the flush before the reset. The times are
+    the guest's seconds too, waited for up to 600 s of the host's; a hold that did not cover the guest's 300 s is
+    red as "the run was too slow to judge" (ruling 102)."""
     def fn(b):
         s = b.ctx["seeds"]
         data = s["pad"]
@@ -2822,14 +2935,14 @@ def five_boot(kind):
         clock = GuestClock(tw)
         clock.sample()
         rx = rb"seed: not kept [0-9a-f]{8}\r\n"
-        holds, early = [], None
+        holds, cover = [], []
         start_at = {"line": 290, "keys": 293, "sitting": 290}[kind]
-        clock.wait_sampling(t_ready + start_at - 30)
 
-        def until(t):
-            return tw.wait_line_n(rx, 1, max(0.0, t_ready + t - time.time()))
+        def until(g):                            # ruling 102: the guest's seconds, at most 600 s of the host's
+            return clock.wait_guest(t_ready, g, lambda s: tw.wait_line_n(rx, 1, s))
+        early = until(start_at - 30)
         if kind == "line":
-            early = until(290)
+            early = early or until(290)
             if not early:
                 pos = tw.mark()
                 tw.typed("x", pos)
@@ -2837,8 +2950,9 @@ def five_boot(kind):
                 early = until(320)
                 tw.key("backspace")
                 holds = [(t_from, time.time() - t_ready)]
+            cover = holds
         elif kind == "sitting":                  # ruling 96: a sitting holds the five minutes
-            early = until(290)
+            early = early or until(290)
             if not early:
                 pos = tw.mark()
                 tw.typed("! trial\n", pos)
@@ -2846,20 +2960,26 @@ def five_boot(kind):
                 early = until(320)
                 tw.type("\x1b")
                 holds = [(t_from, time.time() - t_ready)]
+            cover = holds
         else:
-            early = until(293)
-            t = 293
+            early = early or until(293)
+            t, first = 293, None
             while not early and t <= 318:
                 tw.mouse(3, 0)
+                first = time.time() - t_ready if first is None else first
                 t += 1
                 early = until(t)
+            if first is not None:                # the moves hold it from the first to 5 s after the last
+                cover = [(first, tw.last_human - t_ready + BUSY_S)]
         last = tw.last_human if tw.last_human else None
         nk = early or tw.wait_line_n(rx, 1, 40)
         clock.sample()
 
         def c_five():
             t = tw.time_at(nk.end() - 1) if nk else None
-            p = clock.judged(t_ready, t, holds, last)
+            hg = [(clock.guest_since(t_ready, t_ready + a), clock.guest_since(t_ready, t_ready + b_)) for a, b_ in cover]
+            p = judge_hold(hg, clock.guest_since(t_ready, t) if t is not None else None) or \
+                clock.judged(t_ready, t, holds, last)
             if nk and clock.known():
                 came = "%.1f s of the guest's after the ready line" % (clock.to_guest(t) - clock.to_guest(t_ready))
             else:
@@ -2911,16 +3031,16 @@ def quiet_boot(kind):
                 b.expect(RECORD_AT[1], rec_pack(4, 1, 0))
                 return want.decode() + " at once", came_of(ex), p
             b.case("keep", c_keep)
-        clock.wait_sampling(t_ready + QUIET_UNTIL)
-        end = time.time() + 30
-        while clock.known() and clock.to_guest(time.time()) - clock.to_guest(t_ready) < QUIET_UNTIL and time.time() < end:
-            time.sleep(1.0)
-            clock.sample()
+        clock.wait_guest(t_ready, QUIET_UNTIL)          # ruling 102: the guest's 320 s, at most 600 s of the host's
+        clock.sample()
+        reached = clock.guest_since(t_ready)
 
         def c_quiet():
             p = judge_quiet_past(tw.since(pos_ready), t_ready, QUIET_UNTIL, tw.time_at)
             if not clock.known():
                 p.append("the guest's clock could not be read from the obs page")
+            elif not p:
+                p = judge_reached(reached, QUIET_UNTIL, "a quiet boot must live")
             facts_ex, pf = facts_judge(tw, {"try": "yes" if kind == "kept" else "no"})
             return "no seed: not kept, no restart, %.0f s of the guest's clock after the ready line (%s)" % (
                 QUIET_UNTIL, "try no" if kind == "tryno" else "kept"), \
@@ -2997,6 +3117,49 @@ def second_keep_boot(b):
     b.case("facts-kept", lambda: facts_case(tw, {"seq": "00000007", "good": "b", "state": "settled"}))
     tw.kill()
     b.case("disk", lambda: ("the whole disk", "compared", b.disk_problems()))
+
+
+def keep_live_boot(b):
+    """Ruling 106: a `seed keep` with the HP's two live parts, as every keep on the HP will be (ruling 84). Started
+    by the stand-in from a with try yes (1024 `trying` seq 3, good the file, try a; 1032 `try` seq 2): the parts
+    loaded and S8: healthy, then seed: kept a 00000004, the record at 1032, read back and flushed before the
+    answer; the live parts' words still clean after it."""
+    s = b.ctx["seeds"]
+    data = s["pad"]
+    sha = hashlib.sha256(data).digest()
+    plant = {RECORD_AT[0]: rec_pack(3, 0, 2, 1, len(data), sha), RECORD_AT[1]: rec_pack(2, 0, 1, 1, len(data), sha)}
+    plant.update(place_sectors(1, data))
+    notes, disk_sha = live_disk_notes()
+    tw = standin_make(b, ho(b, 1, True, 3, "try", data), notes, live_entries(), plant)
+    b.case("facts", lambda: facts_case(tw, {"place": "a", "try": "yes", "seq": "00000003", "good": "file",
+                                           "state": "trying"}))
+
+    def c_live():
+        tw.wait_line_n(rb"S8: healthy", 1, 120)
+        ex, p = facts_judge(tw, {"health": "yes"})
+        return "both live parts loaded, S8: healthy, facts: health yes", came_of(ex), \
+            judge_live(tw.since(0), tw.obs_disk(), disk_sha) + p
+    b.case("live", c_live)
+
+    def c_keep():
+        i0 = tw.sync()
+        want = b"seed: kept a 00000004"
+        ex, p = ask(tw, ch.o_keep(3), "seed keep", None, want)
+        ev = tw.ev(i0, tw.sync())
+        p += judge_writes(ev, [RECORD_AT[1]], {"the good place": range(2048, 4096), "the newest copy": [RECORD_AT[0]]})
+        p += judge_flush(ev, RECORD_AT[1], want) + judge_readback(ev, want)
+        b.expect(RECORD_AT[1], rec_pack(4, 1, 0))
+        return want.decode() + "; the record at 1032, read back, flushed, then the answer", came_of(ex), \
+            p + b.disk_problems()
+    b.case("keep", c_keep)
+
+    def c_kept():
+        ex, p = facts_judge(tw, {"seq": "00000004", "good": "a", "state": "settled", "health": "yes"})
+        return "facts: seq 00000004, good a, settled, health yes; the live parts' words still clean", came_of(ex), \
+            judge_live(tw.since(0), tw.obs_disk(), disk_sha) + p
+    b.case("facts-kept", c_kept)
+    tw.kill()
+    b.case("disk", lambda: ("the whole disk (the notes store may gain the boot's notes)", "compared", b.disk_problems()))
 
 
 def big_c_boot(b):
@@ -3365,6 +3528,7 @@ def specs():
         Spec("second", "seed", "7", ["facts", "live", "begin-b", "puts-b", "end-b", "try-b", "after", "disk"],
              second_boot, ("standin",), weight=6),
         Spec("second-keep", "seed", "7", ["facts", "keep", "facts-kept", "disk"], second_keep_boot, ("standin",)),
+        Spec("keep-live", "seed", "7", ["facts", "live", "keep", "facts-kept", "disk"], keep_live_boot, ("standin",)),   # 106
         Spec("big-upload-c", "seed", "7", ["begin-big-c", "puts-big-c", "end-big-c", "disk"], big_c_boot, ("standin",),
              weight=20),
         Spec("max-seq", "seed", "7", ["keep-max", "try-max", "disk"], max_seq_boot, ("standin",)),
@@ -3764,6 +3928,23 @@ def offline_rulings(g, f, work):
         rel, rel.replace("mov eax, 1", "mov eax, 2").replace("ret", "hlt"), "one"))
     g("ruling 90: %line directives are not the source's lines", judge_preprocessed(rel, rel.replace(
         "%line 1+1", "%line 7+1").replace("call x\n", "call x\nnop\n"), "adds"))
+    # 103: nasm's own labels, and "only adds lines" as a subsequence (as nasm -E prints two NAME8 calls, and three)
+    mrel = ("%line 6+1 chooser.asm\n mov eax, 1\n%line 3+1 chooser.asm\n..@0.s: db 'good'\n times 8 - ($ - ..@0.s) db 0\n"
+            "%line 3+1 chooser.asm\n..@1.s: db 'own'\n times 8 - ($ - ..@1.s) db 0\n%line 14+1 chooser.asm\n ret\n")
+    madd = ("%line 6+1 chooser.asm\n mov eax, 1\n%line 3+1 chooser.asm\n..@0.s: db 'extra'\n times 8 - ($ - ..@0.s) db 0\n"
+            "%line 3+1 chooser.asm\n..@1.s: db 'good'\n times 8 - ($ - ..@1.s) db 0\n%line 3+1 chooser.asm\n..@2.s: db 'own'\n"
+            " times 8 - ($ - ..@2.s) db 0\n%line 14+1 chooser.asm\n ret\n")
+    g("ruling 103: a test build that adds a macro call before others (nasm's ..@N. move on)",
+      judge_preprocessed(mrel, madd, "adds"))
+    f("ruling 103: a test build that adds a macro call and drops a release line", judge_preprocessed(
+        mrel, madd.replace(" ret\n", ""), "adds"))
+    f("ruling 103: a test build that moves a release line", judge_preprocessed(
+        mrel, madd.replace(" mov eax, 1\n", "").replace(" ret\n", " ret\n mov eax, 1\n"), "adds"))
+    f("ruling 103: a test build that drops one of two equal release lines", judge_preprocessed(
+        rel + " ret\n", rel + " call flushline\n", "adds"))
+    g("ruling 103: PLANT_NOTE's one place, after a macro call added before it", judge_preprocessed(
+        mrel, madd.replace("mov eax, 1", "mov eax, 131072").replace("..@0.s: db 'extra'\n times 8 - ($ - ..@0.s) db 0\n"
+                                                                     "%line 3+1 chooser.asm\n", ""), "one"))
     # 91: the five minutes, the other way
     t = lambda off: 330.0 if off > 10 else 0.0
     g("ruling 91: try no, nothing at 320 s", judge_quiet_past(b"S7: keyboard ready\r\nfacts: x\r\n", 0.0, 320.0, t))
@@ -3813,6 +3994,46 @@ def offline_rulings(g, f, work):
     ex = send_line(st, ch.o_word(b"seed try"), "seed try", b"seed: try a 00000002")
     f("ruling 95: seed try is sent again only once", ch.judge_answer(ex, "seed try", None, b"seed: try a 00000002"))
     RESENT["lines"] = saved
+    # 102: the five minutes waited for in the guest's seconds, at most 600 s of the host's
+    slow = lambda p: [] if p and all(x.startswith(TOO_SLOW) for x in p) else ["not in its own words: %r" % p]
+    fk, clock = slow_clock(0.6)                     # a guest clock at 0.6 of the host's
+    clock.wait_guest(fk.t0, QUIET_UNTIL)
+    g("ruling 102: a guest at 0.6: the quiet boot waits %.0f s of the host's for its 320 s, and is judged" % (fk.t - fk.t0),
+      judge_reached(clock.guest_since(fk.t0), QUIET_UNTIL, "a quiet boot must live") +
+      ([] if fk.t - fk.t0 < HOST_LIMIT_S and not clock.limited else ["the wait hit the host's limit"]))
+    f("ruling 102: the old wait, 320 s of the host's, on that guest (192 s of its own)",
+      judge_reached(0.6 * QUIET_UNTIL, QUIET_UNTIL, "a quiet boot must live"))
+    g("ruling 102: ... and it says so in words of its own", slow(judge_reached(0.6 * QUIET_UNTIL, QUIET_UNTIL, "x")))
+    fk, clock = slow_clock(0.5)
+    clock.wait_guest(fk.t0, QUIET_UNTIL)
+    r = judge_reached(clock.guest_since(fk.t0), QUIET_UNTIL, "a quiet boot must live")
+    f("ruling 102: a guest at 0.5: 600 s of the host's bring 300 of the guest's, not 320", r)
+    g("ruling 102: ... the run was too slow to judge, the wait ended by the host's 600 s",
+      slow(r) + ([] if clock.limited and abs(fk.t - fk.t0 - HOST_LIMIT_S) < 1.0 else ["waited %.0f s" % (fk.t - fk.t0)]))
+    g("ruling 102: ... and a never-kept boot's silence there is too slow, not the seed's",
+      slow(judge_reached(clock.guest_since(fk.t0), KEEP_S + FIVE_LATE, "the five minutes need")))
+    fk, clock = slow_clock(0.6)                     # five-line on the slow guest: the hold from its 290 s to its 320 s
+    clock.wait_guest(fk.t0, 290)
+    a = fk.t - fk.t0
+    clock.wait_guest(fk.t0, 320)
+    hold = [(a, fk.t - fk.t0)]
+    hg = [(clock.guest_since(fk.t0, fk.t0 + x), clock.guest_since(fk.t0, fk.t0 + y)) for x, y in hold]
+    at = lambda gs: fk.t0 + gs / 0.6                # the host's time of the guest's second gs
+    g("ruling 102: five-line at 0.6: the hold %.1f to %.1f s of the guest's covers its 300 s; not kept at 321" % hg[0],
+      judge_hold(hg, 321.0) + clock.judged(fk.t0, at(321.0), hold))
+    f("ruling 102: five-line at 0.6: a seed that says not kept at the guest's 305 s, inside the hold",
+      judge_hold(hg, 305.0) or clock.judged(fk.t0, at(305.0), hold))
+    f("ruling 102: five-line at 0.6: a seed that says not kept at the host's 300 s (the guest's 180)",
+      judge_hold(hg, 180.0) or clock.judged(fk.t0, at(180.0), hold))
+    old = [(290.0 * 0.6, 320.0 * 0.6)]              # the old hold, 290 to 320 s of the host's: 174 to 192 of the guest's
+    f("ruling 102: the old hold on that guest, a right seed not kept at 321", judge_hold(old, 321.0))
+    g("ruling 102: ... and it says so in words of its own", slow(judge_hold(old, 321.0)))
+    fk, clock = slow_clock(0.45)                    # too slow: the host's 600 s end before the guest's 290
+    clock.wait_guest(fk.t0, 290)
+    a = fk.t - fk.t0
+    hg = [(clock.guest_since(fk.t0, fk.t0 + a),) * 2]
+    g("ruling 102: a guest at 0.45: the hold cannot begin before the host's limit, too slow to judge",
+      slow(judge_hold(hg, None)) + ([] if clock.limited else ["the limit was not reached"]))
     # 96
     st = _StubTwin([])
     try:
@@ -3841,6 +4062,16 @@ def offline_rulings(g, f, work):
     m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0)}, {0: (UNREAD,)}, set())
     g("ruling 96: sector 0 unreadable: the file, why own", [] if m["line"] == "chooser: start file try no seq - why own"
       else [m["line"]])
+    # 105: sector 0 unreadable or wrong: the handoff names no partition, as a held chooser's
+    for faults0, what in (({0: (UNREAD,)}, "unreadable"), ({0: (SPOIL + S0_FIELDS["hidden"],)}, "wrong")):
+        m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0)}, faults0, set())
+        img = b"the file"
+        want = want_handoff(m, img)
+        g("ruling 105: sector 0 %s: the file, why own, the handoff's first LBA and length 0" % what,
+          judge_handoff([want], hand_pack(0, 0, 0, False, 0, WHY_CODE["own"], hashlib.sha256(img).digest()[:8])) +
+          ([] if m["held"] and model_text(m).endswith("; held: no partition") else [model_text(m)]))
+        f("ruling 105: the old chooser's handoff after sector 0 %s, naming the partition" % what, judge_handoff(
+            [hand_pack(ESP_FIRST, ESP_SECTORS, 0, False, 0, WHY_CODE["own"], hashlib.sha256(img).digest()[:8])], want))
     # 97: a try whose range covers the chooser
     m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(2, 0, 1, 1, 1, sha_r), **place_sectors(1, b"R")},
                       {}, {1})

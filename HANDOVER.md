@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 6b is DONE: the seed gate's last touches, rulings 102 to 106, 108, 109.** checkseed.py: the five minutes waited
+for in the guest's seconds, at most 600 s of the host's, "the run was too slow to judge" (102); builds compared with nasm's `..@N.` out, the release's lines in order (103);
+after rule 1 fails the handoff names no partition (105); boot `keep-live` (106). HANDS.md 5.4, 8.2, 8.7, 10 (104, 105, 108); hands.py's model (105); chooser.asm one line
+(`have_part` 0 in rule 1's failure). Red first on the old chooser: ex18 and the seven `s0-*` boots (handoff named 69632); then `--only @chooser` 706 checks, 1 red
+(`kill-f1/facts`, item 7). hands.py PASS, mutants9b PASS. `test-9b.sh` (10 min 20 s): hands 5 of 260, seed 132 of 900, all item 7's (item 6's 133 plus `keep-live`'s
+four; `stage9/out/item6b/`). Both freeze proposals rewritten with today's hashes. **Next:** the reviewer on both; the one freeze; item 7.
+
 **Last updated:** 2 January 2027, builder: **Ring 9b item 6 is DONE: the chooser and the image.** `stage9/chooser.asm` (20,480 bytes; each 8.2 rule one routine; `disk_write` the only
 WriteBlocks, its bound checked before every call: not held, sector 1,024, 1,032 or the try place's header, inside the partition). `-D SHOW_FLUSH`, `-D PLANT_NOTE`, `-D PLANT_FAULTS`
 only add lines (3, 1, 7 places in `nasm -E`; diffs in `stage9/out/item6/`). A reading for the reviewer: a file whose handoff cannot be installed starts with none (8.7's

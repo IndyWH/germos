@@ -2,7 +2,7 @@
 
 How every seed `stage9/checkseed.py` gives the chooser or sends over the cable is made, and what each shows.
 Written with the seed gate (plan item 5) from `stage9/HANDS.md`, and brought up to date after the gate's review
-(item 5c, rulings 83 to 97). **None is made from a file outside the repository**: each is the seed under test,
+(item 5c, rulings 83 to 97) and its second reading (item 6b, rulings 102 to 109). **None is made from a file outside the repository**: each is the seed under test,
 the fixture `stage9/fixtures/badseed9b.asm`, or bytes the checker writes itself. `checkseed.py`'s `test_seeds()`
 and `assemble_badseeds()` make them, under `stage9/out/checkseed/`; nothing here is a committed binary.
 
@@ -62,7 +62,11 @@ page's `now` against `tsc_boot`, ruling 95), as soon as nothing of the owner's h
 **fail**, the good one. The stand-in boots `five-line`, `five-keys` and `five-sitting` show the owner holding it
 back: their text on the prompt line from 290 s to 320 s, a mouse move every second from 293 s to 318 s, a sitting
 from 290 s to 320 s. `five-tryno` (a start with try no) and `five-kept` (a try kept at once) live past 320 s with
-no `seed: not kept` and no restart (ruling 91).
+no `seed: not kept` and no restart (ruling 91). Those times are the guest's seconds too, waited for by its clock for
+at most 600 s of the host's after the ready line (ruling 102): a hold that did not cover the guest's 300 s, or a quiet
+boot or `never kept` that did not reach its time, is red as "the run was too slow to judge", never as the seed's fault.
+`keep-live` (ruling 106) is the same disk started by the stand-in and kept, with both live parts, as every keep on the
+HP will be.
 
 ## The chooser's test builds
 
@@ -70,14 +74,18 @@ The chooser is assembled from `stage9/chooser.asm` with `nasm -f bin -i stage9/`
 `stage9/`). Besides the release build, the gate makes three test builds; the visit's chooser is the release
 build, which carries none of them (the gate checks that it has neither the flush line nor the fault table).
 **The release build is the test build** (ruling 90): the gate also preprocesses each build (`nasm -E`, the same
-defines) and compares the texts, `%line` directives left out: SHOW_FLUSH and PLANT_FAULTS only add lines to the
-release's, and PLANT_NOTE changes one place (one run of lines, at most four of the release's), nothing else.
+defines) and compares the texts, `%line` directives left out and the number taken out of nasm's own labels (`..@N.`,
+which count the macro calls before them and so move when a test build adds one: ruling 103): SHOW_FLUSH and
+PLANT_FAULTS only add lines, which means the release's lines stand in the test build, all of them, in order; and
+PLANT_NOTE changes one place (one run of lines, at most four of the release's), nothing else.
 
 - **`-D SHOW_FLUSH`** (HANDS.md 8.3, ruling 40): prints `chooser: flush S`, S FlushBlocks' EFI_STATUS in 16
   lowercase hex digits, right after rule 6's FlushBlocks.
-- **`-D PLANT_NOTE`** (plan, "Against the rulings" 3; ruling 4): rule 6's `trying` write goes to the partition
-  sector one past its end (131,072), which the partition's BlockIo refuses: the note's write returns an error, the
-  chooser starts the good one, why `note`, and nothing reaches the disk.
+- **`-D PLANT_NOTE`** (plan, "Against the rulings" 3; ruling 4): rule 6's `trying` write is aimed at the partition
+  sector one past its end (131,072). The chooser's own bound (`disk_write`'s check, before every WriteBlocks) refuses
+  it before the firmware is asked, which is right (ruling 109): the note's write fails, the chooser starts the good
+  one, why `note`, and nothing reaches the disk. The firmware's own refusal of a write is tried by the fault table's
+  kind 3 alone.
 - **`-D PLANT_FAULTS`**: the fault table of the twin's unreadable and unwritable sectors, which QEMU cannot
   plant with a raw file under `out/` (the bodyguard refuses `blkdebug`). The build holds, once, the 8 bytes
   `GERMPLNT`, then a u32 count (at most 8), a u32 zero, then 8 pairs of u32 partition sector and u32 kind; the

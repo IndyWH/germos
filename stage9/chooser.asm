@@ -259,7 +259,8 @@ efi_main:
 ; LoadedImage's DeviceHandle (its DevicePath copied, its last hard-drive node
 ; giving the first LBA and the length; its BlockIo of 512-byte blocks whose
 ; length agrees); partition sector 0 read and checked (7.1). CF on any
-; failure, a failed read included: the caller starts the file, why own.
+; failure, a failed read included: the caller starts the file, why own, and
+; its handoff names no partition (have_part 0, ruling 105).
 rule1_partition:
         FRAME
         call    serial_init
@@ -301,8 +302,9 @@ rule1_partition:
         test    rax, rax
         jnz     .no
         call    sector0_check
-        jmp     .out
+        jnc     .out
 .no:
+        mov     dword [have_part], 0    ; ruling 105: the handoff names no partition
         stc
 .out:
         UNFRAME

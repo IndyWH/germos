@@ -248,7 +248,8 @@ A boot keeps one **upload** at most: a place, a length, a SHA-256 and whether it
 **`germos seed end`**: the upload checked.
 
 - Its own refusals: **`seed: order`** when there is no upload; **`seed: disk`**.
-- On an upload that has ended: the answer its `seed end` gave, byte for byte, with nothing read or written.
+- On an upload that has ended: the answer its `seed end` gave, byte for byte, with nothing of the place read and nothing
+  written. The record is read, as for every `seed` order (7.6).
 - Else GermOS reads the place's seed sectors back from the disk and takes the SHA-256 of the first length bytes. Equal to the
   upload's: it writes the place's header (7.3), marks the upload ended and answers `seed: end P SHA16`, `SHA16` the first 16
   digits. Not equal: `seed: wrong SHA16` with the sum it found; the header stays zero and the upload stays open, so puts may be
@@ -478,7 +479,9 @@ partition's first LBA and length.
 
 ### 8.2 Its rules
 
-1. Set COM1 up; find the partition; check partition sector 0 (7.1), a read that fails included. Any failure: **own**.
+1. Set COM1 up; find the partition; check partition sector 0 (7.1), a read that fails included. Any failure: **own**, and
+   the handoff names no partition (8.7), as a held chooser's: the seed then reads none of it, where a read that fails would
+   stop the machine.
 2. Read both record copies. For each copy whose ReadBlocks returned an error twice, the second read made at once (not valid,
    7.2), write 512 zero bytes over it and read it back, before anything is started. If that write or read returns an error, or
    the sector does not read back as zeros, the chooser is **held**: it goes on by the other copy, writes nothing more, makes
@@ -575,8 +578,8 @@ EfiRuntimeServicesData, outside 8.6's range), which holds 64 bytes, little-endia
 | 0 | 8 | `GERMHAND` |
 | 8 | 4 | version: 1 |
 | 12 | 4 | size: 64 |
-| 16 | 8 | the partition's first LBA; 0 from a held chooser (8.2) |
-| 24 | 8 | the partition's length in sectors; 0 from a held chooser |
+| 16 | 8 | the partition's first LBA; 0 from a held chooser, or when rule 1 failed (8.2) |
+| 24 | 8 | the partition's length in sectors; 0 from a held chooser, or when rule 1 failed |
 | 32 | 4 | started: 0 the file, 1 `a`, 2 `b`, 3 `c` |
 | 36 | 4 | try: 1 yes, 0 no |
 | 40 | 4 | the line's seq, or 0 |
@@ -588,7 +591,8 @@ EfiRuntimeServicesData, outside 8.6's range), which holds 64 bytes, little-endia
 The seed reads it once, at the ready line, from the configuration table (the system table's entries at +0x68 and +0x70, 24 bytes
 each: the GUID, then the pointer), and keeps a copy. It is **valid** when its mark, version, size, zeros and CRC are right, started
 is 0 to 3, try is 0 or 1, try 1 only with started 1 to 3, and why is 1 to 9. No valid handoff (a stick, or a firmware that starts
-the seed itself): `facts` says `place none`, and every `seed` order is `seed: none`.
+the seed itself): `facts` says `place none`, and every `seed` order is `seed: none`. A handoff that cannot be installed makes
+a place's start a refused load (8.6); the file is started all the same, with none, and the seed then says `place none`.
 
 ## 9. What the hands must do
 
@@ -643,7 +647,8 @@ Computed by `stage9/hands.py` and checked by its self-test, which reads this blo
 - `handoff`: first LBA, length, started, try, seq, why, the 8 bytes of SHA-256 in hex, all 64 bytes in hex. `guid`: the text,
   the 16 bytes as they lie in memory. `beginplace`: the record's good, the place started from, the place `seed begin` takes.
 - `chooser`: a disk and its firmware, then the chooser's line, every partition sector it tried to write, in order, and whether
-  it cleared the watchdog's evidence, and `held: no partition` for a held chooser's handoff. The words: `r0=` and `r1=` a record
+  it cleared the watchdog's evidence, and `held: no partition` for a handoff that names no partition (a held chooser's, or
+  after rule 1 failed). The words: `r0=` and `r1=` a record
   copy as seq:good:state[:try place], `-` for zeros, after the seq an `x` for a copy whose CRC is spoilt, a `?` for one that
   cannot be read, and a `!` for one whose first read fails and whose second returns it; `place=p` a whole seed in place p
   (the try's seed when the record names one: the 21 bytes `the seed in its place`), `place=p:other` a whole place holding another
@@ -718,7 +723,7 @@ chooser | r0=1:file:settled r1=2:file:try:a place=a:other | chooser: start file 
 chooser | r0=5:a:settled place=a refuse=a | chooser: start file try no seq 00000005 why load; writes none
 chooser | r0=1:file:settled file=missing | chooser: start none try no seq 00000001 why own; writes none
 chooser | r0=5:a:settled file=missing | chooser: start none try no seq 00000005 why own; writes none
-chooser | r0=1:file:settled sector0=wrong | chooser: start file try no seq - why own; writes none
+chooser | r0=1:file:settled sector0=wrong | chooser: start file try no seq - why own; writes none; held: no partition
 chooser | r0=6?:a:settled r1=5:b:settled place=a place=b | chooser: start b try no seq 00000005 why good; writes 1024
 chooser | r0=5:a:settled place=a read=a | chooser: start file try no seq 00000005 why check; writes none
 chooser | r0=1:file:settled r1=2:file:try:a place=a read=a | chooser: start file try no seq 00000003 why tryfail; writes 1024 2048

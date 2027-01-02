@@ -401,13 +401,14 @@ def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=Tr
     """A model of the chooser's rules (HANDS.md 8.2) over disk = {partition sector: bytes} (absent
     sectors are zero), which it changes as the chooser would. The firmware's faults: unread, sectors
     whose reads fail; flaky, record copies whose first read fails and whose second returns them;
-    badwrite, sectors whose writes fail; refuse, places (1 to 3) whose LoadImage is refused;
+    badwrite, sectors whose writes fail; refuse, places (1 to 3) whose LoadImage is refused (a place
+    whose handoff cannot be installed is one, ruling 108: the file starts all the same, with none);
     note_lost, the `trying` write says success and does not land; flush_fails, rule 6's FlushBlocks
     returns an error (not EFI_UNSUPPORTED); file_ok False, SEED.EFI cannot be
     read; sector0_ok False, partition sector 0 fails 7.1's check. Each check of a fault is one line
     marked '# check: NAME' (stage9/out/mutants9b.py skips each in turn). Returns (the line, every
-    write attempted in order, whether the watchdog's evidence was cleared, whether it was held: a
-    held chooser's handoff names no partition, ruling 36)."""
+    write attempted in order, whether the watchdog's evidence was cleared, whether its handoff names
+    no partition: a held chooser's, ruling 36, or one whose rule 1 failed, ruling 105)."""
     z = bytes(SECTOR)
     unread, flaky, writes = set(unread), set(flaky), []
     st = {"held": False, "evidence": False, "read": False, "bad": set()}
@@ -477,6 +478,7 @@ def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=Tr
         return ln, writes, st["evidence"], st["held"]
 
     if not sector0_ok:  # check: sector0
+        st["held"] = True                              # rule 1 failed: the handoff names no partition (ruling 105)
         return done(start_file("own"))
     st["read"] = True
     for s in RECORD_AT:

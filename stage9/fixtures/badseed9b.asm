@@ -2,8 +2,9 @@
 ; stage9/fixtures/badseed9b.asm - ring 9b item 5: the seed gate's bad seeds
 ; (stage9/test-seeds.md says how each test seed is made and what it shows).
 ;
-; One source, four binaries, each a small PE32+ EFI application that the
-; chooser starts as a try from a place. Assembled with exactly one of:
+; One source, five binaries, each a small PE32+ EFI application that the
+; chooser is given as a try, a good place or the file. Assembled with exactly
+; one of:
 ;
 ;   -D HANG1  "badseed: hang1", then a loop for ever, before anything a seed's
 ;             loader does at its step 1: only the chooser's watchdog, armed at
@@ -26,8 +27,10 @@
 ; no absolute address (default rel) and are not marked relocations-stripped.
 ; COM1 is set up as the seed sets it up (divisor 1, 8N1, FIFO 0xC7, MCR 0x03).
 ;
-; Built with, for KIND in HANG1 HANG6 FAULT RANGE RETURN (kind in lower case):
-;   nasm -f bin -D KIND stage9/fixtures/badseed9b.asm -o stage9/fixtures/badseed9b-kind.bin
+; Built by the checker at every run, no binary committed, for KIND in HANG1
+; HANG6 FAULT RANGE RETURN (kind in lower case):
+;   nasm -f bin -D KIND stage9/fixtures/badseed9b.asm
+;        -o stage9/out/checkseed/fixtures/badseed9b-kind.bin
 ; ============================================================================
 
 bits 64
