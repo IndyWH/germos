@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 7 is DONE: the seed's side, in `stage8/stage8.asm` (81,920 bytes, was 77,824).** `seed_record` (7.6, read afresh
+for facts and every seed order), `seed_write` (the one writer: 7.5's list, the partition from a valid handoff and a checked sector 0, never the newest copy, the good place or the running one;
+read back into `sd_back` and compared), `seed_begin`/`put`/`end` (SHA-256 streamed from the disk)/`try`/`keep` (written, read back, GATE_FLUSH, then `seed: kept`), `five_check`;
+`order_restart` split at `restart_road`. `facts: seed 5` once with its NUL. No model call. Before the commit: `checkhands: PASS (260 checks)`, `checkseed: FAIL (1 of 918)`:
+`road/facts3`, a gate defect: `READY` has no line end, so boot 2's look row `look: row 016 S7: keyboard ready` is the third "ready" and `facts` goes out during boot 3's
+loader (`stage9/out/item7-facts3.txt`). Gates on this commit: in the builder's report. **Next:** the reviewer on item 7; the orchestrator on `road/facts3`; item 8.
+
 **Last updated:** 2 January 2027, builder: **Ring 9b item 6d is DONE: the last seven touches before the freeze.** HANDS.md 11.1: what ruling 112 leaves open (a firmware that loads the file by
 its path, not the buffer). checkseed.py: no UTF-16 `PLACE-` in any chooser build; the quiet boots wait to 321 s, judged at 320; a wait for the guest's clock ends when QEMU dies, one error;
 "too slow to judge, or the seed hangs"; ruling 103's two equal lines; ruling 120 (`range/start`'s doubled letter passes, silence fails). test-seeds.md says so. Offline 336 checks, 0 red.

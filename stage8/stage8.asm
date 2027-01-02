@@ -990,6 +990,7 @@ seed_main:
         ; wake instead of letting it fire uselessly before the hlt sleeps.
         ; -------------------------------------------------------------------
 main_loop:
+        call    five_check              ; ring 9b: a try's five minutes (HANDS.md 5.4)
         cmp     dword [orders_on], 0    ; ring 8b: the serial order line
         je      .no_orders
         call    order_poll
@@ -1016,6 +1017,8 @@ main_loop:
         cmp     dword [app_running], 0
         jne     .app_turn               ; an app never lets the loop sleep
         cmp     dword [orders_on], 0    ; ring 8b: polled, as part_loop is
+        jne     .poll_turn
+        cmp     dword [sd_watch], 0     ; ring 9b: a try's clock is watched (five_check)
         jne     .poll_turn
         sti                             ; the shadow: no interrupt lands
         hlt                             ; between these two instructions
@@ -10298,6 +10301,7 @@ note_overflow:
 ; to the part, shadow's comparison, the health mark, then ring 7d's turn -
 ; keys (the generic's, or the part's in live), packets, the trial, the app.
 part_loop:
+        call    five_check              ; ring 9b: a try's five minutes (HANDS.md 5.4)
         call    order_poll              ; ring 8b: the serial order line
         cmp     dword [mouse_announced], 0
         jne     .announced
@@ -11358,12 +11362,18 @@ order_restart:
         cmp     dword [trial_active], 0
         jne     order_busy
         cmp     dword [part_loaded], 0
-        je      .go
+        je      restart_road
         cmp     dword [health_done], 0
-        jne     .go
+        jne     restart_road
         lea     rsi, [msg_order_unhealthy]
         jmp     serial_raw_puts
-.go:
+.ret:   ret
+
+; restart_road - germos restart's road from its step 1 (PARTS.md), past the
+; refusals above: the line on serial, the notice on the console, and the
+; reset order_poll makes when ORDER_NOTICE_MS have passed. Ring 9b: also the
+; road of seed try and of the five minutes (HANDS.md 5.4), taken from here.
+restart_road:
         lea     rsi, [msg_order_restart]
         call    serial_raw_puts
         cmp     dword [cur_col], 0
@@ -11383,7 +11393,7 @@ order_restart:
         add     rax, rcx
         mov     [restart_at], rax
         mov     dword [restart_pending], 1
-.ret:   ret
+        ret
 
 ; tsc_tally - RAX = cycles, RCX = a histogram of TSC_BUCKETS dwords: one
 ; more in the bucket of cycles / TSC_SHIFT's width, the last bucket catching
@@ -11721,8 +11731,8 @@ msg_restarting:         db 'restarting in 3 s', 0
 ; line judged exact, section 4's refusals, facts without the record, look, the
 ; linger, the handoff, hands off and on. Item 4 (below echo_putc): keys, the
 ; repeat, the line's owner, the hands' notes, the refusals at the words and
-; the emptying. The seed orders and the record are item 7: until then every
-; seed order, the record never read, is "seed: none".
+; the emptying. Item 7 (below line_empty): the record, the seed orders, the
+; one routine that writes, the keep's flush and the five minutes.
 
 ; com1_get - CF clear and AL = a byte when COM1's receiver holds one; CF set
 ; when it is empty. Clobbers RAX, RDX.
@@ -11945,7 +11955,20 @@ hand_line:
         jnz     .busy
         cmp     r13d, HF_KEYS
         je      hand_keys               ; step 6: its own refusal, then its keys
-.seed:  lea     rsi, [msg_h_seed_none]  ; step 5: the record not usable (item 7 reads it)
+.seed:  push    r13
+        call    seed_record             ; step 5: the record, read afresh (7.6)
+        pop     r13
+        jc      .none
+        cmp     r13d, HF_BEGIN          ; step 6: the order's own refusals, then the order
+        je      seed_begin
+        cmp     r13d, HF_PUT
+        je      seed_put
+        cmp     r13d, HF_END
+        je      seed_end
+        cmp     r13d, HF_TRY
+        je      seed_try
+        jmp     seed_keep
+.none:  lea     rsi, [msg_h_seed_none]
         jmp     hand_say
 .off:   lea     rsi, [msg_h_off]
         jmp     hand_say
@@ -12377,8 +12400,9 @@ put_screen:
         call    put_hex
         ret
 
-; hand_facts - HANDS.md 5.3, without the record (item 7 reads it): its line,
-; then the linger. Changes nothing, lights nothing. Clobbers freely.
+; hand_facts - HANDS.md 5.3: its line, the record read from the disk at the
+; order (seed_record, which reads and never writes), then the linger. Changes
+; nothing, lights nothing. Clobbers freely.
 hand_facts:
         lea     rdi, [ans_buf]
         lea     rsi, [hw_facts_seed]
@@ -12416,8 +12440,47 @@ hand_facts:
         lea     rsi, [hw_no_hand]
         call    str_copy
 .record:
-        lea     rsi, [hw_no_record]     ; item 7: the record, read at the order
+        push    rdi
+        call    seed_record             ; the record, read from the disk at the order (7.6)
+        pop     rdi
+        jc      .no_record
+        lea     rsi, [hw_seq]
         call    str_copy
+        mov     rsi, [sd_new]
+        mov     eax, [rsi + 12]
+        mov     ecx, 8
+        call    put_hex
+        lea     rsi, [hw_good]
+        call    str_copy
+        mov     rsi, [sd_new]
+        mov     eax, [rsi + 16]         ; 0 to 3: the copy is valid
+        test    eax, eax
+        jz      .good_file
+        call    put_place
+        jmp     .state
+.good_file:
+        lea     rsi, [hw_file]
+        call    str_copy
+.state: lea     rsi, [hw_state]
+        call    str_copy
+        mov     rsi, [sd_new]
+        mov     eax, [rsi + 20]         ; 0 to 3
+        lea     rsi, [hw_st_settled]
+        test    eax, eax
+        jz      .st
+        lea     rsi, [hw_st_try]
+        cmp     eax, 1
+        je      .st
+        lea     rsi, [hw_st_trying]
+        cmp     eax, 2
+        je      .st
+        lea     rsi, [hw_st_failed]
+.st:    call    str_copy
+        jmp     .screen
+.no_record:
+        lea     rsi, [hw_no_record]
+        call    str_copy
+.screen:
         call    put_screen
         call    put_focus_app
         lea     rsi, [hw_hands_on]
@@ -12636,9 +12699,15 @@ look_step:
 
 ; hand_handoff - HANDS.md 8.7: the chooser's handoff from the configuration
 ; table, once, at the ready line; its 64 bytes kept and judged. Every pointer
-; followed is checked to lie below 4 GiB, the identity map's end. Clobbers
-; RAX, RCX, RDX, RSI, RDI, R8, R9.
+; followed is checked to lie below 4 GiB, the identity map's end. Ring 9b
+; item 7: the ready line's time, and sd_watch on a valid handoff that says
+; try (five_check). Clobbers RAX, RCX, RDX, RSI, RDI, R8, R9.
 hand_handoff:
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        mov     [sd_ready_tsc], rax     ; the five minutes count from here (5.4)
+        mov     dword [sd_watch], 0
         mov     dword [hand_valid], 0
         mov     rax, [system_table]
         test    rax, rax
@@ -12703,6 +12772,9 @@ hand_handoff:
         cmp     eax, 8
         ja      .ret
         mov     dword [hand_valid], 1
+        cmp     dword [rsi + 36], 1     ; a try: its five minutes are watched
+        jne     .ret
+        mov     dword [sd_watch], 1
 .ret:   ret
 
 ; hands_walk - HANDS.md 6.4: the journal from the newest note back to the
@@ -13075,6 +13147,824 @@ line_empty:
         pop     rbx
         pop     rax
         ret
+
+; ------------------------------------------- ring 9b item 7: the seed's side ---
+; HANDS.md 5.3's record, 5.4's seed orders, 7.5's bound and the five minutes.
+; The disk is reached through disk_gate alone, the HP's road with both parts
+; live, never ahci_rw: seed_read for every read, and seed_write, the one
+; routine that writes a sector, for every write; the keep's flush is
+; disk_gate's GATE_FLUSH, the old driver's FLUSH CACHE EXT (0xEA). Every
+; buffer given to disk_gate here is flush_buf or one of the sd_ buffers, each
+; at a multiple of 16 in BSS: even, as the port's PRDT needs (loader.asm's
+; ahci_cmd hands the address straight to it).
+
+%define SEED_CAP        1048064         ; 7.2, 7.3: a seed's bytes at most (2,047 sectors)
+%define SEED_RESERVED   8192            ; 7.1: the reserved sectors; every sector 7.5 names lies below
+%define SEED_COPY0      1024            ; 7.1: the record's two copies
+%define SEED_COPY1      1032
+%define SEED_PLACE0     2048            ; place p's header at partition sector p * 2048, p 1 to 3
+%define SEED_PLACES_END 8192
+%define SEED_KEEP_MS    300000          ; 5.4: the five minutes
+
+; seed_record - HANDS.md 7.6, read afresh for every facts and seed order: CF
+; clear when the record is usable, with sd_new the newest copy's buffer and
+; sd_new_idx its number (7.2: the valid one with the greater seq, copy 0 on
+; equal seqs); CF set when it is not. Usable: the handoff valid (8.7) and
+; naming its partition (a first LBA not 0; at least SEED_RESERVED sectors, so
+; every sector 7.5 names lies inside it; its end on the disk, so below 2^32
+; and every index after this fits 32 bits, compared unsigned), partition
+; sector 0 read and passing 7.1's check against that first LBA and length,
+; and one copy valid. A held chooser's handoff (first LBA and length 0) stops
+; before any read, so no copy is ever read then (7.6). Reads only, through
+; seed_read. Clobbers RAX, RBX, RCX, RDX, RSI, RDI, R8.
+seed_record:
+        xor     eax, eax
+        mov     [sd_ok], eax
+        mov     [sd_first], eax
+        mov     [sd_len], eax
+        cmp     dword [hand_valid], 0
+        je      .no
+        mov     rax, [hand_copy + 16]   ; the partition's first LBA, 64 bits
+        mov     rcx, [hand_copy + 24]   ; its length in sectors, 64 bits
+        test    rax, rax
+        jz      .no
+        cmp     rcx, SEED_RESERVED
+        jb      .no
+        mov     rdx, rax
+        add     rdx, rcx
+        jc      .no
+        mov     r8d, [ahci_sectors]
+        cmp     rdx, r8
+        ja      .no
+        mov     [sd_first], eax
+        mov     [sd_len], ecx
+        xor     ebx, ebx                ; partition sector 0 (7.1)
+        lea     rdi, [sd_buf]
+        call    seed_read
+        jc      .no
+        lea     rsi, [sd_buf]
+        cmp     word [rsi + 510], 0xAA55
+        jne     .no
+        mov     rax, 'FAT32   '
+        cmp     [rsi + 82], rax
+        jne     .no
+        cmp     word [rsi + 11], 512    ; bytes per sector
+        jne     .no
+        cmp     word [rsi + 14], SEED_RESERVED
+        jne     .no
+        mov     eax, [sd_first]
+        cmp     [rsi + 28], eax         ; hidden sectors: the first LBA
+        jne     .no
+        mov     eax, [sd_len]
+        cmp     [rsi + 32], eax         ; total sectors: the length
+        jne     .no
+        mov     ebx, SEED_COPY0
+        lea     rdi, [sd_copy0]
+        call    seed_read
+        jc      .no
+        mov     ebx, SEED_COPY1
+        lea     rdi, [sd_copy1]
+        call    seed_read
+        jc      .no
+        lea     rsi, [sd_copy0]
+        call    srec_valid
+        setnc   r8b                     ; copy 0 valid
+        lea     rsi, [sd_copy1]
+        call    srec_valid
+        jc      .only0
+        test    r8b, r8b
+        jz      .new1
+        mov     eax, [sd_copy1 + 12]
+        cmp     eax, [sd_copy0 + 12]
+        ja      .new1                   ; equal seqs: copy 0
+.new0:  lea     rax, [sd_copy0]
+        xor     ecx, ecx
+        jmp     .have
+.only0: test    r8b, r8b
+        jz      .no
+        jmp     .new0
+.new1:  lea     rax, [sd_copy1]
+        mov     ecx, 1
+.have:  mov     [sd_new], rax
+        mov     [sd_new_idx], ecx
+        mov     dword [sd_ok], 1
+        clc
+        ret
+.no:    xor     eax, eax
+        mov     [sd_ok], eax
+        mov     [sd_first], eax
+        mov     [sd_len], eax
+        stc
+        ret
+
+; srec_valid - RSI = 512 bytes: CF clear when they are a valid record copy
+; (HANDS.md 7.2): its mark, version 1, seq not 0, good and state 0 to 3, bytes
+; 64 to 507 zero, its CRC; settled with the try's fields all zero, the other
+; states with a try place 1 to 3 that is not the good one and a try length 1
+; to SEED_CAP. Every field compared unsigned. CF set when not. Preserves
+; every register but the flags.
+srec_valid:
+        push    rax
+        push    rcx
+        push    rdi
+        mov     rax, 'GERMSEED'
+        cmp     [rsi], rax
+        jne     .no
+        cmp     dword [rsi + 8], 1
+        jne     .no
+        cmp     dword [rsi + 12], 0
+        je      .no
+        cmp     dword [rsi + 16], 3
+        ja      .no
+        cmp     dword [rsi + 20], 3
+        ja      .no
+        lea     rdi, [rsi + 64]
+        mov     ecx, 444
+        xor     eax, eax
+        repe    scasb
+        jne     .no
+        mov     eax, 0xFFFFFFFF
+        mov     ecx, 508
+        call    crc32_update            ; preserves RSI
+        not     eax
+        cmp     eax, [rsi + 508]
+        jne     .no
+        cmp     dword [rsi + 20], 0
+        jne     .try
+        lea     rdi, [rsi + 24]         ; settled: try place, length and SHA-256 zero
+        mov     ecx, 40
+        xor     eax, eax
+        repe    scasb
+        jne     .no
+        jmp     .yes
+.try:   mov     eax, [rsi + 24]
+        dec     eax
+        cmp     eax, 2
+        ja      .no                     ; a try place 1 to 3
+        inc     eax
+        cmp     eax, [rsi + 16]
+        je      .no                     ; not the good one
+        mov     eax, [rsi + 28]
+        dec     eax
+        cmp     eax, SEED_CAP - 1
+        ja      .no                     ; a try length 1 to SEED_CAP
+.yes:   clc
+        jmp     .out
+.no:    stc
+.out:   pop     rdi
+        pop     rcx
+        pop     rax
+        ret
+
+; seed_read - EBX = a sector of the partition seed_record named, RDI = 512
+; bytes at an even address: read there through disk_gate, which returns only
+; on success (a failed read is the old driver's named ERR: line and a halt,
+; 7.5, 7.6). CF set and nothing read when no partition is named, EBX is not
+; below its length (unsigned) or the buffer is odd. Preserves every register
+; but the flags.
+seed_read:
+        cmp     dword [sd_len], 0
+        je      .no
+        cmp     ebx, [sd_len]
+        jae     .no
+        test    edi, 1
+        jnz     .no
+        push    rax
+        push    rbx
+        add     ebx, [sd_first]
+        jc      .carry                  ; never: seed_record held the partition's end to the disk
+        mov     eax, VBLK_T_IN
+        call    disk_gate
+        pop     rbx
+        pop     rax
+        clc
+        ret
+.carry: pop     rbx
+        pop     rax
+.no:    stc
+        ret
+
+; seed_write - EBX = a partition sector, RSI = its 512 bytes at an even
+; address. THE ONE ROUTINE THAT WRITES TO THE DISK for the seed's side (7.5).
+; It refuses, CF set and nothing written, unless the record was found usable
+; at this order (sd_ok: a valid handoff, partition sector 0 checked against
+; its first LBA and length, a valid copy), EBX is below the partition's
+; length and one of 7.5's sectors (1,024, 1,032, 2,048 to 8,191), and, 8.4,
+; it is not the newest copy, nor in the good place, nor in the place this
+; seed was started from. Every comparison unsigned. Then disk_gate writes it
+; at the partition's first LBA + EBX, reads it back from the disk into
+; sd_back, another buffer, and the two are compared byte for byte: CF clear
+; when they are the same, CF set when not (seed: disk). Preserves every
+; register but RAX, RDX, RDI and the flags.
+seed_write:
+        cmp     dword [sd_ok], 0
+        je      .no
+        test    esi, 1
+        jnz     .no
+        cmp     ebx, [sd_len]
+        jae     .no
+        cmp     ebx, SEED_COPY0
+        je      .copy
+        cmp     ebx, SEED_COPY1
+        je      .copy
+        mov     eax, ebx
+        sub     eax, SEED_PLACE0
+        cmp     eax, SEED_PLACES_END - SEED_PLACE0
+        jae     .no                     ; below 2,048 wraps far past it
+        shr     eax, 11
+        inc     eax                     ; its place, 1 to 3
+        mov     rdx, [sd_new]
+        cmp     eax, [rdx + 16]
+        je      .no                     ; the good place
+        cmp     eax, [hand_copy + 32]
+        je      .no                     ; the place this seed runs from
+        jmp     .go
+.copy:  mov     eax, [sd_new_idx]       ; 0 or 1
+        lea     eax, [SEED_COPY0 + rax * 8]
+        cmp     ebx, eax
+        je      .no                     ; the newest copy
+.go:    mov     eax, ebx
+        add     eax, [sd_first]
+        jc      .no
+        push    rbx
+        push    rcx
+        push    rsi
+        mov     ebx, eax
+        mov     rdi, rsi
+        mov     eax, VBLK_T_OUT
+        call    disk_gate
+        lea     rdi, [sd_back]          ; read back from the disk, into another buffer
+        mov     eax, VBLK_T_IN
+        call    disk_gate
+        mov     ecx, 64
+        repe    cmpsq                   ; the bytes written against the bytes read
+        pop     rsi
+        pop     rcx
+        pop     rbx
+        jne     .no
+        clc
+        ret
+.no:    stc
+        ret
+
+; seed_rec_write - EAX = seq, EBX = good, ECX = state, EDX = try place, R8D =
+; try length, R9 = the try's SHA-256, or 0 for zeros: the record (7.2) made
+; in sd_rec and held valid before anything is written (so seq 0, one more
+; than ffffffff, is never written), then written by seed_write to the copy
+; that is not the newest, and read back: CF clear only when the copy read
+; (sd_back) is valid and byte for byte sd_rec. Clobbers RAX, RBX, RCX, RDX,
+; RSI, RDI, R8, R9, R10.
+seed_rec_write:
+        mov     r10d, eax
+        push    rcx
+        lea     rdi, [sd_rec]
+        xor     eax, eax
+        mov     ecx, 64
+        rep     stosq
+        pop     rcx
+        lea     rdi, [sd_rec]
+        mov     rax, 'GERMSEED'
+        mov     [rdi], rax
+        mov     dword [rdi + 8], 1
+        mov     [rdi + 12], r10d
+        mov     [rdi + 16], ebx
+        mov     [rdi + 20], ecx
+        mov     [rdi + 24], edx
+        mov     [rdi + 28], r8d
+        test    r9, r9
+        jz      .crc
+        mov     rsi, r9
+        add     rdi, 32
+        mov     ecx, 4
+        rep     movsq
+.crc:   lea     rsi, [sd_rec]
+        mov     eax, 0xFFFFFFFF
+        mov     ecx, 508
+        call    crc32_update
+        not     eax
+        mov     [sd_rec + 508], eax
+        call    srec_valid              ; RSI = sd_rec
+        jc      .no
+        mov     ebx, SEED_COPY1         ; the copy that is not the newest
+        cmp     dword [sd_new_idx], 0
+        je      .write
+        mov     ebx, SEED_COPY0
+.write: call    seed_write
+        jc      .no
+        lea     rsi, [sd_back]
+        call    srec_valid              ; the copy read back: valid too
+        jc      .no
+        clc
+        ret
+.no:    stc
+        ret
+
+; seed_hash - the SHA-256 of the upload's first sd_up_len bytes, read back
+; from the disk sector by sector (seed_read into sd_buf) from the place's
+; partition sector header + 1 on, into sd_found. FIPS 180-4 by the loader's
+; sha256_block on sha_state, streamed: every whole 64-byte block as it is
+; read, then the last bytes padded here (0x80, zeros, the length in bits).
+; CF set when a read was refused (never: the place lies inside the
+; partition). Clobbers RAX, RBX, RCX, RDX, RSI, RDI, R8-R11.
+seed_hash:
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        lea     rsi, [sha_init]
+        lea     rdi, [sha_state]
+        mov     ecx, 8
+        rep     movsd
+        mov     r12d, [sd_up_place]
+        shl     r12d, 11
+        inc     r12d                    ; the seed's sector 0
+        mov     r13d, [sd_up_len]       ; bytes still to hash, 1 to SEED_CAP
+.sector:
+        mov     ebx, r12d
+        lea     rdi, [sd_buf]
+        call    seed_read
+        jc      .refused
+        lea     r15, [sd_buf]
+        mov     r14d, 8                 ; this sector's whole blocks
+        cmp     r13d, 512
+        jae     .block
+        mov     r14d, r13d
+        shr     r14d, 6
+.block: test    r14d, r14d
+        jz      .sector_done
+        mov     rsi, r15
+        call    sha256_block            ; keeps RBX, RBP, RDX, R12-R15
+        add     r15, 64
+        sub     r13d, 64
+        dec     r14d
+        jmp     .block
+.sector_done:
+        test    r13d, r13d
+        jz      .tail
+        lea     rax, [sd_buf + 512]
+        cmp     r15, rax
+        jne     .tail                   ; the last bytes lie in this sector, at R15
+        inc     r12d
+        jmp     .sector
+.tail:                                  ; R13D bytes, 0 to 63, at R15
+        lea     rdi, [sd_tail]
+        xor     eax, eax
+        mov     ecx, 16
+        rep     stosq
+        lea     rdi, [sd_tail]
+        mov     rsi, r15
+        mov     ecx, r13d
+        rep     movsb
+        mov     byte [rdi], 0x80
+        mov     eax, [sd_up_len]
+        shl     rax, 3
+        bswap   rax
+        mov     edx, 64
+        cmp     r13d, 56
+        jb      .one
+        mov     edx, 128
+.one:   lea     rdi, [sd_tail]
+        mov     [rdi + rdx - 8], rax
+        lea     rsi, [sd_tail]
+        call    sha256_block
+        cmp     edx, 64
+        je      .digest
+        lea     rsi, [sd_tail + 64]
+        call    sha256_block
+.digest:
+        lea     rsi, [sha_state]
+        lea     rdi, [sd_found]
+        mov     ecx, 8
+.out:   lodsd
+        bswap   eax
+        stosd
+        dec     ecx
+        jnz     .out
+        clc
+        jmp     .ret
+.refused:
+        stc
+.ret:   pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        ret
+
+; hex_bytes - RSI = 2 x ECX lowercase digits (hand_exact checked them), RDI =
+; ECX bytes: each pair one byte, its first digit high. Clobbers RAX, RCX,
+; RDX, RSI, RDI.
+hex_bytes:
+        test    ecx, ecx
+        jz      .ret
+        lodsb
+        call    hex_digit
+        mov     dl, al
+        shl     dl, 4
+        lodsb
+        call    hex_digit
+        or      al, dl
+        stosb
+        dec     ecx
+        jmp     hex_bytes
+.ret:   ret
+
+; put_place - EAX = a place, 1 to 3: its letter at RDI, advanced.
+put_place:
+        add     al, 'a' - 1
+        stosb
+        ret
+
+; put_sha16 - RSI = a SHA-256: its first 8 bytes as 16 digits at RDI,
+; advanced. Clobbers RAX, RCX, RDX.
+put_sha16:
+        push    rbx
+        xor     ebx, ebx
+.b:     movzx   eax, byte [rsi + rbx]
+        mov     ecx, 2
+        call    put_hex
+        inc     ebx
+        cmp     ebx, 8
+        jb      .b
+        pop     rbx
+        ret
+
+; seed_own - RDI = the end of an own answer's text at ans_buf: sealed and
+; sent, the strip's word lit (6.6), then the linger.
+seed_own:
+        call    seal_send
+        call    word_until
+        jmp     hand_linger
+
+seed_not_now:
+        lea     rsi, [msg_seed_not_now]
+        jmp     hand_say
+seed_order:
+        lea     rsi, [msg_seed_order]
+        jmp     hand_say
+seed_disk:
+        lea     rsi, [msg_seed_disk]
+        jmp     hand_say
+
+; seed_begin - HANDS.md 5.4, "germos seed begin LLLLLLLL SHA", the record
+; usable and sd_new its newest copy. Its refusals: seed: not now (the newest
+; is try), seed: size (0, or past SEED_CAP, unsigned), seed: disk. The place:
+; the first of a, b, c that is neither the good place nor the place this seed
+; was started from. The upload is replaced: 512 zero bytes over the place's
+; header, then its place, length, sector count and SHA-256 kept, not ended.
+; "seed: begin P SSSS". Clobbers freely.
+seed_begin:
+        mov     rsi, [sd_new]
+        cmp     dword [rsi + 20], 1
+        je      seed_not_now            ; the newest's state is try
+        lea     rdi, [hl_buf + 18]      ; LLLLLLLL
+        mov     ebx, 8
+        call    hex_value
+        test    eax, eax
+        jz      .size
+        cmp     eax, SEED_CAP
+        ja      .size                   ; 80000001 and ffffffff too
+        mov     r12d, eax
+        mov     rsi, [sd_new]
+        mov     r8d, [rsi + 16]         ; the good place
+        mov     r9d, [hand_copy + 32]   ; the place this seed was started from
+        mov     r13d, 1
+.place: cmp     r13d, r8d
+        je      .next
+        cmp     r13d, r9d
+        jne     .have
+.next:  inc     r13d
+        cmp     r13d, 3
+        jbe     .place
+        jmp     seed_disk               ; never: two of the three are left out at most
+.have:  mov     dword [sd_up_valid], 0  ; the old upload is gone from here on
+        lea     rdi, [sd_buf]
+        xor     eax, eax
+        mov     ecx, 64
+        rep     stosq
+        mov     ebx, r13d
+        shl     ebx, 11                 ; its header: partition sector p * 2048
+        lea     rsi, [sd_buf]
+        call    seed_write
+        jc      seed_disk
+        mov     [sd_up_place], r13d
+        mov     [sd_up_len], r12d
+        lea     eax, [r12 + 511]
+        shr     eax, 9
+        mov     [sd_up_n], eax          ; 1 to 2,047
+        lea     rsi, [hl_buf + 27]      ; its SHA-256, 64 digits
+        lea     rdi, [sd_up_sha]
+        mov     ecx, 32
+        call    hex_bytes
+        mov     dword [sd_up_ended], 0
+        mov     dword [sd_up_valid], 1
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_seed_begin]
+        call    str_copy
+        mov     eax, r13d
+        call    put_place
+        mov     al, ' '
+        stosb
+        mov     eax, [sd_up_n]
+        mov     ecx, 4
+        call    put_hex
+        jmp     seed_own
+.size:  lea     rsi, [msg_seed_size]
+        jmp     hand_say
+
+; seed_put - "germos seed put IIII DATA": seed: order with no upload, an
+; ended one, or IIII not below its sector count (unsigned); seed: disk. The
+; 512 bytes written to the place's partition sector header + 1 + IIII, read
+; back. "seed: put IIII". Clobbers freely.
+seed_put:
+        cmp     dword [sd_up_valid], 0
+        je      seed_order
+        cmp     dword [sd_up_ended], 0
+        jne     seed_order
+        lea     rdi, [hl_buf + 16]      ; IIII
+        mov     ebx, 4
+        call    hex_value
+        cmp     eax, [sd_up_n]
+        jae     seed_order              ; 8000 and ffff too
+        mov     r12d, eax
+        lea     rsi, [hl_buf + 21]      ; DATA, 1,024 digits
+        lea     rdi, [sd_buf]
+        mov     ecx, 512
+        call    hex_bytes
+        mov     ebx, [sd_up_place]
+        shl     ebx, 11
+        lea     ebx, [rbx + r12 + 1]    ; header + 1 + IIII, at most p * 2048 + 2047
+        lea     rsi, [sd_buf]
+        call    seed_write
+        jc      seed_disk
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_seed_put]
+        call    str_copy
+        mov     eax, r12d
+        mov     ecx, 4
+        call    put_hex
+        jmp     seed_own
+
+; seed_end - "germos seed end": seed: order with no upload; seed: disk. An
+; ended upload gets its seed end's answer again, byte for byte, nothing of the
+; place read or written. Else the place's seed sectors read back from the
+; disk (seed_hash): the SHA-256 of the first length bytes equal to the
+; upload's, the header (7.3) written and read back, the upload ended, "seed:
+; end P SHA16"; not equal, "seed: wrong SHA16" with the sum found, the header
+; still zero, the upload open. Clobbers freely.
+seed_end:
+        cmp     dword [sd_up_valid], 0
+        je      seed_order
+        cmp     dword [sd_up_ended], 0
+        jne     .again
+        call    seed_hash
+        jc      seed_disk
+        lea     rsi, [sd_found]
+        lea     rdi, [sd_up_sha]
+        mov     ecx, 4
+        repe    cmpsq
+        jne     .wrong
+        lea     rdi, [sd_buf]           ; the header
+        xor     eax, eax
+        mov     ecx, 64
+        rep     stosq
+        lea     rdi, [sd_buf]
+        mov     rax, 'GERMPLAC'
+        mov     [rdi], rax
+        mov     dword [rdi + 8], 1
+        mov     eax, [sd_up_place]
+        mov     [rdi + 12], eax
+        mov     eax, [sd_up_len]
+        mov     [rdi + 16], eax
+        lea     rsi, [sd_up_sha]
+        add     rdi, 32
+        mov     ecx, 4
+        rep     movsq
+        lea     rsi, [sd_buf]
+        mov     eax, 0xFFFFFFFF
+        mov     ecx, 508
+        call    crc32_update
+        not     eax
+        mov     [sd_buf + 508], eax
+        mov     ebx, [sd_up_place]
+        shl     ebx, 11
+        lea     rsi, [sd_buf]
+        call    seed_write
+        jc      seed_disk
+        mov     dword [sd_up_ended], 1
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_seed_end]
+        call    str_copy
+        mov     eax, [sd_up_place]
+        call    put_place
+        mov     al, ' '
+        stosb
+        lea     rsi, [sd_up_sha]
+        call    put_sha16
+        lea     rsi, [ans_buf]          ; kept for a seed end sent again
+        mov     rcx, rdi
+        sub     rcx, rsi
+        mov     [sd_end_len], ecx
+        push    rdi
+        lea     rdi, [sd_end_ans]
+        rep     movsb
+        pop     rdi
+        jmp     seed_own
+.wrong: lea     rdi, [ans_buf]
+        lea     rsi, [hw_seed_wrong]
+        call    str_copy
+        lea     rsi, [sd_found]
+        call    put_sha16
+        jmp     seed_own
+.again: lea     rdi, [ans_buf]          ; the first answer again; a repeat lights nothing
+        lea     rsi, [sd_end_ans]
+        mov     ecx, [sd_end_len]
+        rep     movsb
+        call    seal_send
+        jmp     hand_linger
+
+; seed_try - "germos seed try", its refusals in 5.4's order: hand: line (the
+; owner's line, 6.1), seed: order (no ended upload), seed: not now (the
+; newest neither settled nor failed, or a restart pending), seed: not healthy
+; yet (a part loaded, its health mark not taken), seed: disk. The record: seq
+; + 1, state try, the good place unchanged, the upload's place, length and
+; SHA-256, to the copy that is not the newest, read back. "seed: try P
+; SSSSSSSS", then germos restart's road from its step 1 (restart_road). The
+; reset flushes the disk's cache first (order_do_reset). Clobbers freely.
+seed_try:
+        cmp     dword [line_len], 0
+        je      .line_ok
+        cmp     dword [line_hands], 0
+        je      .line
+.line_ok:
+        cmp     dword [sd_up_valid], 0
+        je      seed_order
+        cmp     dword [sd_up_ended], 0
+        je      seed_order
+        mov     rsi, [sd_new]
+        mov     eax, [rsi + 20]
+        test    eax, eax
+        jz      .state_ok               ; settled
+        cmp     eax, 3
+        jne     seed_not_now            ; try or trying
+.state_ok:
+        cmp     dword [restart_pending], 0
+        jne     seed_not_now
+        cmp     dword [part_loaded], 0
+        je      .healthy
+        cmp     dword [health_done], 0
+        je      .unhealthy
+.healthy:
+        mov     rsi, [sd_new]
+        mov     eax, [rsi + 12]
+        inc     eax                     ; ffffffff + 1 = 0: not valid, never written
+        mov     ebx, [rsi + 16]
+        mov     ecx, 1                  ; try
+        mov     edx, [sd_up_place]
+        mov     r8d, [sd_up_len]
+        lea     r9, [sd_up_sha]
+        call    seed_rec_write
+        jc      seed_disk
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_seed_try]
+        call    str_copy
+        mov     eax, [sd_up_place]
+        call    put_place
+        mov     al, ' '
+        stosb
+        mov     eax, [sd_rec + 12]
+        mov     ecx, 8
+        call    put_hex
+        call    seal_send
+        call    word_until
+        call    restart_road
+        jmp     hand_linger
+.line:  lea     rsi, [msg_h_line]
+        jmp     hand_say
+.unhealthy:
+        lea     rsi, [msg_seed_unhealthy]
+        jmp     hand_say
+
+; seed_keep - "germos seed keep SSSSSSSS": seed: not now unless the handoff
+; says try, the newest is trying, its try place is the place this seed was
+; started from and its seq is SSSSSSSS; seed: disk. The record: seq + 1,
+; settled, the good place the try's, the try's fields zero, to the copy that
+; is not the newest, read back; then the disk's cache flushed by disk_gate's
+; GATE_FLUSH (the old driver's 0xEA, never a part's), and only then "seed:
+; kept P SSSSSSSS". The five minutes end for this boot. Clobbers freely.
+seed_keep:
+        cmp     dword [hand_copy + 36], 1
+        jne     seed_not_now            ; the handoff does not say try
+        mov     rsi, [sd_new]
+        cmp     dword [rsi + 20], 2
+        jne     seed_not_now            ; not trying
+        mov     eax, [hand_copy + 32]
+        cmp     [rsi + 24], eax
+        jne     seed_not_now            ; another place's try
+        lea     rdi, [hl_buf + 17]      ; SSSSSSSS
+        mov     ebx, 8
+        call    hex_value
+        mov     rsi, [sd_new]
+        cmp     eax, [rsi + 12]
+        jne     seed_not_now            ; another seq
+        inc     eax                     ; ffffffff + 1 = 0: not valid, never written
+        mov     ebx, [rsi + 24]         ; the good place: the try's
+        xor     ecx, ecx                ; settled
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        call    seed_rec_write
+        jc      seed_disk
+        mov     eax, GATE_FLUSH         ; flushed before it is said (ruling 25)
+        xor     ebx, ebx
+        lea     rdi, [flush_buf]
+        call    disk_gate
+        mov     dword [sd_kept], 1
+        lea     rdi, [ans_buf]
+        lea     rsi, [hw_seed_kept]
+        call    str_copy
+        mov     eax, [sd_rec + 16]
+        call    put_place
+        mov     al, ' '
+        stosb
+        mov     eax, [sd_rec + 12]
+        mov     ecx, 8
+        call    put_hex
+        jmp     seed_own
+
+; five_check - HANDS.md 5.4, the five minutes, at the top of every main-loop
+; and part-loop turn. Only on a boot whose handoff says try (sd_watch) and
+; whose seed has not been kept: once SEED_KEEP_MS have passed since the ready
+; line, at the first turn with no sitting, no restart pending, the prompt line
+; not the owner's, no human byte in the last 5,000 ms and no look going out,
+; "seed: not kept" sealed, then germos restart's road from its step 1 without
+; its refusals (restart_road). On a boot without orders order_poll does not
+; run, so the reset's time is watched here then. Clobbers freely.
+five_check:
+        cmp     dword [sd_watch], 0
+        je      .ret
+        cmp     dword [sd_kept], 0
+        jne     .ret
+        cmp     dword [sd_five], 0
+        jne     .fired
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        sub     rax, [sd_ready_tsc]
+        mov     rcx, [tsc_per_ms]
+        imul    rcx, rcx, SEED_KEEP_MS
+        cmp     rax, rcx
+        jb      .ret
+        cmp     dword [trial_active], 0
+        jne     .ret
+        cmp     dword [restart_pending], 0
+        jne     .ret
+        cmp     dword [look_next], 0
+        jne     .ret
+        cmp     dword [line_len], 0
+        je      .line_ok
+        cmp     dword [line_hands], 0
+        je      .ret                    ; the owner's line
+.line_ok:
+        call    human_recent
+        test    eax, eax
+        jnz     .ret
+        mov     dword [sd_five], 1
+        lea     rdi, [ans_buf]
+        lea     rsi, [msg_seed_not_kept]
+        call    str_copy
+        call    seal_send
+        jmp     restart_road
+.fired:
+        cmp     dword [orders_on], 0
+        jne     .ret                    ; order_poll makes the reset
+        cmp     dword [restart_pending], 0
+        je      .ret
+        rdtsc
+        shl     rdx, 32
+        or      rax, rdx
+        cmp     rax, [restart_at]
+        jae     order_do_reset
+.ret:   ret
+
+msg_seed_not_now:       db 'seed: not now', 0
+msg_seed_order:         db 'seed: order', 0
+msg_seed_disk:          db 'seed: disk', 0
+msg_seed_size:          db 'seed: size', 0
+msg_seed_unhealthy:     db 'seed: not healthy yet', 0
+msg_seed_not_kept:      db 'seed: not kept', 0
+hw_seed_begin:          db 'seed: begin ', 0
+hw_seed_put:            db 'seed: put ', 0
+hw_seed_end:            db 'seed: end ', 0
+hw_seed_wrong:          db 'seed: wrong ', 0
+hw_seed_try:            db 'seed: try ', 0
+hw_seed_kept:           db 'seed: kept ', 0
+hw_seq:                 db ' seq ', 0
+hw_good:                db ' good ', 0
+hw_state:               db ' state ', 0
+hw_st_settled:          db 'settled', 0
+hw_st_try:              db 'try', 0
+hw_st_trying:           db 'trying', 0
+hw_st_failed:           db 'failed', 0
 
 hpx_keys:               db 'germos keys ', 0
 hpx_look:               db 'germos look ', 0
@@ -14906,6 +15796,35 @@ hand_copy:      resb    64              ; the handoff, as read
 hl_buf:         resb    HND_BUF
 ans_buf:        resb    ANS_BUF
 look_copy:      resb    LOOK_CELLS
+
+; Ring 9b item 7: the seed's side. The five 512-byte buffers are the only ones
+; the new code gives disk_gate but flush_buf: 16-aligned, so even.
+        alignb  16
+sd_buf:         resb    512             ; sector 0, a put's bytes, a header, the hash's sectors
+sd_back:        resb    512             ; seed_write's read-back: always another buffer than the one written
+sd_copy0:       resb    512             ; the record's copies, read at this order
+sd_copy1:       resb    512
+sd_rec:         resb    512             ; the record being written
+sd_tail:        resb    128             ; the hash's last one or two blocks
+sd_up_sha:      resb    32              ; the upload's SHA-256, from seed begin
+sd_found:       resb    32              ; the SHA-256 seed end found on the disk
+sd_end_ans:     resb    64              ; seed end's answer, for the same end again
+        alignb  8
+sd_new:         resq    1               ; the newest copy's buffer, sd_copy0 or sd_copy1
+sd_ready_tsc:   resq    1               ; the ready line's TSC: the five minutes count from it
+sd_ok:          resd    1               ; seed_record found the record usable at this order
+sd_first:       resd    1               ; the partition's first LBA and length, from the handoff,
+sd_len:         resd    1               ; both 0 unless seed_record is reading or found it usable
+sd_new_idx:     resd    1               ; the newest copy's number, 0 or 1
+sd_up_valid:    resd    1               ; this boot's one upload (5.4): there is one
+sd_up_ended:    resd    1               ; its seed end answered seed: end
+sd_up_place:    resd    1               ; 1 to 3
+sd_up_len:      resd    1               ; 1 to SEED_CAP
+sd_up_n:        resd    1               ; its sectors, 1 to 2,047
+sd_end_len:     resd    1
+sd_watch:       resd    1               ; the handoff says try: five_check watches the clock
+sd_kept:        resd    1               ; seed: kept answered this boot
+sd_five:        resd    1               ; seed: not kept said this boot
 
 ; The obs page (GLASS.md, "The obs page"): one page, page-aligned, its
 ; address on line fourteen.
