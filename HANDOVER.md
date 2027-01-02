@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 6 is DONE: the chooser and the image.** `stage9/chooser.asm` (20,480 bytes; each 8.2 rule one routine; `disk_write` the only
+WriteBlocks, its bound checked before every call: not held, sector 1,024, 1,032 or the try place's header, inside the partition). `-D SHOW_FLUSH`, `-D PLANT_NOTE`, `-D PLANT_FAULTS`
+only add lines (3, 1, 7 places in `nasm -E`; diffs in `stage9/out/item6/`). A reading for the reviewer: a file whose handoff cannot be installed starts with none (8.7's
+`place none`), not `start none`. `stage9/mkesp9b.py`: 7.4's image, seed 4 as SEED.EFI until item 8, the same twice. Gates before the commit: `checkseed.py all --only @chooser`
+PARTIAL, 685 checks, 1 red, `kill-f1/facts` (item 7's facts); `checkboot.py` as it is PASS (72); on the new image (`stage9/out/item6/checkboot9b.py`) 71 of 72, the red one
+"seed 4 at both paths", true of 9a's image alone. `test-9b.sh` on this commit: in the builder's report. **Next:** the reviewer at the chooser's disassembly; item 7.
+
 **Last updated:** 2 January 2027, builder: **Ring 9b item 5c is DONE: the seed gate after its review, rulings 80 to 97.** HANDS.md 8.6 (97), 10's words
 `place=p:bad`, `flush=fails` and ruling 87's nine rows (35 chooser rows); hands.py PASS, its 10 mutants FAIL. checkseed.py: offline 297 checks, each ruling's wrong
 chooser or seed failing; twin 117 boots, 577 cases (the second update, live parts, returns, range, 7.1's fields, read-backs, guest clock, handoff by pmemsave...).
