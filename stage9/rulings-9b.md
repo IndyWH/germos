@@ -145,3 +145,9 @@ The gate must pass a right seed and fail a wrong one. All 17 points are adopted.
 
 72. Item 4 is taken in: read whole by the orchestrator, ring 8's gate PASS (tests 1 2 3), the gate red only for the record's five cases.
     **`word_light` goes out again:** it holds every answer for two frames, up to 50 ms, only because the gate looked too soon. With ruling 67 the gate waits, and the word is set after the answer's last line, as item 3 had it.
+
+# After item 4b (67d1894), 2 January 2027
+
+73. Item 4b is taken in: read by the orchestrator, ring 8's gate PASS (tests 1 2 3), the gate red only for the record's five cases, twice the same. The linger's 500 ms counted from its start stands.
+    The wait of a question or a grow behind an Enter of the hands is the owner's own wait since ring 8, with the watchdog fed; it stays.
+74. The freeze is applied after item 5's run, with the reviewer's word on the proposal; until then ruling 44 holds.
