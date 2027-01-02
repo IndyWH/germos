@@ -745,8 +745,11 @@ chooser | r0=1:file:settled r1=2:file:try:a place=a flush=fails | chooser: start
 
 ## 11. Open points, for the reviewer
 
-1. Only the HP shows whether its firmware loads a seed from a buffer with a file path node that names no file (8.6), and
-   whether it starts the chooser at both paths.
+1. Only the HP shows whether its firmware loads a seed from a buffer at all (8.6), and whether it starts the chooser at
+   both paths. Every LoadImage names `\EFI\GermOS\SEED.EFI`, a file that is there (ruling 112); what that leaves open is
+   a firmware that loads the file by its path instead of the buffer: a place would then run the file's seed while the
+   handoff names the place. A start from a place that holds another seed than the file shows it: `facts:` names the seed
+   that runs (`seed 6`, not the file's `seed 5`), while its sha is the handoff's either way.
 2. Whether 100 ms of linger and 20 ms between bytes suffice through Kiln's helper on the real 16550: the twin cannot lose a byte.
 3. Typed keys echoed as `hand: keys …` with the right check sum would be taken for the answer (2.4); only the hands type
    there and the real answer follows. The reviewer may want answers to begin with a byte no echo makes.

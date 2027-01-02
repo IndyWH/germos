@@ -64,7 +64,9 @@ back: their text on the prompt line from 290 s to 320 s, a mouse move every seco
 from 290 s to 320 s. `five-tryno` (a start with try no) and `five-kept` (a try kept at once) live past 320 s with
 no `seed: not kept` and no restart (ruling 91). Those times are the guest's seconds too, waited for by its clock for
 at most 600 s of the host's after the ready line (ruling 102): a hold that did not cover the guest's 300 s, or a quiet
-boot or `never kept` that did not reach its time, is red as "the run was too slow to judge", never as the seed's fault.
+boot or `never kept` that did not reach its time, is red as "the run was too slow to judge, or the seed hangs" (a hung
+seed's clock stops too), never as a wrong answer. The quiet boots are waited for to the guest's 321 s, one second past
+the 320 s they are judged by; a wait for the guest's clock ends when QEMU has died, with one error of its own.
 `keep-live` (ruling 106) is the same disk started by the stand-in and kept, with both live parts, as every keep on the
 HP will be.
 
@@ -72,7 +74,10 @@ HP will be.
 
 The chooser is assembled from `stage9/chooser.asm` with `nasm -f bin -i stage9/` (so it may include files from
 `stage9/`). Besides the release build, the gate makes three test builds; the visit's chooser is the release
-build, which carries none of them (the gate checks that it has neither the flush line nor the fault table).
+build, which carries none of them (the gate checks that it has neither the flush line nor the fault table). No
+build carries a UTF-16 `PLACE-` (ruling 112). After `start none` the gate does not hold the firmware to its spelling
+(ruling 120): a line that begins `BdsDxe:`, or a boot option started, is enough; the chooser's and the seed's own lines
+stay exact.
 **The release build is the test build** (ruling 90): the gate also preprocesses each build (`nasm -E`, the same
 defines) and compares the texts, `%line` directives left out and the number taken out of nasm's own labels (`..@N.`,
 which count the macro calls before them and so move when a test build adds one: ruling 103): SHOW_FLUSH and

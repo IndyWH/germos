@@ -3,6 +3,11 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 6d is DONE: the last seven touches before the freeze.** HANDS.md 11.1: what ruling 112 leaves open (a firmware that loads the file by
+its path, not the buffer). checkseed.py: no UTF-16 `PLACE-` in any chooser build; the quiet boots wait to 321 s, judged at 320; a wait for the guest's clock ends when QEMU dies, one error;
+"too slow to judge, or the seed hangs"; ruling 103's two equal lines; ruling 120 (`range/start`'s doubled letter passes, silence fails). test-seeds.md says so. Offline 336 checks, 0 red.
+`test-9b.sh` whole on this commit and both proposals: `stage9/out/item6d/`, `stage9/out/freeze-9b-*.md`. Doubled letter: no cause found in the chooser's COM1. **Next:** the reviewer; the freeze; item 7.
+
 **Last updated:** 2 January 2027, builder: **Ring 9b item 6c is DONE: the chooser after its review, rulings 112 to 115.** chooser.asm: every LoadImage names SEED.EFI, the PLACE node gone
 (112); `say_line` waits for line status 0x40, `pci_read` under `pushfq`/`cli`/`popfq`, rule 6 reads each copy twice, `tco_halt` read back and written once more (114); 113 was done by 6b.
 mkesp9b.py refuses to write over anything but a 64 MiB file of its own (115). HANDS.md 8.6 (112). checkseed.py: rulings 112 (builds' file nodes) and 115 (mkesp9b.py), red first on 6b's

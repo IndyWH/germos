@@ -47,6 +47,11 @@ After the chooser's review (item 6c, rulings 112 and 115): each of the chooser's
 path node, \\EFI\\GermOS\\SEED.EFI, and no place's path; stage9/mkesp9b.py refuses to write over a short file, a
 directory or a link, and writes over a file of the image's size.
 
+Item 6d, the last touches before the freeze: no build of the chooser carries a UTF-16 "PLACE-"; the quiet boots
+wait to 1 s past the 320 s they are judged by; a wait for the guest's clock ends when QEMU has died, with one error;
+"too slow to judge" says the seed may hang; after 'start none' the firmware need only say something of its own, a
+line that begins BdsDxe: or a boot option started (ruling 120), its spelling not held.
+
 Every case prints one line: "case <boot>/<name>: ok" or "case <boot>/<name>: FAIL [item N] - waited for
 <what>; came <what>[; <more>]", N being the item whose work turns it (6, the chooser; 7, the seed's side;
 6+7, both). The last line is "checkseed: PASS (<n> checks)" or "checkseed: FAIL (<k> of <n>)"; a run of
@@ -121,7 +126,7 @@ FIRMWARE_S = 60.0                            # ruling 95: a reset (the expiry, o
 RESET_FAULT = (0.0, FIRMWARE_S)              # a triple fault resets at once: the try's line to the next one
 KEEP_S = 300.0                               # 5.4: the five minutes after the ready line
 HOST_LIMIT_S = 600.0                         # ruling 102: the five minutes waited for in the guest's seconds, at most
-TOO_SLOW = "the run was too slow to judge"   # this long of the host's after the ready line; a run past it is red so
+TOO_SLOW = "the run was too slow to judge, or the seed hangs"   # this long of the host's after the ready line; a run past it is red so
 BUSY_S = 5.0                                 # HANDS.md 4: the owner's 5,000 ms
 FIVE_EARLY, FIVE_LATE = 1.5, 4.0             # the gate's slack: the guest's clock, and the first turn after
 QUIET_S = ch.QUIET_S                         # ruling 47: 6.0 s after the owner's last byte
@@ -138,9 +143,8 @@ TRACE_EVENTS = ("ide_dma_cb", "ide_sector_read", "ide_sector_write", "execute_nc
 FLUSH_CMDS = (0xEA,)                         # ruling 96: the old driver's FLUSH CACHE EXT, as HANDS.md 5.4 names it
 LINE_RX = re.compile(rb"chooser: start (file|a|b|c|none) try (yes|no) seq (-|[0-9a-f]{8}) why ([a-z]+)\r\n")
 FLUSH_LINE_RX = re.compile(rb"chooser: flush ([0-9a-f]{16})\r\n")
-FAILED_START_RX = re.compile(rb"BdsDxe: fail")       # its words may come garbled after a loader set COM1 up
-FAILED_BOOT_RX = re.compile(rb"BdsDxe: failed to start (Boot[0-9A-F]{4})")
-GOES_ON_RX = re.compile(rb">>Start PXE|BdsDxe: (?:loading|starting|failed to load|failed to start) (Boot[0-9A-F]{4})|Shell> ")
+# ruling 120: after 'start none', the firmware's own words, its spelling not held (a letter may come doubled)
+FIRMWARE_OWN_RX = re.compile(rb"(?m)^(?:\x1b\[[0-9;=?]*[A-Za-z])*BdsDxe:|>>Start (?:PXE|HTTP)|Shell> ")
 GOES_ON_S = 60.0                             # ruling 88: after 'start none', the firmware's next boot option within this
 OBS_NOW, OBS_TSC_PER_MS, OBS_TSC_BOOT = 0x130, 0x08, 0x10   # GLASS.md: the obs page's clock, the seed's own (ruling 95)
 OBS_DISK = {"disk_flush_old": 0x368, "disk_flush_part": 0x370, "disk_outside": 0x378, "part_nested": 0x380}   # PARTS.md 8d
@@ -817,15 +821,13 @@ def judge_reset_trace(events, tmr_want, t_next):
 
 
 def judge_goes_on(serial_after):
-    """Ruling 88, 8.2 'the file': after 'start none' the chooser returns EFI_LOAD_ERROR and the firmware goes
-    on: its failed start of the chooser's boot option, then another boot option or PXE; and no seed starts."""
-    f = FAILED_BOOT_RX.search(serial_after)
-    if not f:
-        return ["the firmware never said it failed to start the chooser's boot option"]
+    """Rulings 88 and 120, 8.2 'the file': after 'start none' the chooser returns EFI_LOAD_ERROR and the firmware
+    goes on. The gate does not hold the firmware to its spelling: it is enough that the firmware says something of
+    its own, a line that begins 'BdsDxe:' or a boot option started (PXE, HTTP, the shell); and no seed starts."""
     p = []
-    rest = serial_after[f.end():]
-    if not any(m.group(1) is None or m.group(1) != f.group(1) for m in GOES_ON_RX.finditer(rest)):
-        p.append("the firmware did not go on to another boot option after %s" % f.group(1).decode())
+    if not FIRMWARE_OWN_RX.search(serial_after):
+        p.append("the firmware said nothing of its own after 'start none': no line that begins BdsDxe:, no boot "
+                 "option started")
     if b"S7: alive" in serial_after or READY in serial_after:
         p.append("a seed started after 'start none'")
     return p
@@ -1058,6 +1060,9 @@ def pe_facts(data):
             "reloc_size": reloc[1]}
 
 
+PLACE_UTF16 = "PLACE-".encode("utf-16-le")   # ruling 112: the PLACE-A to -C names are gone from every build
+
+
 def judge_chooser_builds(builds):
     """8.1, 8.3 and test-seeds.md: the chooser's release build and its three test builds."""
     p = []
@@ -1081,6 +1086,9 @@ def judge_chooser_builds(builds):
         p.append("-D PLANT_FAULTS carries its marker %d times, not once" % builds.get("faults", b"").count(FAULTS_MARK))
     if not builds.get("note") or builds["note"] == rel:
         p.append("-D PLANT_NOTE builds nothing different from the release")
+    for name in ("release", "flush", "note", "faults"):        # ruling 112: no place has a name of its own
+        if PLACE_UTF16 in builds.get(name, b""):
+            p.append("the %s build carries a UTF-16 'PLACE-'" % name)
     pp = builds.get("pp", {})                 # ruling 90: the release build is the test build
     if not all(k in pp for k in ("release", "flush", "note", "faults")):
         p.append("the builds' preprocessed sources (nasm -E) are missing")
@@ -1644,9 +1652,7 @@ def wait_start(b, tw, k, want_line=None, limit=BOOT_S, n_ready=None):
     if none:
         end = time.time() + GOES_ON_S
         while time.time() < end and tw.proc.poll() is None:
-            after = tw.since(m.end())
-            f = FAILED_BOOT_RX.search(after)
-            if f and judge_goes_on(after) == []:
+            if judge_goes_on(tw.since(m.end())) == []:
                 break
             with tw.cv:
                 tw.cv.wait(0.5)
@@ -1773,7 +1779,7 @@ def chooser_runner(b, plant, faults, refuse, kw, file_bytes, notes=GENERIC, entr
     def c_start():
         if m["what"] == "none":
             p = judge_goes_on(tw.since(line.end()))
-            got = GOES_ON_RX.findall(tw.since(line.end()))
+            got = FIRMWARE_OWN_RX.findall(tw.since(line.end()))
             return "the chooser returns EFI_LOAD_ERROR and the firmware goes on, no seed (%.0f s)" % GOES_ON_S, \
                 ("the firmware went on" if not p else "%d lines of the firmware after it" % len(got)), p
         if i_ready is None:
@@ -2133,8 +2139,22 @@ class GuestClock:
         self.tw, self.samples, self.errors = tw, [], []
         self.now, self.sleep = time.time, time.sleep      # the offline check puts a slow clock of its own here
         self.limited = False                              # ruling 102: a wait ended by the host's 600 s
+        self.died = None                                  # item 6d: QEMU's end, said once; nothing is sampled after
+
+    def gone(self):
+        """Item 6d: True once QEMU has died; the first time, its one error is kept in died and errors."""
+        if self.died:
+            return True
+        proc = getattr(self.tw, "proc", None)
+        if proc is None or proc.poll() is None:
+            return False
+        self.died = "QEMU died (exit %s) while the guest's clock was waited for" % proc.poll()
+        self.errors.append(self.died)
+        return True
 
     def sample(self):
+        if self.gone():
+            return
         try:
             self.samples.append(self.tw.guest_ms())
         except Exception as exc:   # noqa: BLE001
@@ -2163,9 +2183,12 @@ class GuestClock:
         """Ruling 102: wait until g of the guest's seconds have passed since the ready line (host time t_ready),
         but never past HOST_LIMIT_S of the host's after it. waiter(s), when given, waits up to s host seconds and
         may end the wait by giving something back (a line that came), which is returned; else None. A sample
-        every 30 s at most, then every half second near g. A wait that the host's limit ended sets limited."""
+        every 30 s at most, then every half second near g. A wait that the host's limit ended sets limited; one
+        that QEMU's end ended sets died, once, and returns at once (item 6d: no spinning on a dead waiter)."""
         end = t_ready + HOST_LIMIT_S
         while True:
+            if self.gone():
+                return None
             now = self.now()
             left = g - self.guest_since(t_ready, now)
             if left <= 0:
@@ -2199,9 +2222,14 @@ class GuestClock:
 class _SlowGuest:
     """Ruling 102's offline clock: the host's time made up (sleep moves it on), the guest's running at rate of it."""
 
-    def __init__(self, rate, t0=1000.0):
+    def __init__(self, rate, t0=1000.0, die_at=None):
         self.t = self.t0 = t0
         self.rate = rate
+        self.die_at = die_at                  # item 6d: the host's time QEMU dies at, or None
+        self.proc = self
+
+    def poll(self):
+        return 9 if self.die_at is not None and self.t >= self.die_at else None
 
     def now(self):
         return self.t
@@ -2210,12 +2238,14 @@ class _SlowGuest:
         self.t += s
 
     def guest_ms(self):
+        if self.poll() is not None:
+            raise RuntimeError("the monitor is closed")
         return self.t, (self.t - self.t0) * self.rate * 1000.0
 
 
-def slow_clock(rate):
+def slow_clock(rate, die_at=None):
     """A GuestClock on _SlowGuest(rate), sampled at its ready line (host time t0)."""
-    fk = _SlowGuest(rate)
+    fk = _SlowGuest(rate, die_at=die_at)
     clock = GuestClock(fk)
     clock.now, clock.sleep = fk.now, fk.sleep
     clock.sample()
@@ -2566,7 +2596,8 @@ def never_kept_boot(b):
         if t_ready is None:
             return "the ready line", "none", ["no ready line"]
         t = tw.time_at(nk.end() - 1) if nk else None
-        p = (judge_reached(reached, KEEP_S + FIVE_LATE, "the five minutes need") if not nk else []) or \
+        p = [clock.died] if clock.died else \
+            (judge_reached(reached, KEEP_S + FIVE_LATE, "the five minutes need") if not nk else []) or \
             clock.judged(t_ready, t)
         if nk and ch.answer_in(nk.group(0).rstrip(b"\r\n")) != b"seed: not kept":
             p.append("'seed: not kept' not sealed")
@@ -3043,7 +3074,7 @@ def five_boot(kind):
         else:
             early = early or until(293)
             t, first = 293, None
-            while not early and t <= 318:
+            while not early and t <= 318 and not clock.died:
                 tw.mouse(3, 0)
                 first = time.time() - t_ready if first is None else first
                 t += 1
@@ -3057,7 +3088,8 @@ def five_boot(kind):
         def c_five():
             t = tw.time_at(nk.end() - 1) if nk else None
             hg = [(clock.guest_since(t_ready, t_ready + a), clock.guest_since(t_ready, t_ready + b_)) for a, b_ in cover]
-            p = judge_hold(hg, clock.guest_since(t_ready, t) if t is not None else None) or \
+            p = [clock.died] if clock.died else \
+                judge_hold(hg, clock.guest_since(t_ready, t) if t is not None else None) or \
                 clock.judged(t_ready, t, holds, last)
             if nk and clock.known():
                 came = "%.1f s of the guest's after the ready line" % (clock.to_guest(t) - clock.to_guest(t_ready))
@@ -3081,6 +3113,7 @@ def five_boot(kind):
 
 
 QUIET_UNTIL = 320.0                          # ruling 91: the boots that must not restart live this long
+QUIET_WAIT = QUIET_UNTIL + 1.0               # item 6d: waited for to 1 s past the time they are judged by
 
 
 def quiet_boot(kind):
@@ -3110,13 +3143,15 @@ def quiet_boot(kind):
                 b.expect(RECORD_AT[1], rec_pack(4, 1, 0))
                 return want.decode() + " at once", came_of(ex), p
             b.case("keep", c_keep)
-        clock.wait_guest(t_ready, QUIET_UNTIL)          # ruling 102: the guest's 320 s, at most 600 s of the host's
+        clock.wait_guest(t_ready, QUIET_WAIT)           # ruling 102: the guest's 321 s, at most 600 s of the host's
         clock.sample()
         reached = clock.guest_since(t_ready)
 
         def c_quiet():
             p = judge_quiet_past(tw.since(pos_ready), t_ready, QUIET_UNTIL, tw.time_at)
-            if not clock.known():
+            if clock.died:
+                p.append(clock.died)
+            elif not clock.known():
                 p.append("the guest's clock could not be read from the obs page")
             elif not p:
                 p = judge_reached(reached, QUIET_UNTIL, "a quiet boot must live")
@@ -3966,8 +4001,18 @@ def offline_rulings(g, f, work):
     on = (b"BdsDxe: failed to start Boot0002 \"UEFI QEMU HARDDISK QM00001 \" from PciRoot(0x0): Load Error\r\n\r\n"
           b">>Start PXE over IPv4.\r\n")
     g("ruling 88: after 'start none' the firmware goes on to PXE", judge_goes_on(on))
-    f("ruling 88: after 'start none' the firmware never goes on (a chooser that hangs)", judge_goes_on(on.split(b"\r\n\r\n")[0]))
     f("ruling 88: a seed after 'start none'", judge_goes_on(on + b"S7: alive\r\n"))
+    # 120: the firmware not held to its spelling. Item 6c's red range/start, rebuilt from its report (its serial text
+    # was not kept): the failed start's line came with a letter doubled, the firmware's other lines after it
+    tail = b" Boot0002 \"UEFI QEMU HARDDISK QM00001 \" from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0): Load Error\r\n"
+    g("ruling 120: item 6c's range/start, 'BdsDxe: failed to sttart' (a letter doubled), then PXE",
+      judge_goes_on(b"BdsDxe: failed to sttart" + tail + b"\r\n>>Start PXE over IPv4.\r\n"))
+    g("ruling 120: the doubled letter in 'BdsDxe' itself, then PXE (a boot option started)",
+      judge_goes_on(b"BddsDxe: failed to start" + tail + b"\r\n>>Start PXE over IPv4.\r\n"))
+    g("ruling 120: the failed start's line alone, the firmware's own", judge_goes_on(b"BdsDxe: failed to start" + tail))
+    f("ruling 120: silence after 'start none' (a chooser that hangs)", judge_goes_on(b""))
+    f("ruling 120: after 'start none' only the chooser's own words again",
+      judge_goes_on(b"chooser: start none try no seq - why own\r\n"))
     sha_r = hashlib.sha256(b"R").digest()
     m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(2, 0, 1, 1, 1, sha_r), **place_sectors(1, b"R")},
                       {}, set(), returns={1})
@@ -4020,7 +4065,9 @@ def offline_rulings(g, f, work):
     f("ruling 103: a test build that moves a release line", judge_preprocessed(
         mrel, madd.replace(" mov eax, 1\n", "").replace(" ret\n", " ret\n mov eax, 1\n"), "adds"))
     f("ruling 103: a test build that drops one of two equal release lines", judge_preprocessed(
-        rel + " ret\n", rel + " call flushline\n", "adds"))
+        rel + "ret\n", rel + "call flushline\n", "adds"))
+    two = pp_lines(rel + "ret\n")
+    g("ruling 103: ... whose two release lines are equal", [] if two[-1] == two[-2] else ["%r and %r" % (two[-2], two[-1])])
     g("ruling 103: PLANT_NOTE's one place, after a macro call added before it", judge_preprocessed(
         mrel, madd.replace("mov eax, 1", "mov eax, 131072").replace("..@0.s: db 'extra'\n times 8 - ($ - ..@0.s) db 0\n"
                                                                      "%line 3+1 chooser.asm\n", ""), "one"))
@@ -4076,15 +4123,39 @@ def offline_rulings(g, f, work):
     # 102: the five minutes waited for in the guest's seconds, at most 600 s of the host's
     slow = lambda p: [] if p and all(x.startswith(TOO_SLOW) for x in p) else ["not in its own words: %r" % p]
     fk, clock = slow_clock(0.6)                     # a guest clock at 0.6 of the host's
-    clock.wait_guest(fk.t0, QUIET_UNTIL)
-    g("ruling 102: a guest at 0.6: the quiet boot waits %.0f s of the host's for its 320 s, and is judged" % (fk.t - fk.t0),
-      judge_reached(clock.guest_since(fk.t0), QUIET_UNTIL, "a quiet boot must live") +
+    clock.wait_guest(fk.t0, QUIET_WAIT)
+    g("ruling 102: a guest at 0.6: the quiet boot waits %.0f s of the host's for its 321 s, and is judged at 320" %
+      (fk.t - fk.t0), judge_reached(clock.guest_since(fk.t0), QUIET_UNTIL, "a quiet boot must live") +
       ([] if fk.t - fk.t0 < HOST_LIMIT_S and not clock.limited else ["the wait hit the host's limit"]))
+    g("item 6d: the quiet boots wait to 1 s past the 320 s they are judged by",
+      [] if QUIET_WAIT == QUIET_UNTIL + 1.0 and clock.guest_since(fk.t0) >= QUIET_UNTIL + 1.0 else
+      ["waited to %.2f s of the guest's" % clock.guest_since(fk.t0)])
+    fk, clock = slow_clock(1.0, die_at=1100.0)      # item 6d: QEMU dies 100 s after the ready line
+    calls = [0]
+
+    def dead_waiter(s):                             # as tw.wait_line_n: at once, once QEMU has died
+        calls[0] += 1
+        if calls[0] > 5000:
+            raise RuntimeError("the wait spun %d times" % calls[0])
+        if fk.poll() is None:
+            fk.t = min(fk.t + s, fk.die_at)
+        return None
+    try:
+        got, p = clock.wait_guest(fk.t0, QUIET_WAIT, dead_waiter), []
+    except RuntimeError as exc:
+        got, p = None, [str(exc)]
+    p += [] if got is None and clock.died and len(clock.errors) == 1 else ["%d errors: %s" % (len(clock.errors),
+                                                                             "; ".join(clock.errors[:2])[:120])]
+    p += [] if fk.t - fk.t0 <= 100.0 and calls[0] < 20 else ["ended %.0f s after the ready line, %d waits" % (
+        fk.t - fk.t0, calls[0])]
+    clock.sample()
+    p += [] if len(clock.errors) == 1 else ["a sample after QEMU's end added an error"]
+    g("item 6d: the wait for the guest's clock ends when QEMU has died, one error, no spinning", p)
     f("ruling 102: the old wait, 320 s of the host's, on that guest (192 s of its own)",
       judge_reached(0.6 * QUIET_UNTIL, QUIET_UNTIL, "a quiet boot must live"))
     g("ruling 102: ... and it says so in words of its own", slow(judge_reached(0.6 * QUIET_UNTIL, QUIET_UNTIL, "x")))
     fk, clock = slow_clock(0.5)
-    clock.wait_guest(fk.t0, QUIET_UNTIL)
+    clock.wait_guest(fk.t0, QUIET_WAIT)
     r = judge_reached(clock.guest_since(fk.t0), QUIET_UNTIL, "a quiet boot must live")
     f("ruling 102: a guest at 0.5: 600 s of the host's bring 300 of the guest's, not 320", r)
     g("ruling 102: ... the run was too slow to judge, the wait ended by the host's 600 s",
@@ -4319,6 +4390,15 @@ def offline():
     seed_node = b"\x04\x04" + struct.pack("<H", 4 + 2 * 21) + SEED_NODE_NAME.encode("utf-16-le") + b"\0\0"
     f("ruling 112: a chooser that names a place's own path", judge_one_file_node(b"\0" * 64 + seed_node + place_node))
     f("ruling 112: a chooser that names no file", judge_one_file_node(b"\0" * 64))
+    for name in ("release", "flush", "note", "faults"):     # item 6d: a bare UTF-16 PLACE- in any build, no \EFI\ before it
+        if name not in builds:
+            g("item 6d: a %s build with a bare UTF-16 'PLACE-B.EFI'" % name, ["not built"], "6")
+            continue
+        bad = dict(builds)
+        bad[name] = builds[name] + "PLACE-B.EFI".encode("utf-16-le") + b"\0\0"
+        f("item 6d: a %s build with a bare UTF-16 'PLACE-B.EFI' (no file path node, so ruling 112's node check passes "
+          "it)" % name, [x for x in judge_chooser_builds(bad) if "PLACE-" in x] if not judge_one_file_node(bad[name])
+          else [])
     g("ruling 115: mkesp9b.py refuses a short file, a directory and a link, and writes over a file of the image's "
       "size", judge_mkesp_refuses(work), "6")
     g("Ctrl-C inside a print ends the run", ctrl_c_in_print())
