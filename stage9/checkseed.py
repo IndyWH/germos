@@ -25,9 +25,18 @@ stream. After every case the whole disk file is compared, sector by sector, with
 the writes the case may make; only the notes store may gain notes after its last one (ring 8's journal).
 
 The chooser is built from stage9/chooser.asm with nasm -f bin and, for test builds, -D SHOW_FLUSH, -D
-PLANT_NOTE or -D PLANT_FAULTS (test-seeds.md, "The chooser's test builds"). Until item 6 every boot that needs
-it is red, each case saying so; the boots of the seed's side alone start the seed through the handoff
-stand-in stage9/fixtures/standin9b.bin, as the hands gate does.
+PLANT_NOTE or -D PLANT_FAULTS (test-seeds.md, "The chooser's test builds"), and each build's preprocessed
+source is held against the release's (ruling 90). Until item 6 every boot that needs it is red, each case
+saying so; the boots of the seed's side alone start the seed through the handoff stand-in
+stage9/fixtures/standin9b.bin, as the hands gate does.
+
+After the gate's review (item 5c, rulings 80 to 97): every start's line (a StartImage that returns), the handoff
+read from the guest's memory by pmemsave, the firmware going on after 'start none', the watchdog's reset read
+from the trace, no write in the notes store while the chooser runs and nothing past the last note after it,
+every sector the seed writes read back before its answer and every seed sector at seed end, the old driver's
+flush (0xEA) before a keep's answer and before a try's reset, the five minutes by the guest's own clock (the obs
+page's TSC), a line answered hand: ? sent again as the hands do and counted, the second update with the HP's
+two live parts, and the high bits of a length and a put.
 
 Every case prints one line: "case <boot>/<name>: ok" or "case <boot>/<name>: FAIL [item N] - waited for
 <what>; came <what>[; <more>]", N being the item whose work turns it (6, the chooser; 7, the seed's side;
@@ -67,11 +76,12 @@ DOC = os.path.join(HERE, "HANDS.md")
 SEEDS_DOC = os.path.join(HERE, "test-seeds.md")
 CHOOSER_SRC = os.path.join(HERE, "chooser.asm")
 BADSEED_SRC = os.path.join(HERE, "fixtures", "badseed9b.asm")
-BADSEEDS = ("hang1", "hang6", "fault", "range")
+BADSEEDS = ("hang1", "hang6", "fault", "range", "return")
 OVMF = ch.OVMF
 DEFAULT_EFI = ch.DEFAULT_EFI
 ECHO_APP = ch.ECHO_APP
 LIVE_PART = ch.LIVE_PART
+DISK_PART = os.path.join(REPO, "stage8", "fixtures", "disk-good.bin")   # ruling 84: the disk part, as ring 8d's twin plants it
 
 SECTOR = 512
 Z = bytes(SECTOR)
@@ -88,13 +98,18 @@ STATES = {0: "settled", 1: "try", 2: "trying", 3: "failed"}
 STATE_OF = {v: k for k, v in STATES.items()}
 WHY_CODE = {"good": 1, "record": 2, "check": 3, "try": 4, "tryfail": 5, "note": 6, "load": 7, "trying": 8, "own": 9}
 UNREAD, FLAKY, NOWRITE = "unread", "flaky", "nowrite"      # a planted fault; PLANT_FAULTS' kinds 1, 2, 3
-FAULT_KIND = {UNREAD: 1, FLAKY: 2, NOWRITE: 3}
+LOST, FLUSHFAIL = "lost", "flushfail"        # kinds 4 and 5 (ruling 86): a write that says success and does not land;
+                                             # every FlushBlocks fails (its sector 0 means nothing)
+FAULT_KIND = {UNREAD: 1, FLAKY: 2, NOWRITE: 3, LOST: 4, FLUSHFAIL: 5}
+SPOIL = 0x10000                              # kind 0x10000 + N (ruling 96): byte N of the sector read turned over
+S0_FIELDS = {"sig": 510, "fat32": 82, "bps": 11, "reserved": 14, "hidden": 28, "total": 32}   # 7.1, each wrong once
 PAST = "past"                                # PLANT_NOTE's write, one sector past the partition's end
 TCO_TMR, TCO_RLD, TCO1_STS, TCO2_STS, TCO1_CNT = 0x12, 0x00, 0x04, 0x06, 0x08
 ARM_VALUE = 100                              # HANDS.md 8.5: the chooser's TCO_TMR
-RESET_100 = (105.0, 140.0)                   # 2 x 100 x 0.6 s = 120 s in the twin (8.5): try line to the next line
-RESET_25 = (25.0, 45.0)                      # the seed's tco_arm at 25: 30 s
-RESET_FAULT = (0.0, 10.0)                    # a triple fault resets at once
+TCO_TICK_S = 0.6                             # the TCO's tick; the reset is the second expiry, 2 x TMR ticks after arming
+RESET_TOL = 0.08                             # ruling 95: the arming's last write to the second expiry, within 8 %
+FIRMWARE_S = 60.0                            # ruling 95: a reset (the expiry, or a triple fault) to the next chooser line
+RESET_FAULT = (0.0, FIRMWARE_S)              # a triple fault resets at once: the try's line to the next one
 KEEP_S = 300.0                               # 5.4: the five minutes after the ready line
 BUSY_S = 5.0                                 # HANDS.md 4: the owner's 5,000 ms
 FIVE_EARLY, FIVE_LATE = 1.5, 4.0             # the gate's slack: the guest's clock, and the first turn after
@@ -102,7 +117,6 @@ QUIET_S = ch.QUIET_S                         # ruling 47: 6.0 s after the owner'
 BOOT_S = 120.0                               # from a start to its ready line
 QEMU_S = 1500                                # the outer timeout of one QEMU
 ANSWER_S = 20.0
-NONE_S = 20.0                                # 'start none': the firmware's failed start, or this long with no seed
 GENERIC = ch.BASE_NOTES + ch.GENERIC         # a boot with orders (PARTS.md), no part
 LIVE_NOTES = ch.BASE_NOTES + ch.i8042_history()
 HANDS_OFF = GENERIC + ["hands: on", "hands: off"]
@@ -110,10 +124,32 @@ READY = ch.READY
 TRACE_EVENTS = ("ide_dma_cb", "ide_sector_read", "ide_sector_write", "execute_ncq_command_read",
                 "execute_ncq_command_write", "ide_bus_exec_cmd", "serial_write", "tco_io_write", "tco_timer_expired",
                 "handle_hmp_command")
-FLUSH_CMDS = (0xEA, 0xE7)
+FLUSH_CMDS = (0xEA,)                         # ruling 96: the old driver's FLUSH CACHE EXT, as HANDS.md 5.4 names it
 LINE_RX = re.compile(rb"chooser: start (file|a|b|c|none) try (yes|no) seq (-|[0-9a-f]{8}) why ([a-z]+)\r\n")
 FLUSH_LINE_RX = re.compile(rb"chooser: flush ([0-9a-f]{16})\r\n")
 FAILED_START_RX = re.compile(rb"BdsDxe: fail")       # its words may come garbled after a loader set COM1 up
+FAILED_BOOT_RX = re.compile(rb"BdsDxe: failed to start (Boot[0-9A-F]{4})")
+GOES_ON_RX = re.compile(rb">>Start PXE|BdsDxe: (?:loading|starting|failed to load|failed to start) (Boot[0-9A-F]{4})|Shell> ")
+GOES_ON_S = 60.0                             # ruling 88: after 'start none', the firmware's next boot option within this
+OBS_NOW, OBS_TSC_PER_MS, OBS_TSC_BOOT = 0x130, 0x08, 0x10   # GLASS.md: the obs page's clock, the seed's own (ruling 95)
+OBS_DISK = {"disk_flush_old": 0x368, "disk_flush_part": 0x370, "disk_outside": 0x378, "part_nested": 0x380}   # PARTS.md 8d
+LIVE_LINE_I8042 = b"S8: part i8042 live " + ch.LIVE_SHA16.encode()
+BAD_LINE_RX = re.compile(rb"(?:ERR:|exception|S8: recovery|S8: Remove)[^\r\n]*")   # as checkmolt8d's boot_problems
+RESENT = {"lines": 0}                        # ruling 95: hand lines answered hand: ? and sent again, as the hands do
+MEM_SCAN = {"256M": 0x10000000, "8G": 0x80000000}   # 96: the RAM below 4 GiB that a pmemsave scans for the handoff
+
+
+def live_disk_notes():
+    """Ruling 84: the HP's two live parts as checkmolt8d's base() plants them in the twin: dd052b56 live past
+    probation, and the disk part (stage8/fixtures/disk-good.bin) taken and live, with boot 7 healthy."""
+    sha = hashlib.sha256(open(DISK_PART, "rb").read()).hexdigest()[:16]
+    return (ch.BASE_NOTES + ch.i8042_history() +
+            ["molt disk shadow %s 1 1 1" % sha, "molt boot 7 i8042 live disk shadow", "molt healthy 7",
+             "molt i8042 count 7 0 0 0", "molt disk count 7 1 3 0", "molt disk count 7 1 3 0", "molt disk live %s" % sha]), sha
+
+
+def live_entries():
+    return [("part-i8042", open(LIVE_PART, "rb").read()), ("part-disk", open(DISK_PART, "rb").read())]
 FAULTS_MARK = b"GERMPLNT"
 FAULTS_MAX = 8
 
@@ -201,26 +237,35 @@ def kinds(faults, s):
     return set(k) if isinstance(k, (tuple, set, frozenset)) else {k}
 
 
-def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, note=None):
+def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, note=None, returns=(),
+                  flush_fails=False):
     """The chooser on disk. faults: {partition sector: a kind or a tuple of kinds} (UNREAD: every read of it
-    fails until a write of it lands; FLAKY: its first read fails; NOWRITE: every write of it fails); refuse:
-    places whose seed the firmware's LoadImage refuses; file_state: 'ok', 'missing' (SEED.EFI cannot be read,
-    or is not 1 to 1,048,064 bytes) or 'refused' (its load refused); sector0: 7.1's check passes; note: None,
-    'lost' (the `trying` write says success and does not land) or PAST (it goes past the partition and fails).
-    Returns {line, what, try, why, seq, attempted, landed, final, evidence, armed, halt_after_arm, held}."""
+    fails until a write of it lands; FLAKY: its first read fails; NOWRITE: every write of it fails; LOST: every
+    write of it says success and does not land; FLUSHFAIL, on any sector: rule 6's flush fails; SPOIL + N on
+    sector 0: 7.1's check fails); refuse: places whose seed the firmware's LoadImage refuses (a range over the
+    chooser is one, 8.6); file_state: 'ok', 'missing' (SEED.EFI cannot be read, or is not 1 to 1,048,064 bytes)
+    or 'refused' (its load refused); sector0: 7.1's check passes; note: None, 'lost' (the `trying` write says
+    success and does not land) or PAST (it goes past the partition and fails); returns: places (0 the file)
+    whose StartImage returns (8.2: unloaded, then as a refused load); flush_fails: rule 6's flush fails.
+    Returns {line, lines, what, try, why, seq, attempted, landed, final, evidence, armed, halt_after_arm,
+    held}: line and the rest are the last start's, lines every start's line in order."""
     faults = faults or {}
     d = dict(disk)
     unread = {s for s in faults if UNREAD in kinds(faults, s)}
     flaky = {s for s in faults if FLAKY in kinds(faults, s)}
     nowrite = {s for s in faults if NOWRITE in kinds(faults, s)}
+    lost_at = {s for s in faults if LOST in kinds(faults, s)}
+    flush_fails = flush_fails or any(FLUSHFAIL in kinds(faults, s) for s in faults)
+    if any(isinstance(k, int) and k >= SPOIL for k in kinds(faults, 0)) or 0 in unread:
+        sector0 = False                                   # 7.1's check sees a spoilt or unreadable sector 0
     st = {"held": False, "evidence": False, "armed": False, "halt_after_arm": False, "read": False}
-    attempted, landed, bad = [], [], set()
+    attempted, landed, bad, lines = [], [], set(), []
 
     def write(s, data, lost=False):
         attempted.append(s)
         if s == PAST or s in nowrite:
             return False
-        if lost:
+        if lost or s in lost_at:
             return True                                   # it says success; nothing lands
         d[s] = data
         landed.append(s)
@@ -242,9 +287,10 @@ def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, n
     def out(what, try_, why):
         r = newest()[1] if st["read"] else None
         seq = "%08x" % r["seq"] if r else "-"
-        return {"line": "chooser: start %s try %s seq %s why %s" % (what, "yes" if try_ else "no", seq, why),
-                "what": what, "try": try_, "why": why, "seq": r["seq"] if r else None, "attempted": attempted,
-                "landed": landed, "final": d, "evidence": st["evidence"], "armed": st["armed"],
+        line = "chooser: start %s try %s seq %s why %s" % (what, "yes" if try_ else "no", seq, why)
+        lines.append(line)
+        return {"line": line, "lines": lines, "what": what, "try": try_, "why": why, "seq": r["seq"] if r else None,
+                "attempted": attempted, "landed": landed, "final": d, "evidence": st["evidence"], "armed": st["armed"],
                 "halt_after_arm": st["halt_after_arm"], "held": st["held"]}
 
     def whole(p):
@@ -258,7 +304,12 @@ def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, n
         return data if hashlib.sha256(data).digest() == h["sha"] else None
 
     def the_file(why):
-        return out("none", False, "own") if file_state != "ok" else out("file", False, why)
+        if file_state != "ok":
+            return out("none", False, "own")
+        m = out("file", False, why)
+        if 0 in returns:                                  # 8.2: StartImage returned: the file's failure
+            return out("none", False, "own")
+        return m
 
     def good(r, why):
         g = r["good"]
@@ -268,7 +319,10 @@ def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, n
             return the_file("check")
         if g in refuse:
             return the_file("load")
-        return out(NAMES[g], False, why)
+        m = out(NAMES[g], False, why)
+        if g in returns:                                  # 8.2: a place's StartImage returned: good's refused load
+            return the_file("load")
+        return m
 
     def rec_write(r, state, mode=None):
         i, cur = newest()
@@ -313,6 +367,8 @@ def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, n
     if st["held"]:                                        # rule 6
         return good(r, "note")
     written, ok = rec_write(r, 2, note)
+    if ok and flush_fails:
+        return good(r, "note")                            # the flush returned an error (ruling 86)
     back = newest()[1]
     if not ok or back is None or rec_again(back) != written:
         return good(r, "note")
@@ -321,7 +377,12 @@ def model_chooser(disk, faults=None, refuse=(), file_state="ok", sector0=True, n
         st["halt_after_arm"] = True
         fail(r)
         return good(r, "load")
-    return out(NAMES[r["tp"]], True, "try")               # rule 8
+    m = out(NAMES[r["tp"]], True, "try")                  # rule 8
+    if r["tp"] in returns:                                # 8.2: the try's StartImage returned: rule 7's refused load
+        st["halt_after_arm"] = True
+        fail(r)
+        return good(r, "load")
+    return m
 
 
 def model_text(m):
@@ -335,7 +396,8 @@ def parse_words(words, seed=b"the seed in its place", other=b"another seed", jun
     """HANDS.md 10's words for a chooser case, read here afresh: the disk, the faults, the places refused and
     the model's keywords. With junk given (the twin), a place named by refuse= holds junk, a seed the firmware
     really refuses, and a record whose try place is refused names the junk."""
-    disk, faults, refuse, kw = {}, {}, set(), {"file_state": "ok", "sector0": True, "note": None}
+    disk, faults, refuse = {}, {}, set()
+    kw = {"file_state": "ok", "sector0": True, "note": None, "flush_fails": False}
     toks = [t.split("=", 1) for t in words.split()]
     refused = {PLACE_OF[v] for k, v in toks if k == "refuse"}
     content = {p: (junk if junk is not None and p in refused else seed) for p in (1, 2, 3)}
@@ -360,17 +422,26 @@ def parse_words(words, seed=b"the seed in its place", other=b"another seed", jun
         elif k == "place":
             name, _, kind = v.partition(":")
             p = PLACE_OF[name]
-            disk.update(place_sectors(p, other if kind == "other" else content[p]))
+            data = other if kind == "other" else content[p]
+            secs = place_sectors(p, data)
+            if kind == "bad":      # ruling 85: the header right over the seed's last byte turned over, in its last sector
+                last = PLACE_AT[p] + sectors_of(len(data))
+                i = (len(data) - 1) % SECTOR
+                secs[last] = secs[last][:i] + bytes([secs[last][i] ^ 0xFF]) + secs[last][i + 1:]
+            disk.update(secs)
         elif k == "read":
             faults[PLACE_AT[PLACE_OF[v]] + 1] = (UNREAD,)
         elif k == "refuse":
             refuse.add(PLACE_OF[v])
         elif k == "note":
             kw["note"] = "lost"
-        elif k == "zero":
+        elif k == "flush":
+            kw["flush_fails"] = True
+        elif k == "zero":          # ruling 94: the first unreadable copy's zeroing fails; a second would land, and be seen
             for s in RECORD_AT:
                 if UNREAD in kinds(faults, s):
                     faults[s] = (UNREAD, NOWRITE)
+                    break
         elif k == "file":
             kw["file_state"] = "missing"
         elif k == "sector0":
@@ -610,8 +681,208 @@ def judge_same_bytes(first, again):
 
 
 def judge_evidence_seed(serial):
-    """8.5: the good seed's parts not blamed: no recovery by the watchdog after a try the chooser gave up."""
-    return ["the seed blamed its part: %s" % m.decode() for m in re.findall(rb"S8: recovery [^\r\n]*", serial)][:1]
+    """8.5: the good seed's parts not blamed: no recovery by the watchdog after a try the chooser gave up. It
+    counts only once the seed has said it loaded its live part (ruling 96): a seed that loaded nothing blames
+    nothing."""
+    p = ["the seed blamed its part: %s" % m.decode() for m in re.findall(rb"S8: recovery [^\r\n]*", serial)][:1]
+    at = serial.find(LIVE_LINE_I8042)
+    if at < 0:
+        p.append("the good seed never said %r, so 'not blamed' cannot count" % LIVE_LINE_I8042.decode())
+    return p
+
+
+def judge_lines(serial, wants):
+    """8.2, 'each start has its own line': the chooser lines on COM1 are wants, in order, and no more."""
+    got = [m.group(0).rstrip(b"\r\n").decode("latin-1") for m in re.finditer(rb"chooser: start [^\r\n]*\r\n", serial)]
+    if got != list(wants):
+        return ["the chooser's lines were %r, not %r" % (got, list(wants))]
+    return []
+
+
+def judge_no_notes_write(events):
+    """Ruling 93: while the chooser runs, nothing is written in the notes store."""
+    return ["a write in the notes store (LBA %d) while the chooser ran" % e[2] for e in events
+            if e[1] == "W" and any(in_notes(s) for s in range(e[2], e[2] + e[3]))][:1]
+
+
+def answer_start(events, answer, start=0):
+    """The index of the event that writes the first byte of answer on COM1 (after start), or None."""
+    end = stream_pos(events, answer, start)
+    if end is None:
+        return None
+    k, i = len(answer) - 1, end
+    while k > 0 and i > start:
+        i -= 1
+        if events[i][1] == "S":
+            k -= 1
+    return i
+
+
+def judge_readback(events, answer, must_read=(), start=0):
+    """Ruling 89, HANDS.md 7.5: every partition sector written in events before answer's first byte on COM1 is
+    read after its write and before that byte; and every sector of must_read is read before it (seed end's read
+    of the place's seed sectors)."""
+    a = answer_start(events, answer, start)
+    if a is None:
+        return ["the answer %r never came" % answer.decode("latin-1")]
+    p, pending, read = [], {}, set()
+    for i in range(start, a):
+        e = events[i]
+        if e[1] not in ("W", "R"):
+            continue
+        for s in range(e[2], e[2] + e[3]):
+            ps = s - ESP_FIRST
+            if not 0 <= ps < ESP_SECTORS:
+                continue
+            if e[1] == "W":
+                pending[ps] = i
+            else:
+                pending.pop(ps, None)
+                read.add(ps)
+    for ps in sorted(pending)[:2]:
+        p.append("partition sector %d written and not read back before %r" % (ps, answer.decode("latin-1")))
+    missing = sorted(set(must_read) - read)
+    if missing:
+        p.append("%d sectors not read before %r, the first partition sector %d" % (len(missing), answer.decode("latin-1"),
+                                                                                  missing[0]))
+    return p
+
+
+def tco_reset_times(events):
+    """(the arming's last write before the first expiry, its TMR value, the second expiry), from the trace; None
+    for each it has not."""
+    exp = [i for i, e in enumerate(events) if e[1] == "X"]
+    if not exp:
+        return None, None, None
+    before = [i for i in range(exp[0]) if events[i][1] == "T"]
+    tmr = [events[i][3] for i in before if events[i][2] == TCO_TMR]
+    arm = [i for i in before if (events[i][2] == TCO_RLD) or (events[i][2] == TCO1_CNT and not events[i][3] & 0x800)]
+    t_arm = events[arm[-1]][0] if arm else None
+    t2 = events[exp[1]][0] if len(exp) > 1 else None
+    return t_arm, (tmr[-1] if tmr else None), t2
+
+
+def judge_reset_trace(events, tmr_want, t_next):
+    """Ruling 95, HANDS.md 8.5: the watchdog's reset read from QEMU's trace: armed with tmr_want, the second
+    expiry 2 x tmr_want x 0.6 s after the arming's last write (within RESET_TOL), and the next chooser line
+    (t_next) within FIRMWARE_S of that expiry."""
+    t_arm, tmr, t2 = tco_reset_times(events)
+    p = []
+    if tmr != tmr_want:
+        p.append("the TCO armed with %r before it expired, not %d" % (tmr, tmr_want))
+    if t_arm is None or t2 is None:
+        return p + ["no second expiry of the TCO after an arming in the trace"]
+    want = 2 * tmr_want * TCO_TICK_S
+    d = t2 - t_arm
+    if abs(d - want) > want * RESET_TOL:
+        p.append("the second expiry came %.1f s after the arming, not %.0f s (within %d %%)" % (d, want, RESET_TOL * 100))
+    if t_next is None or not 0 <= t_next - t2 <= FIRMWARE_S:
+        p.append("the next chooser line %s after the reset, not within %.0f s" %
+                 ("never came" if t_next is None else "%.1f s" % (t_next - t2), FIRMWARE_S))
+    return p
+
+
+def judge_goes_on(serial_after):
+    """Ruling 88, 8.2 'the file': after 'start none' the chooser returns EFI_LOAD_ERROR and the firmware goes
+    on: its failed start of the chooser's boot option, then another boot option or PXE; and no seed starts."""
+    f = FAILED_BOOT_RX.search(serial_after)
+    if not f:
+        return ["the firmware never said it failed to start the chooser's boot option"]
+    p = []
+    rest = serial_after[f.end():]
+    if not any(m.group(1) is None or m.group(1) != f.group(1) for m in GOES_ON_RX.finditer(rest)):
+        p.append("the firmware did not go on to another boot option after %s" % f.group(1).decode())
+    if b"S7: alive" in serial_after or READY in serial_after:
+        p.append("a seed started after 'start none'")
+    return p
+
+
+def hand_blocks(data):
+    """Every valid handoff (8.7) in a memory dump, as its 64 bytes."""
+    out, at = [], data.find(b"GERMHAND")
+    while at >= 0:
+        blk = data[at:at + 64]
+        if len(blk) == 64 and struct.unpack_from("<I", blk, 60)[0] == crc32(blk[:60]) and blk[8:16] == struct.pack("<II", 1, 64):
+            out.append(bytes(blk))
+        at = data.find(b"GERMHAND", at + 1)
+    return out
+
+
+def judge_handoff(blocks, want):
+    """Ruling 96, HANDS.md 8.7: the handoff the last start installed, every field (the partition, started,
+    try, the line's seq, why, the image's SHA-256) as the model wants it, is in memory below 4 GiB."""
+    if want in blocks:
+        return []
+    def say(b):
+        f = struct.unpack_from("<QQIIII", b, 16)
+        return "started %d try %d seq %08x why %d first %d" % (f[2], f[3], f[4], f[5], f[0])
+    return ["no handoff as the model wants it (%s) in memory; found %s" % (say(want), "; ".join(say(b) for b in blocks[:3])
+                                                                          or "none")]
+
+
+def judge_flush_before_reset(events, i_write, what="the try's record"):
+    """Ruling 96, 5.4: germos restart's road flushes the disk's cache (0xEA) before the reset: a flush after
+    the write at i_write and before the firmware's first line after it."""
+    nxt = stream_pos(events, b"BdsDxe: ", i_write)
+    if nxt is None:
+        return ["no firmware line after %s: no reset came" % what]
+    if not any(events[i][1] == "C" and events[i][2] in FLUSH_CMDS for i in range(i_write, nxt)):
+        return ["no flush of the disk's cache (0xEA) between %s and the reset" % what]
+    return []
+
+
+def judge_live(serial, obs, disk_sha):
+    """Ruling 84, as checkmolt8d's boot and obs problems: both live parts loaded (their lines), no ERR:,
+    exception, recovery or removal; the old driver's and the parts' counters: no call into the disk part
+    outside a turn, none nested, no flush by the part."""
+    p = []
+    for want in (LIVE_LINE_I8042, b"S8: part disk live " + disk_sha.encode()):
+        if want not in serial:
+            p.append("no %r: the live part was not loaded" % want.decode())
+    bad = BAD_LINE_RX.findall(serial)
+    if bad:
+        p.append("the seed said %r" % bad[0].decode("latin-1"))
+    if obs is None:
+        p.append("the obs page's disk words were not read")
+    else:
+        for w in ("disk_flush_part", "disk_outside", "part_nested"):
+            if obs.get(w):
+                p.append("obs %s is %d, not 0" % (w, obs[w]))
+    return p
+
+
+def judge_quiet_past(serial_after_ready, t_ready, t_until, times):
+    """Ruling 91: a boot with try no, or a try kept, lives past t_until after its ready line: no 'seed: not
+    kept', no order: restart, no second start. times(offset) gives when a byte came."""
+    p = []
+    for rx, what in ((rb"seed: not kept", "seed: not kept"), (rb"order: restart", "order: restart"),
+                     (rb"standin: alive|BdsDxe: loading", "a new start")):
+        m = re.search(rx, serial_after_ready)
+        if m:
+            p.append("%s %.0f s after the ready line" % (what, times(m.start()) - t_ready))
+    return p
+
+
+def pp_lines(text):
+    return [ln.rstrip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("%line")]
+
+
+def judge_preprocessed(rel, test, kind):
+    """Ruling 90: the release build is the test build. rel and test are the sources after nasm -E; SHOW_FLUSH and
+    PLANT_FAULTS ('adds') may only add lines; PLANT_NOTE ('one') changes one place: one run of lines, at most
+    four of the release's."""
+    import difflib
+    a, b = pp_lines(rel), pp_lines(test)
+    ops = [o for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
+    if kind == "adds":
+        bad = [o for o in ops if o[0] != "insert"]
+        return ["the test build changes or drops the release's line %d (%r)" % (bad[0][1] + 1, a[bad[0][1]][:60])] \
+            if bad else ([] if ops else ["the test build adds nothing"])
+    if len(ops) != 1:
+        return ["the test build differs from the release in %d places, not one" % len(ops)]
+    if ops[0][2] - ops[0][1] > 4:
+        return ["the test build's one change covers %d of the release's lines, more than four" % (ops[0][2] - ops[0][1])]
+    return []
 
 # ------------------------------------------------------------------ the disk file
 
@@ -696,6 +967,10 @@ def judge_disk(actual, base, overlay):
                 problems.append("the notes store changed other than by notes added after its last")
             elif min(notes_changed) <= NOTES_FIRST + len(before):
                 problems.append("a sector of the notes store at or before its last note changed (LBA %d)" % min(notes_changed))
+            else:                  # ruling 93: nothing hides past the last note
+                past = [s for s in notes_changed if s > NOTES_FIRST + len(after)]
+                if past:
+                    problems.append("a sector of the notes store past its last note changed (LBA %d)" % past[0])
     return problems
 
 # ============================================================ building =======
@@ -751,13 +1026,21 @@ def judge_chooser_builds(builds):
         p.append("-D PLANT_FAULTS carries its marker %d times, not once" % builds.get("faults", b"").count(FAULTS_MARK))
     if not builds.get("note") or builds["note"] == rel:
         p.append("-D PLANT_NOTE builds nothing different from the release")
+    pp = builds.get("pp", {})                 # ruling 90: the release build is the test build
+    if not all(k in pp for k in ("release", "flush", "note", "faults")):
+        p.append("the builds' preprocessed sources (nasm -E) are missing")
+    else:
+        for name, kind in (("flush", "adds"), ("faults", "adds"), ("note", "one")):
+            p += ["-D %s: %s" % ({"flush": "SHOW_FLUSH", "faults": "PLANT_FAULTS", "note": "PLANT_NOTE"}[name], x)
+                  for x in judge_preprocessed(pp["release"], pp[name], kind)]
     return p
 
 
 def faults_copy(data, faults):
     """A copy of the PLANT_FAULTS build with its table: the marker, u32 count, u32 0, then FAULTS_MAX pairs of
-    u32 partition sector and u32 kind (1 unreadable, 2 its first read fails, 3 unwritable)."""
-    pairs = [(s, FAULT_KIND[k]) for s in sorted(faults) for k in sorted(kinds(faults, s))]
+    u32 partition sector and u32 kind (1 unreadable, 2 its first read fails, 3 unwritable, 4 lost, 5 every
+    flush fails, 0x10000 + N byte N turned over in a read: test-seeds.md)."""
+    pairs = [(s, FAULT_KIND.get(k, k)) for s in sorted(faults) for k in sorted(kinds(faults, s), key=str)]
     if len(pairs) > FAULTS_MAX:
         raise ValueError("more faults than the table holds")
     at = data.find(FAULTS_MARK)
@@ -925,6 +1208,7 @@ class Twin9(ch.Twin):
         self.nn = 0
         self.last_human = 0.0
         self.dead = None
+        self.resent = 0
         threading.Thread(target=self.read_monitor, daemon=True).start()
         threading.Thread(target=self.read_trace, daemon=True).start()
         end = time.time() + 30
@@ -978,7 +1262,8 @@ class Twin9(ch.Twin):
 
     def sync(self, limit=10.0):
         """A marker of the checker's own in the trace: every event before it happened before the call. Returns
-        the marker's index in events."""
+        the marker's index in events. A marker that never comes is an error (ruling 96): the case that asked
+        cannot know what happened before it."""
         with self.cv:
             self.marks += 1
             tok = "help zzcheckseed%d" % self.marks
@@ -990,8 +1275,48 @@ class Twin9(ch.Twin):
                     if self.events[i][1] == "H" and self.events[i][2] == tok:
                         return i
                 if time.time() > end or self.proc.poll() is not None:
-                    return len(self.events)
+                    raise RuntimeError("the trace's marker %s never came in %.0f s" % (tok, limit))
                 self.cv.wait(0.05)
+
+    def guest_ms(self):
+        """Ruling 95: (the host's time, the guest's own milliseconds since its calibration) from the obs page:
+        now, the TSC at the last frame, against tsc_boot and tsc_per_ms (GLASS.md)."""
+        page = self.obs_page()
+        per = self.xp64(page + OBS_TSC_PER_MS)
+        boot = self.xp64(page + OBS_TSC_BOOT)
+        now = self.xp64(page + OBS_NOW)
+        t = time.time()
+        if not per:
+            raise RuntimeError("the obs page's tsc_per_ms is 0")
+        return t, (now - boot) / per
+
+    def obs_disk(self):
+        page = self.obs_page()
+        return {k: self.xp64(page + off) for k, off in OBS_DISK.items()}
+
+    def handoffs(self, mem):
+        """Ruling 96: every valid handoff in the guest's memory below 4 GiB, from a pmemsave under the boot's
+        folder (removed after it is read)."""
+        path = os.path.join(self.work, "mem%d.bin" % self.marks)
+        size = MEM_SCAN.get(mem, MEM_SCAN["256M"])
+        self.tell('pmemsave 0 0x%x "%s"' % (size, path))      # quoted: HMP reads a bare /path as a division
+        self.sync(120.0)
+        try:
+            out, tail = [], b""
+            with open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(1 << 24)
+                    if not chunk:
+                        break
+                    buf = tail + chunk
+                    out += hand_blocks(buf)
+                    tail = buf[-63:]
+            return list(dict.fromkeys(out))
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
     def ev(self, i0, i1=None):
         with self.cv:
@@ -1051,8 +1376,8 @@ def test_seeds(efi_bytes):
     }
 
 
-TEST_SEED_NAMES = ("the seed under test", "the seed in its place", "another seed", "1,048,064", "1,048,065",
-                   "1 byte", "junk", "wrong", "hang1", "hang6", "fault", "range", "never kept")
+TEST_SEED_NAMES = ("the seed under test", "the seed in its place", "another seed", "bad bytes", "1,048,064",
+                   "1,048,065", "1 byte", "junk", "wrong", "hang1", "hang6", "fault", "range", "return", "never kept")
 
 # ============================================================ one boot ========
 
@@ -1125,14 +1450,31 @@ def came_of(ex):
     return ch.came_of(ex)
 
 
+def send_line(tw, line, order, want=None, look=False):
+    """One hand line as the hands send it (HANDS.md 3.2 rules 2 and 6, ruling 95): answered a lone sealed
+    'hand: ?' when that is not what the case wants, the same line goes again at once, at most three sends in
+    all, seed try and seed keep at most two; each send again is counted (tw.resent, RESENT) and printed with
+    the boot's time."""
+    ex = tw.ask(line, look=look)
+    sends = 1
+    limit = 2 if order in ("seed try", "seed keep") else 3
+    while want != b"hand: ?" and sends < limit and ex["answers"][:1] == [b"hand: ?"] and len(ex["answers"]) == 1:
+        tw.resent += 1
+        with _lock:
+            RESENT["lines"] += 1
+        ex = tw.ask(line, look=look)
+        sends += 1
+    return ex
+
+
 def ask(tw, line, order, nn, want, look=False):
     """One hand line and its judge (checkhands' exchange and judge_answer)."""
-    ex = tw.ask(line, look=look)
+    ex = send_line(tw, line, order, want, look)
     return ex, ch.judge_answer(ex, order, nn, want)
 
 
 def facts_now(tw):
-    ex = tw.ask(ch.o_word(b"facts"))
+    ex = send_line(tw, ch.o_word(b"facts"), "facts")
     return ex, (ex["answers"][0] if ex["answers"] else None)
 
 
@@ -1141,34 +1483,45 @@ def facts_judge(tw, want):
     return ex, (ch.judge_answer(ex, "facts", None, ch.FACTS_RX) or ch.judge_facts(text, want))
 
 
-def upload(tw, data, fill=0, spoil=None, order_of=None):
-    """The puts of data, each answered seed: put IIII; spoil: (sector, offset) sent with its byte flipped.
-    Returns (problems, the sectors sent {i: bytes})."""
+def upload(tw, data, fill=0, spoil=None, order_of=None, readback=True):
+    """The puts of data, each answered seed: put IIII and its sector read back before the answer (ruling 89);
+    spoil: (sector, offset) sent with its byte flipped. Returns (problems, the sectors sent {i: bytes})."""
     n = sectors_of(len(data))
     sent, p = {}, []
     for i in (order_of if order_of is not None else range(n)):
         sec = data[i * SECTOR:(i + 1) * SECTOR].ljust(SECTOR, bytes([fill]))
         if spoil and spoil[0] == i:
             sec = sec[:spoil[1]] + bytes([sec[spoil[1]] ^ 0xFF]) + sec[spoil[1] + 1:]
-        ex = tw.ask(ch.o_put(i, sec))
-        pp = ch.judge_answer(ex, "seed put", i, b"seed: put %04x" % i)
+        i0 = tw.sync() if readback else None
+        want = b"seed: put %04x" % i
+        ex = send_line(tw, ch.o_put(i, sec), "seed put", want)
+        pp = ch.judge_answer(ex, "seed put", i, want)
+        if not pp and readback:
+            pp = judge_readback(tw.ev(i0, tw.sync()), want)
         if pp:
             return ["put %04x: %s" % (i, pp[0])], sent
         sent[i] = sec
     return p, sent
 
 
-def wait_start(b, tw, k, want_line=None, limit=BOOT_S):
-    """Until the k-th chooser line, then the seed's ready line (or the firmware's failed start for 'none');
-    returns (line match, the ready's index in events or None)."""
+def wait_start(b, tw, k, want_line=None, limit=BOOT_S, n_ready=None):
+    """Until the k-th chooser line, then the seed's n_ready-th ready line (k by default), or for 'none' the
+    firmware going on (ruling 88); returns (line match, the ready's index in events or None)."""
     m = tw.wait_line_n(rb"chooser: start [^\r\n]*\r\n", k, limit)
     if m is None:
         return None, None
     none = b"start none" in m.group(0)
     if none:
-        tw.wait_line_n(FAILED_START_RX, 1, NONE_S)
+        end = time.time() + GOES_ON_S
+        while time.time() < end and tw.proc.poll() is None:
+            after = tw.since(m.end())
+            f = FAILED_BOOT_RX.search(after)
+            if f and judge_goes_on(after) == []:
+                break
+            with tw.cv:
+                tw.cv.wait(0.5)
         return m, tw.sync()
-    r = tw.wait_line_n(READY, k if b.ctx.get("ready_per_start", True) else 1, limit)
+    r = tw.wait_line_n(READY, n_ready or k, limit)
     return m, (tw.sync() if r else None)
 
 
@@ -1195,9 +1548,10 @@ def image_of(disk, what, seeds, file_bytes):
     return b"".join(disk.get(PLACE_AT[p] + 1 + i, Z) for i in range(sectors_of(h["length"])))[:h["length"]]
 
 
-def chooser_window(tw, k=1, i0=0):
+def chooser_window(tw, k=1, i0=0, first=None):
     """The events of the k-th chooser's run in this QEMU: from the firmware's k-th 'BdsDxe: loading' (the
-    start of that boot's loader) to the last byte of the k-th chooser line on COM1."""
+    start of that boot's loader) to the last byte of the k-th chooser line on COM1. With first, from the
+    loader's start before chooser line first to the end of line k (one run that printed several lines)."""
     ev = tw.ev(0)
     starts, lines, pos = [], [], 0
     while True:
@@ -1216,18 +1570,37 @@ def chooser_window(tw, k=1, i0=0):
         pos = e + 1
     if len(lines) < k:
         return ev[i0:], None
-    lo = max([s for s in starts if s < lines[k - 1]] + [lines[k - 2] + 1 if k >= 2 else 0, i0])
+    f = first or k
+    lo = max([s for s in starts if s < lines[f - 1]] + [lines[f - 2] + 1 if f >= 2 else 0, i0])
     return ev[lo:lines[k - 1] + 1], lines[k - 1] + 1
 
 # ============================================================ boots: the chooser (item 6) =
 
 
-def chooser_runner(b, plant, faults, refuse, kw, file_bytes, notes=GENERIC, entries=(), build=None):
-    """Start the chooser on a planted disk and judge: its line; its writes; its TCO writes; the start (the
-    handoff as facts says it, or the firmware's failed start); the disk. Returns (tw, model)."""
+def want_handoff(m, img):
+    """The 64 bytes of 8.7 that the model's last start installs (img the bytes it loaded)."""
+    held = m["held"]
+    return hand_pack(0 if held else ESP_FIRST, 0 if held else ESP_SECTORS, PLACE_OF[m["what"]], m["try"], m["seq"] or 0,
+                     WHY_CODE[m["why"]], hashlib.sha256(img).digest()[:8])
+
+
+def build_of(faults, kw):
+    if faults or kw.get("flush_fails"):
+        return "faults"
+    return "note" if kw.get("note") == PAST else "release"
+
+
+def chooser_runner(b, plant, faults, refuse, kw, file_bytes, notes=GENERIC, entries=(), build=None, returns=()):
+    """Start the chooser on a planted disk and judge: its lines, one for each start (8.2); its writes, and none
+    in the notes store while it runs (ruling 93); its TCO writes; the start (the handoff as facts says it and,
+    on the first start of a QEMU, every field of it in memory, ruling 96; or the firmware going on after
+    'start none', ruling 88); the disk. Returns (tw, model)."""
     ctx = b.ctx
-    m = model_chooser(plant, faults, refuse, **kw)
-    build = build or ("faults" if faults else ("note" if kw.get("note") else "release"))
+    if kw.get("flush_fails"):
+        faults = dict(faults)
+        faults.setdefault(0, (FLUSHFAIL,))            # PLANT_FAULTS' kind 5 (ruling 86)
+    m = model_chooser(plant, faults, refuse, returns=returns, **kw)
+    build = build or build_of(faults, kw)
     binary = ctx["chooser"][build]
     if build == "faults":
         binary = faults_copy(binary, faults)
@@ -1240,11 +1613,13 @@ def chooser_runner(b, plant, faults, refuse, kw, file_bytes, notes=GENERIC, entr
     full.update(plant)
     b.make(esp, notes, list(entries), full, spoil0=not kw.get("sector0", True))
     tw = b.start()
-    line, i_ready = wait_start(b, tw, 1)
+    n = len(m["lines"])
+    line, i_ready = wait_start(b, tw, n, n_ready=1)
 
     def c_line():
-        p = judge_line(tw.since(0), 1, m["line"])
-        return m["line"], (line.group(0).decode().strip() if line else "no chooser line in %.0f s" % BOOT_S), p
+        p = judge_lines(tw.since(0), m["lines"])
+        return " / ".join(m["lines"]), (line.group(0).decode().strip() if line else "no chooser line number %d in %.0f s"
+                                        % (n, BOOT_S)), p
     b.case("line", c_line)
     if line is None:
         b.stop_here("no chooser line")
@@ -1253,14 +1628,13 @@ def chooser_runner(b, plant, faults, refuse, kw, file_bytes, notes=GENERIC, entr
 
     def c_writes():
         ev = tw.ev(0, i_ready)
-        guard = {}
-        p = judge_writes(ev, want_landed, guard)
-        return "writes %s" % (" ".join(map(str, want_landed)) or "none"), "%d writes in the boot partition" % \
-            len(part_writes(ev)[0]), p
+        p = judge_writes(ev, want_landed, {}) + judge_no_notes_write(chooser_window(tw, n, 0, 1)[0])
+        return "writes %s, none in the notes store" % (" ".join(map(str, want_landed)) or "none"), \
+            "%d writes in the boot partition" % len(part_writes(ev)[0]), p
     b.case("writes", c_writes)
 
     def c_tco():
-        ev, _ = chooser_window(tw, 1)
+        ev, _ = chooser_window(tw, n, 0, 1)
         w = tco_writes(ev)
         return ("TCO armed 100" if m["armed"] else "") + (" evidence cleared" if m["evidence"] else "") or \
             "no TCO write", repr(w[:6]), judge_tco(w, m["armed"], m["evidence"], m["halt_after_arm"])
@@ -1268,22 +1642,23 @@ def chooser_runner(b, plant, faults, refuse, kw, file_bytes, notes=GENERIC, entr
 
     def c_start():
         if m["what"] == "none":
-            got = tw.wait_line_n(FAILED_START_RX, 1, 1)
-            p = ["a seed started after 'start none'"] if b"S7: alive" in tw.since(line.end()) else []
-            return "the chooser returns EFI_LOAD_ERROR: no seed within %.0f s (or before the firmware's failed start)" \
-                % NONE_S, ("the firmware's failed start" if got else "nothing for %.0f s" % NONE_S), p
+            p = judge_goes_on(tw.since(line.end()))
+            got = GOES_ON_RX.findall(tw.since(line.end()))
+            return "the chooser returns EFI_LOAD_ERROR and the firmware goes on, no seed (%.0f s)" % GOES_ON_S, \
+                ("the firmware went on" if not p else "%d lines of the firmware after it" % len(got)), p
         if i_ready is None:
             return "the seed's ready line", "none in %.0f s" % BOOT_S, ["no ready line"]
         img = image_of(m["final"], m["what"], ctx["seeds"], file_bytes)
         want = {"place": m["what"], "try": "yes" if m["try"] else "no", "sha": sha16(img)}
         ex, p = facts_judge(tw, want)
+        p += judge_handoff(tw.handoffs(b.ctx.get("mem", "256M")), want_handoff(m, img))
         if m["held"]:
             i0 = tw.sync()
             ex2, p2 = ask(tw, ch.o_begin(1, shahex(b"M")), "seed begin", None, b"seed: none")
             p += ["held: " + x for x in p2] + judge_no_copy_read(tw.ev(i_ready)) + judge_no_io(tw.ev(i0), WRITABLE)
-        return "facts: place %s try %s sha %s%s" % (want["place"], want["try"], want["sha"],
-                                                   "; held: seed: none, no copy read" if m["held"] else ""), \
-            came_of(ex), p
+        return "facts: place %s try %s sha %s; the handoff in memory, seq %s why %s%s" % (
+            want["place"], want["try"], want["sha"], "%08x" % (m["seq"] or 0), m["why"],
+            "; held: seed: none, no copy read" if m["held"] else ""), came_of(ex), p
     b.case("start", c_start)
     return tw, m
 
@@ -1300,12 +1675,17 @@ def finish(b, tw, m):
     b.case("disk", c_disk)
 
 
-def ex_boot(words, build=None, mem=None):
+def ex_boot(words, build=None, mem=None, past=False):
     def fn(b):
         seeds = b.ctx["seeds"]
         plant, faults, refuse, kw = parse_words(words, seed=seeds["pad"], other=seeds["other"], junk=seeds["junk"])
-        if kw["note"] == "lost":
+        if kw["note"] == "lost" and past:
             kw["note"] = PAST                  # the plan's PLANT_NOTE: the `trying` write past the partition's end
+        elif kw["note"] == "lost":             # ruling 86: on the real chooser, PLANT_FAULTS' kind 4 on that write's copy
+            kw["note"] = None
+            i, _ = newest_of(plant)
+            faults = dict(faults)
+            faults[RECORD_AT[1 if i == 0 else 0]] = (LOST,)
         file_bytes = None if kw["file_state"] == "missing" else seeds["seed"]
         if mem:
             b.ctx = dict(b.ctx, mem=mem)
@@ -1355,7 +1735,27 @@ def planted_boot(kind):
             refuse = {1}
         elif kind == "range":
             file_bytes, kw["file_state"] = b.ctx["bad"]["range"], "refused"
-        tw, m = chooser_runner(b, plant, {}, refuse, kw, file_bytes)
+        faults, returns = {}, set()
+        if kind in ("range-try", "return-try"):          # rulings 97 and 88: as the try, a refused load
+            bad = b.ctx["bad"][kind.split("-")[0]]
+            plant = {RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(2, 0, 1, 1, len(bad), hashlib.sha256(bad).digest())}
+            plant.update(place_sectors(1, bad))
+        elif kind in ("range-good", "return-good"):      # as the good place: the file, why load
+            bad = b.ctx["bad"][kind.split("-")[0]]
+            plant = {RECORD_AT[0]: rec_pack(5, 1, 0)}
+            plant.update(place_sectors(1, bad))
+        if kind.startswith("range-"):
+            refuse = {1}                                 # 8.6: a range over the chooser is a refused load
+        elif kind.startswith("return-"):
+            returns = {0} if kind == "return-file" else {1}
+            if kind == "return-file":
+                file_bytes = b.ctx["bad"]["return"]
+        elif kind == "junk-file":                        # ruling 88: junk as SEED.EFI
+            file_bytes, kw["file_state"] = s["junk"], "refused"
+        elif kind.startswith("s0-"):                     # ruling 96: each field of 7.1 wrong once, sector 0 unreadable
+            f = kind[3:]
+            faults = {0: (UNREAD,)} if f == "unread" else {0: (SPOIL + S0_FIELDS[f],)}
+        tw, m = chooser_runner(b, plant, faults, refuse, kw, file_bytes, returns=returns)
         finish(b, tw, m)
     return fn
 
@@ -1447,9 +1847,11 @@ def rec_fields_boot(b):
 
 def hang_boot(kind):
     """A bad seed tried from place a (test-seeds.md): the chooser's try, the reset by the watchdog (the
-    chooser's at 100 for hang1, the seed's own at 25 for hang6) or by the fault, then `trying`: fail, the
-    evidence cleared, the good one (the file) on a disk with a live part, which is not blamed."""
-    window = {"hang1": RESET_100, "hang6": RESET_25, "fault": RESET_FAULT}[kind]
+    chooser's at 100 for hang1, the seed's own at 25 for hang6, read from the trace, ruling 95) or by the
+    fault, then `trying`: fail, the evidence cleared, the good one (the file) on a disk with a live part, which
+    it loads and does not blame (ruling 96)."""
+    window = {"hang1": ARM_VALUE, "hang6": 25, "fault": RESET_FAULT}[kind]
+    wait2 = {"hang1": 2 * ARM_VALUE * TCO_TICK_S, "hang6": 2 * 25 * TCO_TICK_S, "fault": 0.0}[kind] * (1 + RESET_TOL)
 
     def fn(b):
         s, bad = b.ctx["seeds"], b.ctx["bad"][kind]
@@ -1478,17 +1880,24 @@ def hang_boot(kind):
             return m1["line"] + "; writes 1024; TCO armed 100; the bad seed started", \
                 first.group(0).decode().strip() if first else "nothing", p
         b.case("first", c_first)
-        second = tw.wait_line_n(rb"chooser: start [^\r\n]*\r\n", 2, window[1] + 20) if first else None
+        second = tw.wait_line_n(rb"chooser: start [^\r\n]*\r\n", 2, wait2 + FIRMWARE_S + 20) if first else None
 
         def c_reset():
             t1 = tw.time_at(first.end() - 1) if first else None
             t2 = tw.time_at(second.end() - 1) if second else None
-            p = judge_reset(t1, t2, window) if first else ["no first start"]
-            exp = [e for e in tw.ev(0) if e[1] == "X"]
-            if kind != "fault" and len(exp) < 2:
-                p.append("the TCO expired %d times before the reset, not twice" % len(exp))
-            return "the next start %.0f to %.0f s after the try's line" % window, \
-                ("%.1f s" % (t2 - t1)) if (first and second) else "none", p
+            if not first:
+                return "the try's start", "none", ["no first start"]
+            if kind == "fault":
+                p = judge_reset(t1, t2, window)
+                return "the next start within %.0f s of the try's line (a triple fault, then the firmware)" % window[1], \
+                    ("%.1f s" % (t2 - t1)) if second else "none", p
+            ev = tw.ev(0, stream_pos(tw.ev(0), b"chooser: start", chooser_window(tw, 1)[1] or 0) or None)
+            p = judge_reset_trace(ev, window, t2)
+            t_arm, _, t_exp = tco_reset_times(ev)
+            return "in the trace: armed with %d, the second expiry %.0f s later (within %d %%), the next start within " \
+                "%.0f s" % (window, 2 * window * TCO_TICK_S, RESET_TOL * 100, FIRMWARE_S), \
+                ("expiry %.1f s after the arming, the next line %.1f s after it" % (t_exp - t_arm, t2 - t_exp)
+                 if (t_arm and t_exp and t2) else "no reset seen"), p
         b.case("reset", c_reset)
 
         def c_second():
@@ -1504,9 +1913,11 @@ def hang_boot(kind):
             r = tw.wait_line_n(READY, 1, BOOT_S) if second else None
             if not r:
                 return "the good seed's ready line", "none", ["no ready line"]
+            tw.wait_line_n(re.escape(LIVE_LINE_I8042), 1, 20)
             p = judge_evidence_seed(tw.since(second.end()))
             ex, pp = facts_judge(tw, {"place": "file", "try": "no", "sha": sha16(s["seed"])})
-            return "the good seed (the file), its live part not blamed (no S8: recovery)", came_of(ex), p + pp
+            return "the good seed (the file) loads its live part and does not blame it (no S8: recovery)", came_of(ex), \
+                p + pp
         b.case("seed", c_seed)
         for sec in m1["landed"] + m2["landed"]:
             b.expect(sec, m2["final"][sec])
@@ -1570,7 +1981,7 @@ def esp_replace(b, chooser_path):
 # ============================================================ boots: the road (items 6 and 7) =
 
 
-def road_start(b, notes=GENERIC, plant=None):
+def road_start(b, notes=GENERIC, plant=None, entries=()):
     """The first image (7.4) with the release chooser and the seed under test as SEED.EFI."""
     s = b.ctx["seeds"]
     os.makedirs(b.work, exist_ok=True)
@@ -1578,8 +1989,48 @@ def road_start(b, notes=GENERIC, plant=None):
     open(cpath, "wb").write(b.ctx["chooser"]["release"])
     esp = os.path.join(b.work, "esp.img")
     build_esp9(esp, cpath, s["seed"])
-    b.make(esp, notes, [], plant)
+    b.make(esp, notes, list(entries), plant)
     return b.start()
+
+
+class GuestClock:
+    """Ruling 95: the five minutes judged by the guest's own clock. Samples of (host time, the guest's ms) from
+    the obs page; host times are mapped to the guest's seconds through the line the first and last samples
+    make. With fewer than two samples it is not known, and the case says so."""
+
+    def __init__(self, tw):
+        self.tw, self.samples, self.errors = tw, [], []
+
+    def sample(self):
+        try:
+            self.samples.append(self.tw.guest_ms())
+        except Exception as exc:   # noqa: BLE001
+            self.errors.append("%s: %s" % (type(exc).__name__, exc))
+
+    def to_guest(self, t):
+        (h1, g1), (h2, g2) = self.samples[0], self.samples[-1]
+        rate = (g2 - g1) / (h2 - h1) if h2 > h1 else 1.0
+        return (g1 + (t - h1) * rate) / 1000.0
+
+    def known(self):
+        return len(self.samples) >= 2 and self.samples[-1][0] - self.samples[0][0] > 30
+
+    def judged(self, t_ready, t_nk, holds=(), last_human=None):
+        """judge_five in the guest's seconds."""
+        if not self.known():
+            return ["the guest's clock could not be read from the obs page (%s)" % ("; ".join(self.errors[:1]) or
+                                                                                    "too few samples")]
+        g0 = self.to_guest(t_ready)
+        rel = lambda t: self.to_guest(t) - g0
+        return judge_five(0.0, rel(t_nk) if t_nk is not None else None,
+                          [(rel(t_ready + a), rel(t_ready + b_)) for a, b_ in holds],
+                          rel(last_human) if last_human is not None else None)
+
+    def wait_sampling(self, until, every=60.0):
+        """Sleep until the host time until, a sample every minute."""
+        while time.time() < until:
+            time.sleep(min(every, max(0.0, until - time.time())))
+            self.sample()
 
 
 class Road:
@@ -1591,6 +2042,7 @@ class Road:
         self.place = 1
         self.first_end = None
         self.want_end = None
+        self.i_reset = None             # after try_: the trace's index where the next start's firmware began
 
     def step(self, name, fn):
         """A case of its own, or with name None the step's (waited, came, problems) for a case that holds it."""
@@ -1604,9 +2056,10 @@ class Road:
 
         def c():
             i0 = tw.sync()
-            ex, p = ask(tw, ch.o_begin(len(data), shahex(data)), "seed begin", None,
-                        b"seed: begin %s %04x" % (NAMES[place].encode(), sectors_of(len(data))))
-            p += judge_writes(tw.ev(i0, tw.sync()), [PLACE_AT[place]])
+            want = b"seed: begin %s %04x" % (NAMES[place].encode(), sectors_of(len(data)))
+            ex, p = ask(tw, ch.o_begin(len(data), shahex(data)), "seed begin", None, want)
+            ev = tw.ev(i0, tw.sync())
+            p += judge_writes(ev, [PLACE_AT[place]]) + (judge_readback(ev, want) if not p else [])
             self.b.expect(PLACE_AT[place], Z)
             return "seed: begin %s %04x; writes %d" % (NAMES[place], sectors_of(len(data)), PLACE_AT[place]), came_of(ex), \
                 p + self.b.disk_problems()
@@ -1636,9 +2089,12 @@ class Road:
             ex, p = ask(tw, ch.o_word(b"seed end"), "seed end", None, want)
             self.first_end = ex["raw"]
             self.want_end = want
-            p += judge_writes(tw.ev(i0, tw.sync()), [PLACE_AT[self.place]])
+            ev = tw.ev(i0, tw.sync())
+            seeds = range(PLACE_AT[self.place] + 1, PLACE_AT[self.place] + 1 + self.n)
+            p += judge_writes(ev, [PLACE_AT[self.place]]) + (judge_readback(ev, want, seeds) if not p else [])
             self.b.expect(PLACE_AT[self.place], hdr_pack(self.place, self.data))
-            return want.decode() + "; the header written", came_of(ex), p + self.b.disk_problems()
+            return want.decode() + "; every seed sector read, the header written and read back", came_of(ex), \
+                p + self.b.disk_problems()
         return self.step(name, c)
 
     def end_again(self, name="end-again"):
@@ -1651,20 +2107,37 @@ class Road:
             p = [] if first is not None and ch.answer_in(first) == self.want_end else \
                 ["the first seed end was not answered %r, so there is no repeat to judge" % (self.want_end or b"").decode()]
             p += judge_same_bytes(first, answer_line(ex["raw"]))
-            p += judge_no_io(tw.ev(i0, tw.sync()), set(range(PLACE_AT[self.place], PLACE_AT[self.place] + 2048)) | {1024, 1032})
-            return "the first answer again, byte for byte; nothing read or written", came_of(ex), p
+            ev = tw.ev(i0, tw.sync())          # 7.6 reads the record afresh for every seed order: those reads may come
+            p += judge_no_io(ev, set(range(PLACE_AT[self.place], PLACE_AT[self.place] + 2048)))
+            p += judge_writes(ev, [])
+            return "the first answer again, byte for byte; the place not read, nothing written", came_of(ex), p
         return self.step(name, c)
 
-    def try_(self, seq, record_at, good=0, name="try"):
+    def try_(self, seq, record_at, good=0, name="try", reset=True):
+        """seed try: the record written and read back, the answer; with reset, then germos restart's road: the
+        old driver's flush before the reset (ruling 96), and the next start's first firmware line."""
         tw = self.tw
 
         def c():
             i0 = tw.sync()
             want = b"seed: try %s %08x" % (NAMES[self.place].encode(), seq)
             ex, p = ask(tw, ch.o_word(b"seed try"), "seed try", None, want)
-            p += judge_writes(tw.ev(i0, tw.sync()), [record_at])
+            ev = tw.ev(i0, tw.sync())
+            p += judge_writes(ev, [record_at]) + (judge_readback(ev, want) if not p else [])
             self.b.expect(record_at, rec_pack(seq, good, 1, self.place, len(self.data), hashlib.sha256(self.data).digest()))
-            return want.decode() + "; the record written at %d" % record_at, came_of(ex), p + self.b.disk_problems()
+            p += self.b.disk_problems()                  # before the reset: the next start's writes are its own
+            self.i_reset = i0
+            if reset and not p:
+                i_w = next((i0 + k for k, e in enumerate(ev) if e[1] == "W"), i0)
+                if tw.wait_line_n(rb"BdsDxe: loading", tw.since(0).count(b"BdsDxe: loading") + 1, 30) is None:
+                    p.append("no reset within 30 s of the try's answer")
+                else:
+                    tw.sync()
+                    evs = tw.ev(0)
+                    p += judge_flush_before_reset(evs, i_w)
+                    self.i_reset = stream_pos(evs, b"BdsDxe: loading", i_w) or i0
+            return want.decode() + "; the record written at %d and read back%s" % (
+                record_at, "; the flush, then the reset" if reset else ""), came_of(ex), p
         return self.step(name, c)
 
 
@@ -1718,7 +2191,7 @@ def road_boot(b):
     disk1.update(place_sectors(1, data))
     disk1[RECORD_AT[1]] = rec_pack(2, 0, 1, 1, len(data), hashlib.sha256(data).digest())
     m2 = model_chooser(disk1, {}, set())
-    i_sync = tw.sync()
+    i_sync = r.i_reset if r.i_reset is not None else tw.sync()
     next_start_case(b, tw, 2, m2, "start2", i_sync, tco=(True, False, False))
     b.case("facts2", lambda: facts_case(tw, {"place": "a", "try": "yes", "sha": sha16(data), "seq": "00000003",
                                             "good": "file", "state": "trying"}))
@@ -1736,9 +2209,10 @@ def road_boot(b):
         want = b"seed: kept a 00000004"
         ex, p = ask(tw, ch.o_keep(3), "seed keep", None, want)
         ev = tw.ev(i0, tw.sync())
-        p += judge_writes(ev, [RECORD_AT[1]]) + judge_flush(ev, RECORD_AT[1], want)
+        p += judge_writes(ev, [RECORD_AT[1]]) + judge_flush(ev, RECORD_AT[1], want) + judge_readback(ev, want)
         b.expect(RECORD_AT[1], rec_pack(4, 1, 0))
-        return want.decode() + "; the record at 1032, then the flush, then the answer", came_of(ex), p + b.disk_problems()
+        return want.decode() + "; the record at 1032, read back, then the flush, then the answer", came_of(ex), \
+            p + b.disk_problems()
     b.case("keep", c_keep)
     b.case("facts-kept", lambda: facts_case(tw, {"place": "a", "try": "yes", "seq": "00000004", "good": "a",
                                                 "state": "settled"}))
@@ -1803,7 +2277,7 @@ def kill_boot(stage):
                 if stage in ("end", "try", "c1", "keep"):
                     steps.append(lambda: r.end(None))
                 if stage in ("try", "c1", "keep"):
-                    steps.append(lambda: r.try_(2, RECORD_AT[1], name=None))
+                    steps.append(lambda: r.try_(2, RECORD_AT[1], name=None, reset=False))
                 for call in steps:
                     w, c, p = call()
                     said.append(c[:50])
@@ -1867,30 +2341,55 @@ KILL_CASES = ["upto", "killed", "next", "facts", "disk"]
 
 
 def never_kept_boot(b):
-    """5.4, the five minutes, with the chooser: a try started and never kept restarts by itself at 300 s, and
-    the chooser then finds `trying`: fail, the good one."""
+    """5.4, the five minutes, with the chooser and the HP's two live parts (ruling 84): a try started, healthy
+    and never kept restarts by itself at 300 s of its own clock (rulings 91, 95), the old driver's flush before
+    the reset (96), and the chooser then finds `trying`: fail, the good one."""
     s = b.ctx["seeds"]
     data = s["pad"]
     sha = hashlib.sha256(data).digest()
     plant = {RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(2, 0, 1, 1, len(data), sha)}
     plant.update(place_sectors(1, data))
-    tw = road_start(b, plant=plant)
+    notes, disk_sha = live_disk_notes()
+    tw = road_start(b, notes, plant, live_entries())           # ruling 84: the HP's two live parts
     m1 = model_chooser(plant, {}, set())
     line, i_ready = next_start_case(b, tw, 1, m1, "start1", tco=(True, False, False))
-    t_ready = tw.time_at(tw.wait_line_n(READY, 1, 5).end() - 1) if i_ready is not None else None
-    nk = tw.wait_line_n(rb"seed: not kept [0-9a-f]{8}\r\n", 1, KEEP_S + 40) if t_ready else None
+    r = tw.wait_line_n(READY, 1, 5) if i_ready is not None else None
+    t_ready = tw.time_at(r.end() - 1) if r else None
+    clock = GuestClock(tw)
+    if t_ready:
+        clock.sample()
+
+    def c_live():                                              # ruling 91: healthy, and still not kept
+        if t_ready is None:
+            return "the ready line", "none", ["no ready line"]
+        tw.wait_line_n(rb"S8: healthy", 1, 120)
+        ex, p = facts_judge(tw, {"place": "a", "try": "yes", "state": "trying", "health": "yes"})
+        p = judge_live(tw.since(0), tw.obs_disk(), disk_sha) + p
+        return "both live parts loaded, S8: healthy, facts: health yes, state trying", came_of(ex), p
+    b.case("live", c_live)
+    nk = None
+    if t_ready:
+        clock.wait_sampling(t_ready + KEEP_S - 10)
+        nk = tw.wait_line_n(rb"seed: not kept [0-9a-f]{8}\r\n", 1, 50)
+        clock.sample()
 
     def c_five():
         if t_ready is None:
             return "the ready line", "none", ["no ready line"]
         t = tw.time_at(nk.end() - 1) if nk else None
-        p = judge_five(t_ready, t)
+        p = clock.judged(t_ready, t)
         if nk and ch.answer_in(nk.group(0).rstrip(b"\r\n")) != b"seed: not kept":
             p.append("'seed: not kept' not sealed")
-        return "seed: not kept at 300 s, sealed", ("%.1f s" % (t - t_ready)) if nk else "none in %.0f s" % (KEEP_S + 40), p
+        if nk:
+            tw.wait_line_n(rb"chooser: start [^\r\n]*\r\n", 2, BOOT_S)
+            tw.sync()
+            p += judge_flush_before_reset(tw.ev(0), stream_pos(tw.ev(0), b"seed: not kept") or 0, "'seed: not kept'")
+        return "seed: not kept at 300 s of the guest's clock, sealed, then the flush and the reset", \
+            ("%.1f s of the guest's" % (clock.to_guest(t) - clock.to_guest(t_ready))) if (nk and clock.known()) else \
+            ("none in %.0f s" % (KEEP_S + 40) if not nk else "its clock unknown"), p
     b.case("five", c_five)
     m2 = model_chooser(m1["final"], {}, set())
-    i_s = tw.sync()
+    i_s = (stream_pos(tw.ev(0), b"seed: not kept") if nk else None) or tw.sync()
     next_start_case(b, tw, 2, m2, "start2", i_s, tco=(False, True, False))
     b.case("facts2", lambda: facts_case(tw, {"place": "file", "try": "no", "seq": "00000004", "good": "file",
                                             "state": "failed"}))
@@ -1946,7 +2445,7 @@ def lost_boot(variant):
             r.try_(2, RECORD_AT[1], name="try-again")
             m2 = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(2, 0, 1, 1, len(data),
                                hashlib.sha256(data).digest()), **place_sectors(1, data)}, {}, set())
-            next_start_case(b, tw, 2, m2, "start2")
+            next_start_case(b, tw, 2, m2, "start2", r.i_reset if r.i_reset is not None else tw.sync())
 
             def c_keep_q():
                 i0 = tw.sync()
@@ -2029,13 +2528,18 @@ def upload_boot(b):
         (ch.o_word(b"seed try"), "seed try", None, b"seed: order")], "seed: order to put, end and try with no upload"))
     b.case("size", orders_case(b, tw, [
         (ch.o_begin(0, one_sha), "seed begin", None, b"seed: size"),
-        (ch.o_begin(CAPACITY + 1, one_sha), "seed begin", None, b"seed: size")], "seed: size to 0 and 1,048,065 bytes"))
+        (ch.o_begin(CAPACITY + 1, one_sha), "seed begin", None, b"seed: size"),
+        (ch.o_begin(0x80000001, one_sha), "seed begin", None, b"seed: size"),       # ruling 92: the high bits
+        (ch.o_begin(0xFFFFFFFF, one_sha), "seed begin", None, b"seed: size")],
+        "seed: size to 0, 1,048,065, 80000001 and ffffffff bytes"))
     r = Road(b, tw, data)
     r.begin(1)
     b.case("put-range", orders_case(b, tw, [
         (ch.o_put(n, bytes(SECTOR)), "seed put", n, b"seed: order"),
-        (ch.o_put(2046, bytes(SECTOR)), "seed put", 2046, b"seed: order")],
-        "seed: order to a put at or past the upload's sector count"))
+        (ch.o_put(2046, bytes(SECTOR)), "seed put", 2046, b"seed: order"),
+        (ch.o_put(0x8000, bytes(SECTOR)), "seed put", 0x8000, b"seed: order"),          # ruling 92
+        (ch.o_put(0xFFFF, bytes(SECTOR)), "seed put", 0xFFFF, b"seed: order")],
+        "seed: order to a put at or past the upload's sector count, 8000 and ffff among them"))
     order = list(range(n - 1, -1, -1)) + [5]
 
     def c_puts():
@@ -2095,7 +2599,8 @@ def upload_boot(b):
         i0 = tw.sync()
         want = b"seed: try a 00000002"
         ex, p = ask(tw, ch.o_word(b"seed try"), "seed try", None, want)
-        p += judge_writes(tw.ev(i0, tw.sync()), [RECORD_AT[1]])
+        ev = tw.ev(i0, tw.sync())
+        p += judge_writes(ev, [RECORD_AT[1]]) + (judge_readback(ev, want) if not p else [])
         b.expect(RECORD_AT[1], rec_pack(2, 0, 1, 1, 1, hashlib.sha256(b"M").digest()))
         if not ex["answers"] or ex["answers"][0] != want:
             return want.decode() + "; the record at 1032; order: restart; the restart", came_of(ex), \
@@ -2106,7 +2611,12 @@ def upload_boot(b):
             p.append("no order: restart after the try")
         if not again:
             p.append("no restart")
-        return want.decode() + "; the record at 1032; order: restart; the restart", came_of(ex), p + b.disk_problems()
+        else:
+            tw.sync()
+            i_w = next((i0 + k for k, e in enumerate(ev) if e[1] == "W"), i0)
+            p += judge_flush_before_reset(tw.ev(0), i_w)
+        return want.decode() + "; the record at 1032, read back; order: restart; the flush; the restart", came_of(ex), \
+            p + b.disk_problems()
     b.case("try", c_try)
 
     def c_after():
@@ -2160,7 +2670,7 @@ def keep_boot(b):
         ex, p = ask(tw, ch.o_keep(3), "seed keep", None, want)
         ev = tw.ev(i0, tw.sync())
         p += judge_writes(ev, [RECORD_AT[1]], {"the good place": range(2048, 4096), "the newest copy": [RECORD_AT[0]]})
-        p += judge_flush(ev, RECORD_AT[1], want)
+        p += judge_flush(ev, RECORD_AT[1], want) + judge_readback(ev, want)
         b.expect(RECORD_AT[1], rec_pack(4, 1, 0))
         return want.decode() + "; the record at 1032, flushed, then the answer", came_of(ex), p + b.disk_problems()
     b.case("keep", c_keep)
@@ -2298,7 +2808,8 @@ def try_refusals_boot(b):
 
 def five_boot(kind):
     """5.4, the five minutes held back by the owner (ruling 35): 'line', their text on the prompt line from
-    290 s to 320 s; 'keys', a mouse move every second from 293 s to 318 s."""
+    290 s to 320 s; 'keys', a mouse move every second from 293 s to 318 s; 'sitting', a sitting from 290 s to
+    320 s (ruling 96). Judged by the guest's own clock (ruling 95), the flush before the reset."""
     def fn(b):
         s = b.ctx["seeds"]
         data = s["pad"]
@@ -2308,8 +2819,12 @@ def five_boot(kind):
         tw = standin_make(b, ho(b, 1, True, 3, "try", data), plant=plant)
         r = tw.wait_line_n(READY, 1, 5)
         t_ready = tw.time_at(r.end() - 1) if r else time.time()
+        clock = GuestClock(tw)
+        clock.sample()
         rx = rb"seed: not kept [0-9a-f]{8}\r\n"
         holds, early = [], None
+        start_at = {"line": 290, "keys": 293, "sitting": 290}[kind]
+        clock.wait_sampling(t_ready + start_at - 30)
 
         def until(t):
             return tw.wait_line_n(rx, 1, max(0.0, t_ready + t - time.time()))
@@ -2322,6 +2837,15 @@ def five_boot(kind):
                 early = until(320)
                 tw.key("backspace")
                 holds = [(t_from, time.time() - t_ready)]
+        elif kind == "sitting":                  # ruling 96: a sitting holds the five minutes
+            early = until(290)
+            if not early:
+                pos = tw.mark()
+                tw.typed("! trial\n", pos)
+                t_from = time.time() - t_ready
+                early = until(320)
+                tw.type("\x1b")
+                holds = [(t_from, time.time() - t_ready)]
         else:
             early = until(293)
             t = 293
@@ -2331,22 +2855,252 @@ def five_boot(kind):
                 early = until(t)
         last = tw.last_human if tw.last_human else None
         nk = early or tw.wait_line_n(rx, 1, 40)
+        clock.sample()
 
         def c_five():
             t = tw.time_at(nk.end() - 1) if nk else None
-            p = judge_five(t_ready, t, holds, last)
-            return "seed: not kept held back by the owner's %s, then at the first turn after" % kind, \
-                ("%.1f s after the ready line" % (t - t_ready)) if nk else "none", p
+            p = clock.judged(t_ready, t, holds, last)
+            if nk and clock.known():
+                came = "%.1f s of the guest's after the ready line" % (clock.to_guest(t) - clock.to_guest(t_ready))
+            else:
+                came = "none" if not nk else "its clock unknown"
+            return "seed: not kept held back by the owner's %s, then at the first turn after (the guest's clock)" % kind, \
+                came, p
         b.case("five", c_five)
 
         def c_restart():
             p = [] if tw.wait_line_n(rb"order: restart\r\n", 1, 10) else ["no order: restart"]
             p += [] if tw.wait_line_n(rb"standin: alive", 2, 60) else ["no restart"]
-            return "order: restart, then the restart", "-", p
+            if not p:
+                tw.sync()
+                p += judge_flush_before_reset(tw.ev(0), stream_pos(tw.ev(0), b"seed: not kept") or 0, "'seed: not kept'")
+            return "order: restart, the flush, then the restart", "-", p
         b.case("restart", c_restart)
         tw.kill()
         b.case("disk", lambda: ("the whole disk", "compared", b.disk_problems()))
     return fn
+
+
+QUIET_UNTIL = 320.0                          # ruling 91: the boots that must not restart live this long
+
+
+def quiet_boot(kind):
+    """Ruling 91, the five minutes the other way: 'tryno', a start with try no (from a, settled); 'kept', a try
+    kept at once: each lives past 320 s of the guest's clock with no 'seed: not kept' and no restart."""
+    def fn(b):
+        s = b.ctx["seeds"]
+        data = s["pad"]
+        sha = hashlib.sha256(data).digest()
+        if kind == "tryno":
+            plant = {RECORD_AT[1]: rec_pack(5, 1, 0)}
+            plant.update(place_sectors(1, data))
+            tw = standin_make(b, ho(b, 1, False, 5, "good", data), plant=plant)
+        else:
+            plant = {RECORD_AT[0]: rec_pack(3, 0, 2, 1, len(data), sha), RECORD_AT[1]: rec_pack(2, 0, 1, 1, len(data), sha)}
+            plant.update(place_sectors(1, data))
+            tw = standin_make(b, ho(b, 1, True, 3, "try", data), plant=plant)
+        r = tw.wait_line_n(READY, 1, 5)
+        t_ready = tw.time_at(r.end() - 1) if r else time.time()
+        pos_ready = r.end() if r else 0
+        clock = GuestClock(tw)
+        clock.sample()
+        if kind == "kept":
+            def c_keep():
+                want = b"seed: kept a 00000004"
+                ex, p = ask(tw, ch.o_keep(3), "seed keep", None, want)
+                b.expect(RECORD_AT[1], rec_pack(4, 1, 0))
+                return want.decode() + " at once", came_of(ex), p
+            b.case("keep", c_keep)
+        clock.wait_sampling(t_ready + QUIET_UNTIL)
+        end = time.time() + 30
+        while clock.known() and clock.to_guest(time.time()) - clock.to_guest(t_ready) < QUIET_UNTIL and time.time() < end:
+            time.sleep(1.0)
+            clock.sample()
+
+        def c_quiet():
+            p = judge_quiet_past(tw.since(pos_ready), t_ready, QUIET_UNTIL, tw.time_at)
+            if not clock.known():
+                p.append("the guest's clock could not be read from the obs page")
+            facts_ex, pf = facts_judge(tw, {"try": "yes" if kind == "kept" else "no"})
+            return "no seed: not kept, no restart, %.0f s of the guest's clock after the ready line (%s)" % (
+                QUIET_UNTIL, "try no" if kind == "tryno" else "kept"), \
+                ("%.0f s of the guest's" % (clock.to_guest(time.time()) - clock.to_guest(t_ready))) if clock.known() \
+                else "-", p + pf
+        b.case("quiet", c_quiet)
+        tw.kill()
+        b.case("disk", lambda: ("the whole disk", "compared", b.disk_problems()))
+    return fn
+
+
+def second_boot(b):
+    """Ruling 83's `second`, with the HP's two live parts (ruling 84): started by the stand-in from a after a
+    keep (1024 `trying` seq 3, good the file, try a; 1032 `settled` seq 4, good a): the upload goes to b, its
+    end, then the try's record to 1024, seq 5, good a, try b, read back; the flush, the restart. The live parts
+    loaded, nothing called outside a turn, no error."""
+    s = b.ctx["seeds"]
+    data = s["pad"]
+    sha = hashlib.sha256(data).digest()
+    plant = {RECORD_AT[0]: rec_pack(3, 0, 2, 1, len(data), sha), RECORD_AT[1]: rec_pack(4, 1, 0)}
+    plant.update(place_sectors(1, data))
+    notes, disk_sha = live_disk_notes()
+    tw = standin_make(b, ho(b, 1, False, 4, "good", data), notes, live_entries(), plant)
+    b.case("facts", lambda: facts_case(tw, {"place": "a", "try": "no", "seq": "00000004", "good": "a",
+                                           "state": "settled"}))
+
+    def c_live():
+        tw.wait_line_n(rb"S8: healthy", 1, 120)
+        ex, p = facts_judge(tw, {"health": "yes"})
+        return "both live parts loaded, S8: healthy, facts: health yes", came_of(ex), \
+            judge_live(tw.since(0), tw.obs_disk(), disk_sha) + p
+    b.case("live", c_live)
+    r = Road(b, tw, data)
+    r.begin(2, name="begin-b")
+    r.puts(name="puts-b")
+    r.end(name="end-b")
+    r.try_(5, RECORD_AT[0], good=1, name="try-b")
+
+    def c_after():
+        ok = tw.wait_line_n(rb"standin: alive", 2, 60)
+        p = [] if ok else ["no restart"]
+        p += judge_live(tw.since(0), None, disk_sha)[:-1] if ok else []
+        return "the restart; the live parts' words still clean", "-", p
+    b.case("after", c_after)
+    tw.kill()
+    b.case("disk", lambda: ("the whole disk (the notes store may gain the boots' notes)", "compared", b.disk_problems()))
+
+
+def second_keep_boot(b):
+    """Ruling 83's `second-keep`: 1024 `try` seq 5, 1032 `trying` seq 6, good a, try b, started by the stand-in
+    from b with try yes: seed: kept b 00000007, the record to 1024, read back and flushed before the answer."""
+    s = b.ctx["seeds"]
+    data = s["pad"]
+    sha = hashlib.sha256(data).digest()
+    plant = {RECORD_AT[0]: rec_pack(5, 1, 1, 2, len(data), sha), RECORD_AT[1]: rec_pack(6, 1, 2, 2, len(data), sha)}
+    plant.update(place_sectors(1, data))
+    plant.update(place_sectors(2, data))
+    tw = standin_make(b, ho(b, 2, True, 6, "try", data), plant=plant)
+    b.case("facts", lambda: facts_case(tw, {"place": "b", "try": "yes", "seq": "00000006", "good": "a",
+                                           "state": "trying"}))
+
+    def c_keep():
+        i0 = tw.sync()
+        want = b"seed: kept b 00000007"
+        ex, p = ask(tw, ch.o_keep(6), "seed keep", None, want)
+        ev = tw.ev(i0, tw.sync())
+        p += judge_writes(ev, [RECORD_AT[0]], {"the good place": range(2048, 4096), "the try's place": range(4096, 6144),
+                                              "the newest copy": [RECORD_AT[1]]})
+        p += judge_flush(ev, RECORD_AT[0], want) + judge_readback(ev, want)
+        b.expect(RECORD_AT[0], rec_pack(7, 2, 0))
+        return want.decode() + "; the record at 1024, read back, flushed, then the answer", came_of(ex), \
+            p + b.disk_problems()
+    b.case("keep", c_keep)
+    b.case("facts-kept", lambda: facts_case(tw, {"seq": "00000007", "good": "b", "state": "settled"}))
+    tw.kill()
+    b.case("disk", lambda: ("the whole disk", "compared", b.disk_problems()))
+
+
+def big_c_boot(b):
+    """Ruling 83: the big upload into c, its last sector partition sector 8,191: started from b, good a."""
+    s = b.ctx["seeds"]
+    plant = {RECORD_AT[1]: rec_pack(2, 1, 0)}
+    plant.update(place_sectors(1, s["pad"]))
+    plant.update(place_sectors(2, s["pad"]))
+    tw = standin_make(b, ho(b, 2, False, 2, "good", s["pad"]), plant=plant)
+    r = Road(b, tw, s["big"])
+    r.begin(3, name="begin-big-c")
+    r.puts(name="puts-big-c")
+    r.end(name="end-big-c")
+    tw.kill()
+    b.case("disk", lambda: ("the whole disk, place c's last sector 8,191 written", "compared",
+                            b.disk_problems() + ([] if ESP_FIRST + 8191 in b.overlay else ["8,191 never expected"])))
+
+
+def max_seq_boot(b):
+    """Rulings 80 and 89: at seq ffffffff the next record's seq is 0, not valid, so it does not read back: keep
+    and try answer seed: disk, nothing is kept and nothing restarts. The copy written (if the seed writes before
+    it reads back) holds exactly the record with seq 0."""
+    s = b.ctx["seeds"]
+    data = s["pad"]
+    sha = hashlib.sha256(data).digest()
+    plant = {RECORD_AT[0]: rec_pack(0xFFFFFFFF, 0, 2, 1, len(data), sha)}
+    plant.update(place_sectors(1, data))
+    tw = standin_make(b, ho(b, 1, True, 0xFFFFFFFF, "try", data), plant=plant)
+
+    def disk_answer(line, order, wrec, what):
+        i0 = tw.sync()
+        ex, p = ask(tw, line, order, None, b"seed: disk")
+        ev = tw.ev(i0, tw.sync())
+        inside, _ = part_writes(ev)
+        if inside not in ([], [RECORD_AT[1]]):
+            p.append("the boot partition's writes were %r, not none or the other copy" % inside)
+        if inside:
+            b.expect(RECORD_AT[1], wrec)
+        p += b.disk_problems()
+        return p, ex
+
+    def c_keep():
+        p, ex = disk_answer(ch.o_keep(0xFFFFFFFF), "seed keep", rec_pack(0, 1, 0), "keep")
+        ex2, p2 = facts_judge(tw, {"seq": "ffffffff", "state": "trying", "good": "file"})
+        return "seed: disk to keep ffffffff; nothing kept (facts: seq ffffffff, trying)", came_of(ex), p + p2
+    b.case("keep-max", c_keep)
+
+    def c_try():
+        plant_now(b, RECORD_AT[0], rec_pack(0xFFFFFFFF, 0, 3, 1, len(data), sha))
+        plant_now(b, RECORD_AT[1], Z) if ESP_FIRST + RECORD_AT[1] in b.overlay else None
+        p = []
+        for step in (lambda: ask(tw, ch.o_begin(1, shahex(b"M")), "seed begin", None, b"seed: begin b 0001"),
+                     lambda: ask(tw, ch.o_put(0, b"M" + bytes(511)), "seed put", 0, b"seed: put 0000"),
+                     lambda: ask(tw, ch.o_word(b"seed end"), "seed end", None, b"seed: end b %s" % sha16(b"M").encode())):
+            ex, pp = step()
+            p += pp
+        b.expect(PLACE_AT[2] + 1, b"M" + bytes(511))
+        b.expect(PLACE_AT[2], hdr_pack(2, b"M"))
+        pos = tw.mark()
+        pp, ex = disk_answer(ch.o_word(b"seed try"), "seed try", rec_pack(0, 0, 1, 2, 1, hashlib.sha256(b"M").digest()), "try")
+        p += pp
+        time.sleep(8.0)
+        later = tw.since(pos)
+        if b"order: restart" in later or b"standin: alive" in later:
+            p.append("a restart after seed: disk")
+        return "seed: disk to try at seq ffffffff (newest failed); no order: restart, no restart in 8 s", came_of(ex), p
+    b.case("try-max", c_try)
+    tw.kill()
+    b.case("disk", lambda: ("the whole disk", "compared", b.disk_problems()))
+
+
+def readback_boot(b):
+    """Ruling 89: a byte changed on the disk after its put and before seed end: seed: wrong with the sum of what
+    is on the disk; every seed sector read before the answer; the sector put again, then seed: end."""
+    s = b.ctx["seeds"]
+    data = s["pad"]
+    tw = standin_make(b, ho(b))
+    r = Road(b, tw, data)
+    r.begin(1)
+    r.puts()
+    bad = bytearray(data)
+    bad[5 * SECTOR + 17] ^= 0xFF
+
+    def c_wrong():
+        sec = bytes(bad[5 * SECTOR:6 * SECTOR])
+        plant_now(b, PLACE_AT[1] + 6, sec)
+        i0 = tw.sync()
+        want = b"seed: wrong %s" % sha16(bytes(bad)).encode()
+        ex, p = ask(tw, ch.o_word(b"seed end"), "seed end", None, want)
+        ev = tw.ev(i0, tw.sync())
+        p += judge_writes(ev, []) + (judge_readback(ev, want, range(PLACE_AT[1] + 1, PLACE_AT[1] + 1 + r.n)) if not p else [])
+        return want.decode() + " (a byte changed on the disk), every sector read, nothing written", came_of(ex), \
+            p + b.disk_problems()
+    b.case("end-wrong-disk", c_wrong)
+
+    def c_again():
+        i0 = tw.sync()
+        ex, p = ask(tw, ch.o_put(5, data[5 * SECTOR:6 * SECTOR]), "seed put", 5, b"seed: put 0005")
+        b.expect(PLACE_AT[1] + 6, data[5 * SECTOR:6 * SECTOR])
+        return "sector 5 put again", came_of(ex), p + judge_readback(tw.ev(i0, tw.sync()), b"seed: put 0005")
+    b.case("put-again", c_again)
+    r.end(name="end-right")
+    tw.kill()
+    b.case("disk", lambda: ("the whole disk", "compared", b.disk_problems()))
 
 
 SEED_ORDERS = ("seed begin", "seed put", "seed end", "seed try", "seed keep")
@@ -2446,7 +3200,7 @@ def refuse_sitting_boot(b):
         want = b"seed: kept a 00000004"
         ex, pp = ask(tw, ch.o_keep(3), "seed keep", None, want)
         ev = tw.ev(i0, tw.sync())
-        p += pp + judge_writes(ev, [RECORD_AT[1]]) + judge_flush(ev, RECORD_AT[1], want)
+        p += pp + judge_writes(ev, [RECORD_AT[1]]) + judge_flush(ev, RECORD_AT[1], want) + judge_readback(ev, want)
         b.expect(RECORD_AT[1], rec_pack(4, 1, 0))
         tw.type("\x1b")
         return "in a sitting: a damaged keep hand: ?, then " + want.decode(), came_of(ex), p + b.disk_problems()
@@ -2568,7 +3322,13 @@ def specs():
         Spec("header-over", "chooser", "6", EX_CASES, planted_boot("header-over")),
         Spec("one-byte-try", "chooser", "6", EX_CASES, planted_boot("one-byte-try")),
         Spec("range", "chooser", "6", EX_CASES, planted_boot("range")),
+        Spec("note-past", "chooser", "6", EX_CASES, ex_boot("r0=1:file:settled r1=2:file:try:a place=a note=lost",
+                                                            past=True)),
     ]
+    for kind in ("range-try", "range-good", "return-try", "return-good", "return-file", "junk-file"):   # rulings 97, 88
+        out.append(Spec(kind, "chooser", "6", EX_CASES, planted_boot(kind)))
+    for f in tuple(S0_FIELDS) + ("unread",):                                                           # ruling 96
+        out.append(Spec("s0-" + f, "chooser", "6", EX_CASES, planted_boot("s0-" + f)))
     for name in BAD_FIELDS + ("equal", "max-settled", "max-try"):
         out.append(Spec("rec-" + name, "chooser", "6", EX_CASES, field_boot(name)))
     out += [
@@ -2576,19 +3336,20 @@ def specs():
         Spec("hang6", "chooser", "6", ["first", "reset", "second", "seed", "disk"], hang_boot("hang6"), weight=4),
         Spec("fault", "chooser", "6", ["first", "reset", "second", "seed", "disk"], hang_boot("fault")),
         Spec("kill-z1", "chooser", "6", EX_CASES[:4] + ["killed", "next", "disk"], z1_boot),
-        Spec("kill-f1", "chooser", "6", KILL_CASES, kill_boot("f1")),
+        Spec("kill-f1", "chooser", "6+7", KILL_CASES, kill_boot("f1")),     # its facts read the record: item 7's too
         Spec("road", "both", "6+7", ROAD_CASES, road_boot, weight=3),
     ]
     for st in ("w1", "put0", "putlast", "end", "try", "c1", "keep"):
         out.append(Spec("kill-" + st, "both", "6+7", KILL_CASES, kill_boot(st), weight=2))
     out += [
-        Spec("never-kept", "both", "6+7", ["start1", "five", "start2", "facts2", "disk"], never_kept_boot, weight=30),
+        Spec("never-kept", "both", "6+7", ["start1", "live", "five", "start2", "facts2", "disk"], never_kept_boot,
+             weight=30),
         Spec("lost", "both", "6+7", ["start1", "begin", "puts", "end", "end-twice", "try-dropped", "keep-dropped", "disk"],
              lost_boot("dropped"), weight=2),
         Spec("lost-q", "both", "6+7", ["start1", "begin", "puts", "end", "try-q", "try-again", "start2", "keep-q",
                                        "keep-again", "disk"], lost_boot("q"), weight=2),
         Spec("upload", "seed", "7", UPLOAD_CASES, upload_boot, ("standin",), weight=2),
-        Spec("big-upload", "seed", "7", ["begin-big", "puts-big", "end-big", "disk"], big_upload_boot, ("standin",), 4),
+        Spec("big-upload", "seed", "7", ["begin-big", "puts-big", "end-big", "disk"], big_upload_boot, ("standin",), 20),
         Spec("keep", "seed", "7", ["facts-trying", "keep-wrong-seq", "keep", "keep-again", "facts-kept", "begin-after",
                                    "disk"], keep_boot, ("standin",)),
         Spec("keep-refusals", "seed", "7", ["keep-other-place", "keep-not-trying", "keep-right", "disk"],
@@ -2598,6 +3359,17 @@ def specs():
                                            "try-pending", "disk"], try_refusals_boot, ("standin",), weight=8),
         Spec("five-line", "seed", "7", ["five", "restart", "disk"], five_boot("line"), ("standin",), weight=30),
         Spec("five-keys", "seed", "7", ["five", "restart", "disk"], five_boot("keys"), ("standin",), weight=30),
+        Spec("five-sitting", "seed", "7", ["five", "restart", "disk"], five_boot("sitting"), ("standin",), weight=30),
+        Spec("five-tryno", "seed", "7", ["quiet", "disk"], quiet_boot("tryno"), ("standin",), weight=30),
+        Spec("five-kept", "seed", "7", ["keep", "quiet", "disk"], quiet_boot("kept"), ("standin",), weight=30),
+        Spec("second", "seed", "7", ["facts", "live", "begin-b", "puts-b", "end-b", "try-b", "after", "disk"],
+             second_boot, ("standin",), weight=6),
+        Spec("second-keep", "seed", "7", ["facts", "keep", "facts-kept", "disk"], second_keep_boot, ("standin",)),
+        Spec("big-upload-c", "seed", "7", ["begin-big-c", "puts-big-c", "end-big-c", "disk"], big_c_boot, ("standin",),
+             weight=20),
+        Spec("max-seq", "seed", "7", ["keep-max", "try-max", "disk"], max_seq_boot, ("standin",)),
+        Spec("readback", "seed", "7", ["begin", "puts", "end-wrong-disk", "put-again", "end-right", "disk"],
+             readback_boot, ("standin",), weight=2),
         Spec("refuse-off", "seed", "7", ["q-before-off", "off-each", "facts-off", "off-over-sitting", "disk"],
              refuse_off_boot, ("standin",)),
         Spec("refuse-human", "seed", "7", ["busy-each", "keep-not-busy", "disk"], refuse_human_boot, ("standin",)),
@@ -2628,7 +3400,7 @@ def hands_kwargs(faults, refuse, kw):
     bad = {s for s in faults if NOWRITE in kinds(faults, s)}
     return {"unread": unread, "flaky": flaky, "badwrite": bad, "refuse": set(refuse),
             "note_lost": kw.get("note") == "lost", "file_ok": kw.get("file_state", "ok") == "ok",
-            "sector0_ok": kw.get("sector0", True)}
+            "sector0_ok": kw.get("sector0", True), "flush_fails": bool(kw.get("flush_fails"))}
 
 
 def hands_text(disk, faults, refuse, kw):
@@ -2680,9 +3452,10 @@ def draw_state(rng):
     return disk, faults, refuse, kw
 
 
-def known_difference(disk, faults):
-    """HANDS.md 8.2 rule 2 says a held chooser 'writes nothing more'; hands.py's model still zeroes a second
-    unreadable copy after the first zeroing failed. The sweep counts those states apart (reported)."""
+def both_unreadable_first_fails(faults):
+    """A drawn state where HANDS.md 8.2 rule 2's 'writes nothing more' decides: both copies unreadable and the
+    first zeroing fails. Item 5b brought hands.py in line (ruling 81), so the sweep no longer leaves these out
+    (ruling 94); it only counts them."""
     bad = [s for s in RECORD_AT if UNREAD in kinds(faults, s)]
     return len(bad) == 2 and NOWRITE in kinds(faults, bad[0])
 
@@ -2793,8 +3566,8 @@ def offline_judges(g, f, work):
     S = lambda bs: [(0.0, "S", c, None) for c in bs]
     good_ev = [W(1032), R(1032), (0.0, "C", 0xEA, None)] + S(kept)
     g("judge_flush: write, read back, flush, answer", judge_flush(good_ev, 1032, b"seed: kept a 00000004"))
-    g("judge_flush: FLUSH CACHE (0xE7)", judge_flush([W(1032), (0.0, "C", 0xE7, None)] + S(kept), 1032,
-                                                     b"seed: kept a 00000004"))
+    f("judge_flush: FLUSH CACHE (0xE7), not the old driver's 0xEA (ruling 96)",
+      judge_flush([W(1032), (0.0, "C", 0xE7, None)] + S(kept), 1032, b"seed: kept a 00000004"))
     f("judge_flush: the flush after the answer", judge_flush([W(1032)] + S(kept) + [(0.0, "C", 0xEA, None)], 1032,
                                                              b"seed: kept a 00000004"))
     f("judge_flush: no flush", judge_flush([W(1032)] + S(kept), 1032, b"seed: kept a 00000004"))
@@ -2817,10 +3590,9 @@ def offline_judges(g, f, work):
     f("judge_tco: cleared, not halted", judge_tco(ev[:3], False, True, False))
     f("judge_tco: armed on a start that is no try", judge_tco(arm, False, False, False))
     g("judge_tco: nothing on a plain start", judge_tco([], False, False, False))
-    g("judge_reset: 120 s", judge_reset(10.0, 130.0, RESET_100))
-    f("judge_reset: 60 s (armed with 50)", judge_reset(10.0, 70.0, RESET_100))
-    f("judge_reset: 300 s (the firmware's watchdog, not the TCO)", judge_reset(10.0, 310.0, RESET_100))
-    f("judge_reset: none", judge_reset(10.0, None, RESET_100))
+    g("judge_reset: a triple fault, the next line 12 s later", judge_reset(10.0, 22.0, RESET_FAULT))
+    f("judge_reset: a triple fault, the next line 70 s later", judge_reset(10.0, 80.0, RESET_FAULT))
+    f("judge_reset: none", judge_reset(10.0, None, RESET_FAULT))
     g("judge_five: at 300.5 s", judge_five(0.0, 300.5))
     f("judge_five: at 290 s", judge_five(0.0, 290.0))
     f("judge_five: at 310 s with nothing holding it", judge_five(0.0, 310.0))
@@ -2832,8 +3604,12 @@ def offline_judges(g, f, work):
     f("judge_five: keys to 318 s, yet at 319 s", judge_five(0.0, 319.0, (), 318.0))
     g("judge_same_bytes: the same line", judge_same_bytes(b"seed: end a 1 2", b"seed: end a 1 2"))
     f("judge_same_bytes: another line", judge_same_bytes(b"seed: end a 1 2", b"seed: end b 1 2"))
-    g("judge_evidence_seed: no recovery", judge_evidence_seed(b"S8: sha256 ok\r\nS7: keyboard ready\r\n"))
-    f("judge_evidence_seed: S8: recovery i8042 watchdog", judge_evidence_seed(b"S8: recovery i8042 watchdog\r\n"))
+    g("judge_evidence_seed: the live part loaded, no recovery",
+      judge_evidence_seed(b"S8: part i8042 live dd052b56e8cee593\r\nS7: keyboard ready\r\n"))
+    f("judge_evidence_seed: S8: recovery i8042 watchdog",
+      judge_evidence_seed(b"S8: part i8042 live dd052b56e8cee593\r\nS8: recovery i8042 watchdog\r\n"))
+    f("judge_evidence_seed: no recovery, but the live part never loaded (ruling 96)",
+      judge_evidence_seed(b"S8: sha256 ok\r\nS7: keyboard ready\r\n"))
     # transcripts of answers, judged by checkhands' judge_answer with this gate's wants
     mk = lambda text: ch.made_exchange([ch.sealed(text)])
     g("transcript: seed: begin a 00a0", ch.judge_answer(mk(b"seed: begin a 00a0"), "seed begin", None, b"seed: begin a 00a0"))
@@ -2854,6 +3630,227 @@ def offline_judges(g, f, work):
     g("transcript: facts trying", ch.judge_facts(ch.opened(fx), {"state": "trying", "seq": "00000003", "place": "a"}))
     f("transcript: facts trying where settled", ch.judge_facts(ch.opened(fx), {"state": "settled"}))
     offline_disk(g, f, work)
+
+
+class _StubTwin:
+    """For the offline part: canned answers to hand lines (send_line's resends) and a trace whose marker never
+    comes (sync's error)."""
+
+    def __init__(self, answers):
+        self.answers, self.sent, self.resent = list(answers), [], 0
+        self.cv, self.marks, self.events = threading.Condition(), 0, []
+        self.proc = type("P", (), {"poll": staticmethod(lambda: None)})()
+
+    def ask(self, line, look=False):
+        self.sent.append(line)
+        a = self.answers.pop(0) if self.answers else None
+        return ch.made_exchange([ch.sealed(a)] if a else [])
+
+    def tell(self, line):
+        pass
+
+
+def offline_rulings(g, f, work):
+    """Rulings 80 to 97 (item 5c): for each, the wrong chooser or seed it is about, as a transcript, a trace or
+    a disk, fails here; and the right one passes."""
+    W = lambda ps, n=1: (0.0, "W", ESP_FIRST + ps, n)
+    R = lambda ps, n=1: (0.0, "R", ESP_FIRST + ps, n)
+    C = lambda c: (0.0, "C", c, None)
+    S = lambda bs: [(0.0, "S", c, None) for c in bs]
+    mk = lambda text: ch.made_exchange([ch.sealed(text)])
+    sha = hashlib.sha256(b"the seed in its place").digest()
+    # 83: the second update
+    plant = {RECORD_AT[0]: rec_pack(3, 0, 2, 1, 21, sha), RECORD_AT[1]: rec_pack(4, 1, 0)}
+    i, r = newest_of(plant)
+    got = (NAMES[begin_place(r["good"], 1)], RECORD_AT[1 if i == 0 else 0], r["seq"] + 1)
+    g("ruling 83: second's upload goes to b, its try record to 1024 with seq 5", [] if got == ("b", 1024, 5) else
+      ["%r" % (got,)])
+    f("ruling 83: a seed that writes second's try record over the newest copy (1032)", judge_writes([W(1032)], [1024],
+                                                                                                  {"the newest copy": [1032]}))
+    f("ruling 83: a seed that uploads second's seed into c", ch.judge_answer(mk(b"seed: begin c 00a0"), "seed begin", None,
+                                                                           b"seed: begin b 00a0"))
+    plant = {RECORD_AT[0]: rec_pack(5, 1, 1, 2, 21, sha), RECORD_AT[1]: rec_pack(6, 1, 2, 2, 21, sha)}
+    i, r = newest_of(plant)
+    g("ruling 83: second-keep's record goes to 1024 with seq 7", [] if (RECORD_AT[1 if i == 0 else 0], r["seq"] + 1) ==
+      (1024, 7) else ["%r" % ((i, r["seq"]),)])
+    f("ruling 83: a seed that keeps the second try with seq 6", ch.judge_answer(mk(b"seed: kept b 00000006"), "seed keep",
+                                                                              None, b"seed: kept b 00000007"))
+    g("ruling 83: the big upload into c ends at partition sector 8,191", [] if max(place_sectors(3, bytes(CAPACITY))) == 8191
+      else ["%d" % max(place_sectors(3, bytes(CAPACITY)))])
+    f("ruling 83: a seed that writes c's last sector one past it", judge_writes([W(8192)], [8191]))
+    # 84: the HP's live parts
+    _, dsha = live_disk_notes()
+    live = LIVE_LINE_I8042 + b"\r\nS8: part disk live " + dsha.encode() + b"\r\nS8: healthy 8\r\n"
+    zero = {k: 0 for k in OBS_DISK}
+    g("ruling 84: both live parts loaded, the disk words clean", judge_live(live, zero, dsha))
+    f("ruling 84: the disk part not loaded", judge_live(live.replace(b"part disk live", b"part disk bad hash"), zero, dsha))
+    f("ruling 84: a seed that goes round disk_gate: a call into the part outside a turn",
+      judge_live(live, dict(zero, disk_outside=1), dsha))
+    f("ruling 84: a seed that stops with an ERR: line", judge_live(live + b"ERR: disk gate\r\n", zero, dsha))
+    # 85: a place whose header is right and whose bytes are not
+    d, fl, rf, kw = parse_words("r0=5:a:settled place=a:bad")
+    m = model_chooser(d, fl, rf, **kw)
+    g("ruling 85: place=a:bad is not whole: the file, why check", [] if m["line"] ==
+      "chooser: start file try no seq 00000005 why check" else [m["line"]])
+    f("ruling 85: a chooser that checks the header and not the bytes",
+      judge_lines(b"chooser: start a try no seq 00000005 why good\r\n", m["lines"]))
+    # 86: a write that says success and does not land; a flush that fails
+    d, fl, rf, kw = parse_words("r0=1:file:settled r1=2:file:try:a place=a")
+    m = model_chooser(d, {RECORD_AT[0]: (LOST,)}, rf, **kw)
+    g("ruling 86: kind 4 on the `trying` copy: note, seq 2, nothing lands", [] if (m["line"], m["landed"]) ==
+      ("chooser: start file try no seq 00000002 why note", []) else [model_text(m)])
+    m2 = model_chooser(d, {0: (FLUSHFAIL,)}, rf, **kw)
+    g("ruling 86: kind 5, the flush fails: note, seq 3, the note landed", [] if (m2["line"], m2["landed"]) ==
+      ("chooser: start file try no seq 00000003 why note", [1024]) else [model_text(m2)])
+    f("ruling 86: a chooser that starts the try though its flush failed",
+      judge_lines(b"chooser: start a try yes seq 00000003 why try\r\n", m2["lines"]))
+    f("ruling 86: a chooser that trusts a write that did not land",
+      judge_lines(b"chooser: start a try yes seq 00000003 why try\r\n", m["lines"]))
+    blob = faults_copy(FAULTS_MARK + bytes(8 + 8 * FAULTS_MAX), {RECORD_AT[0]: (LOST,), 0: (FLUSHFAIL, SPOIL + 510)})
+    pairs = [struct.unpack_from("<II", blob, 16 + 8 * k) for k in range(3)]
+    g("ruling 86, 96: the fault table carries kinds 4, 5 and 0x10000 + N", [] if struct.unpack_from("<I", blob, 8)[0] == 3
+      and sorted(pairs) == sorted([(1024, 4), (0, 5), (0, SPOIL + 510)]) else ["%r" % pairs])
+    # 87: the nine rows
+    words = [w for w, _ in doc_chooser_examples()[1]]
+    nine = ["r0=9:c:settled r1=10x:a:settled place=c", "r0=3:file:trying:a r1=4x:a:settled place=a",
+            "r0=3:file:trying:a r1=4:file:failed:a place=a", "r0=5:a:settled place=a file=missing",
+            "r0=5:a:try:b r1=4:a:settled place=a place=b", "r0=5:a:try:b r1=4:a:settled place=a",
+            "r0=5:a:try:b r1=4:a:settled place=a place=b refuse=b", "r0=5:a:settled place=a:bad",
+            "r0=1:file:settled r1=2:file:try:a place=a:bad"]
+    g("ruling 87: the review's nine rows are HANDS.md 10's, each a boot", ["missing: %s" % w for w in nine if w not in words]
+      + (["the old row r1=9x is still there"] if "r0=9:c:settled r1=9x:a:settled place=c" in words else []))
+    # 88: start none goes back to the firmware; StartImage that returns
+    on = (b"BdsDxe: failed to start Boot0002 \"UEFI QEMU HARDDISK QM00001 \" from PciRoot(0x0): Load Error\r\n\r\n"
+          b">>Start PXE over IPv4.\r\n")
+    g("ruling 88: after 'start none' the firmware goes on to PXE", judge_goes_on(on))
+    f("ruling 88: after 'start none' the firmware never goes on (a chooser that hangs)", judge_goes_on(on.split(b"\r\n\r\n")[0]))
+    f("ruling 88: a seed after 'start none'", judge_goes_on(on + b"S7: alive\r\n"))
+    sha_r = hashlib.sha256(b"R").digest()
+    m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(2, 0, 1, 1, 1, sha_r), **place_sectors(1, b"R")},
+                      {}, set(), returns={1})
+    g("ruling 88: a try whose StartImage returns: its line, then failed, the file why load", [] if m["lines"] == [
+        "chooser: start a try yes seq 00000003 why try", "chooser: start file try no seq 00000004 why load"] and
+      m["landed"] == [1024, 1032, 2048] and m["halt_after_arm"] else [" / ".join(m["lines"])])
+    f("ruling 88: a chooser that stops when the try's StartImage returns",
+      judge_lines(b"chooser: start a try yes seq 00000003 why try\r\n", m["lines"]))
+    m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0)}, {}, set(), returns={0})
+    g("ruling 88: the file's StartImage returns: start none", [] if m["lines"][-1] ==
+      "chooser: start none try no seq 00000001 why own" else [m["line"]])
+    # 89: the seed's read-back
+    put = b"seed: put 0001"
+    g("ruling 89: a put written, read back, then answered", judge_readback([W(2050), R(2050)] + S(put + b" x\r\n"), put))
+    f("ruling 89: a put answered without reading its sector back", judge_readback([W(2050)] + S(put + b" x\r\n"), put))
+    f("ruling 89: read back after the answer", judge_readback([W(2050)] + S(put + b" x\r\n") + [R(2050)], put))
+    end = b"seed: end a 0123456789abcdef"
+    g("ruling 89: seed end reads every seed sector", judge_readback([R(2049, 3), W(2048), R(2048)] + S(end), end,
+                                                                    range(2049, 2052)))
+    f("ruling 89: seed end that skips a sector", judge_readback([R(2049, 2), W(2048), R(2048)] + S(end), end,
+                                                                range(2049, 2052)))
+    g("ruling 80, 89: the record after seq ffffffff has seq 0 and is not valid", [] if rec_read(rec_pack(0, 0, 1, 2, 1, sha))
+      is None else ["valid"])
+    f("ruling 89: a seed that answers a try at seq ffffffff", ch.judge_answer(mk(b"seed: try b 00000000"), "seed try", None,
+                                                                            b"seed: disk"))
+    f("ruling 89: a seed that keeps at seq ffffffff", ch.judge_answer(mk(b"seed: kept a 00000000"), "seed keep", None,
+                                                                    b"seed: disk"))
+    # 90: the release build is the test build
+    rel = "%line 1+1 chooser.asm\nmov eax, 1\ncall x\nret\n"
+    g("ruling 90: SHOW_FLUSH adds a line", judge_preprocessed(rel, rel.replace("call x\n", "call x\ncall flushline\n"),
+                                                              "adds"))
+    f("ruling 90: a test build that also changes a release line", judge_preprocessed(
+        rel, rel.replace("mov eax, 1", "mov eax, 2").replace("ret\n", "call y\nret\n"), "adds"))
+    g("ruling 90: PLANT_NOTE changes one place", judge_preprocessed(rel, rel.replace("mov eax, 1", "mov eax, 131072"),
+                                                                    "one"))
+    f("ruling 90: PLANT_NOTE that changes two places", judge_preprocessed(
+        rel, rel.replace("mov eax, 1", "mov eax, 2").replace("ret", "hlt"), "one"))
+    g("ruling 90: %line directives are not the source's lines", judge_preprocessed(rel, rel.replace(
+        "%line 1+1", "%line 7+1").replace("call x\n", "call x\nnop\n"), "adds"))
+    # 91: the five minutes, the other way
+    t = lambda off: 330.0 if off > 10 else 0.0
+    g("ruling 91: try no, nothing at 320 s", judge_quiet_past(b"S7: keyboard ready\r\nfacts: x\r\n", 0.0, 320.0, t))
+    f("ruling 91: a seed that restarts a try-no boot at 300 s", judge_quiet_past(
+        b"S7: keyboard ready\r\nseed: not kept 12345678\r\norder: restart\r\n", 0.0, 320.0, t))
+    f("ruling 91: a kept seed that restarts anyway", judge_quiet_past(b"S7: keyboard ready\r\nxxxxxxxxx\r\nstandin: alive\r\n",
+                                                                     0.0, 320.0, t))
+    # 92: the high bits
+    one = shahex(b"M")
+    g("ruling 92: begin 80000001 and ffffffff, put 8000 and ffff are exact lines", [] if all(
+        hands.LINE_RX[k].fullmatch(l) for k, l in (("seed begin", ch.o_begin(0x80000001, one)), ("seed begin",
+        ch.o_begin(0xFFFFFFFF, one)), ("seed put", ch.o_put(0x8000, Z)), ("seed put", ch.o_put(0xFFFF, Z)))) else ["not exact"])
+    f("ruling 92: a seed that drops the length's high bit", ch.judge_answer(mk(b"seed: begin a 0001"), "seed begin", None,
+                                                                          b"seed: size"))
+    f("ruling 92: a seed that takes put 8000 as put 0000", ch.judge_answer(mk(b"seed: put 0000"), "seed put", 0x8000,
+                                                                         b"seed: order"))
+    # 93: nothing hides in the notes store
+    g("ruling 93: no write in the notes store while the chooser runs", judge_no_notes_write([W(1024), R(2048)]))
+    f("ruling 93: a chooser that writes in the notes store", judge_no_notes_write([(0.0, "W", NOTES_FIRST + 40, 1)]))
+    # 94: zero=fails on the first unreadable copy only
+    d, fl, rf, kw = parse_words("r0=1?:file:settled r1=2?:file:settled zero=fails")
+    g("ruling 94: zero=fails plants the failing write on the first unreadable copy only", [] if
+      (NOWRITE in kinds(fl, 1024), NOWRITE in kinds(fl, 1032)) == (True, False) else ["%r" % fl])
+    m = model_chooser(d, fl, rf, **kw)
+    f("ruling 94: a chooser that zeroes the second copy after the first zeroing failed",
+      judge_writes([W(1032)], m["landed"]))
+    # 95: time
+    clock = GuestClock(None)
+    clock.samples = [(1000.0, 0.0), (1400.0, 392000.0)]           # the guest's clock 2 % slow
+    g("ruling 95: not kept at 306 s of the host, 299.9 s of the guest's own clock", clock.judged(1000.0, 1306.0))
+    f("ruling 95: not kept at 300 s of the host, 294 s of the guest's", clock.judged(1000.0, 1300.0))
+    arm = [(10.0, "T", TCO_TMR, 100), (10.0, "T", TCO_RLD, 1), (10.0, "T", TCO1_CNT, 0)]
+    g("ruling 95: armed 100, the second expiry 120 s later, the next line 20 s after",
+      judge_reset_trace(arm + [(70.0, "X", 1, None), (130.0, "X", 2, None)], 100, 150.0))
+    f("ruling 95: the second expiry 60 s after the arming", judge_reset_trace(arm + [(40.0, "X", 1, None),
+                                                                                    (70.0, "X", 2, None)], 100, 90.0))
+    f("ruling 95: the next line 70 s after the reset", judge_reset_trace(arm + [(70.0, "X", 1, None),
+                                                                               (130.0, "X", 2, None)], 100, 200.0))
+    f("ruling 95: armed with 25 where 100 is wanted", judge_reset_trace([(10.0, "T", TCO_TMR, 25), (10.0, "T", TCO_RLD, 1),
+                                                                         (25.0, "X", 1, None), (40.0, "X", 2, None)], 100, 50.0))
+    saved = RESENT["lines"]                     # the stubs' sends again are not the twin's: the count printed is the twin's
+    st = _StubTwin([b"hand: ?", b"seed: put 0003"])
+    ex = send_line(st, ch.o_put(3, Z), "seed put", b"seed: put 0003")
+    g("ruling 95: a line answered hand: ? is sent again, counted", ch.judge_answer(ex, "seed put", 3, b"seed: put 0003")
+      + ([] if st.resent == 1 and len(st.sent) == 2 else ["sent %d times, %d counted" % (len(st.sent), st.resent)]))
+    st = _StubTwin([b"hand: ?", b"hand: ?", b"seed: try a 00000002"])
+    ex = send_line(st, ch.o_word(b"seed try"), "seed try", b"seed: try a 00000002")
+    f("ruling 95: seed try is sent again only once", ch.judge_answer(ex, "seed try", None, b"seed: try a 00000002"))
+    RESENT["lines"] = saved
+    # 96
+    st = _StubTwin([])
+    try:
+        Twin9.sync(st, 0.3)
+        g("ruling 96: sync() that runs out is an error", ["it returned"])
+    except RuntimeError:
+        g("ruling 96: sync() that runs out is an error", [])
+    want = hand_pack(ESP_FIRST, ESP_SECTORS, 1, True, 3, 4, sha[:8])
+    g("ruling 96: the handoff in memory, every field", judge_handoff([b"x" * 64, want], want))
+    f("ruling 96: a handoff with another seq", judge_handoff([hand_pack(ESP_FIRST, ESP_SECTORS, 1, True, 2, 4, sha[:8])], want))
+    f("ruling 96: a handoff with another why", judge_handoff([hand_pack(ESP_FIRST, ESP_SECTORS, 1, True, 3, 1, sha[:8])], want))
+    g("ruling 96: hand_blocks finds a valid handoff and skips a spoilt one", [] if hand_blocks(
+        b"\0" * 100 + want + b"GERMHAND" + bytes(56) + want[:60] + b"\0\0\0\0") == [want] else ["found otherwise"])
+    bds = S(b"BdsDxe: loading")
+    g("ruling 96: the try's record, the flush, then the reset", judge_flush_before_reset([W(1024), C(0xEA)] + bds, 0))
+    f("ruling 96: no flush before the try's reset", judge_flush_before_reset([W(1024)] + bds, 0))
+    f("ruling 96: the flush only after the reset", judge_flush_before_reset([W(1024)] + bds + [C(0xEA)], 0))
+    g("ruling 96: a sitting from 290 to 320 s, not kept at 325.5 s", judge_five(0.0, 325.5, [(290.0, 320.0)], 320.0))
+    f("ruling 96: not kept during a sitting", judge_five(0.0, 301.0, [(290.0, 320.0)], 290.5))
+    for name, off in S0_FIELDS.items():
+        m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0)}, {0: (SPOIL + off,)}, set())
+        g("ruling 96: 7.1's %s wrong: the file, why own, seq -" % name, [] if m["line"] ==
+          "chooser: start file try no seq - why own" and not m["attempted"] else [m["line"]])
+    f("ruling 96: a chooser that does not check 7.1's field", judge_lines(
+        b"chooser: start file try no seq 00000001 why good\r\n", ["chooser: start file try no seq - why own"]))
+    m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0)}, {0: (UNREAD,)}, set())
+    g("ruling 96: sector 0 unreadable: the file, why own", [] if m["line"] == "chooser: start file try no seq - why own"
+      else [m["line"]])
+    # 97: a try whose range covers the chooser
+    m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(2, 0, 1, 1, 1, sha_r), **place_sectors(1, b"R")},
+                      {}, {1})
+    g("ruling 97: a try over the chooser: failed, the file, why load", [] if model_text(m) ==
+      "chooser: start file try no seq 00000004 why load; writes 1024 1032 2048" else [model_text(m)])
+    f("ruling 97: the old reading, own, start none, for a try over the chooser",
+      judge_lines(b"chooser: start none try no seq 00000003 why own\r\n", m["lines"]))
+    m = model_chooser({RECORD_AT[0]: rec_pack(5, 1, 0), **place_sectors(1, b"R")}, {}, {1})
+    g("ruling 97: a good place over the chooser: the file, why load", [] if m["line"] ==
+      "chooser: start file try no seq 00000005 why load" else [m["line"]])
 
 
 def offline_disk(g, f, work):
@@ -2892,6 +3889,9 @@ def offline_disk(g, f, work):
                                                               {ESP_FIRST + 2048: hdr}))
     g("judge_disk: a note added after the last", with_change({NOTES_FIRST + 4: checknotes.expected_record(4, "four")}, {}))
     f("judge_disk: a note changed", with_change({NOTES_FIRST + 2: checknotes.expected_record(2, "tw0")}, {}))
+    f("judge_disk: a sector past the last note changed (ruling 93)", with_change({NOTES_FIRST + 40: b"Z" * SECTOR}, {}))
+    f("judge_disk: a note added, and a sector past it changed (ruling 93)", with_change(
+        {NOTES_FIRST + 4: checknotes.expected_record(4, "four"), NOTES_FIRST + 9: b"Z" * SECTOR}, {}))
     for name, lba in (("the home store", HOME_FIRST + 5), ("place b's header", ESP_FIRST + 4096),
                       ("the file system", ESP_FIRST + 9000), ("the newest copy", ESP_FIRST + 1024),
                       ("free space", 1100000), ("the tables", 1)):
@@ -2917,7 +3917,8 @@ def offline():
         result("offline/" + name, bool(problems), "it to fail", "it failed: %s" % (problems[0][:100] if problems else
                "nothing"), [] if problems else ["a wrong one passed"], item)
     rows, examples = doc_chooser_examples()
-    g("HANDS.md has 25 chooser examples", [] if len(examples) == 25 else ["%d" % len(examples)])
+    g("HANDS.md has 35 chooser examples (ruling 87's nine, ruling 86's flush)", [] if len(examples) == 35 else
+      ["%d" % len(examples)])
     for words, text in examples:
         try:
             disk, faults, refuse, kw = parse_words(words)
@@ -2928,20 +3929,17 @@ def offline():
         ht = hands.run_case(words)
         g("hands.py's model: %s" % words, [] if ht == got else ["hands.py says %r" % ht])
     rng = random.Random(95)
-    differ, known, n = [], 0, 4000
+    differ, held2, n = [], 0, 4000
     for _ in range(n):
         disk, faults, refuse, kw = draw_state(rng)
-        if known_difference(disk, faults):
-            known += 1
-            continue
+        held2 += both_unreadable_first_fails(faults)
         mine = model_text(model_chooser(disk, faults, refuse, **kw))
         theirs = hands_text(disk, faults, refuse, kw)
         if mine != theirs:
             differ.append((mine, theirs))
-    g("hands.py's model agrees on %d drawn states" % (n - known), ["%d differ; first: mine %r, hands.py %r" %
-                                                                 (len(differ), differ[0][0], differ[0][1])] if differ else [])
-    say("note: %d drawn states left out: both copies unreadable and the first zeroing fails; HANDS.md 8.2 rule 2 "
-        "says a held chooser writes nothing more, hands.py's model still tries the second copy" % known)
+    g("hands.py's model agrees on all %d drawn states, none left out (ruling 94; %d of them both copies unreadable, "
+      "the first zeroing failing)" % (n, held2), ["%d differ; first: mine %r, hands.py %r" %
+                                                  (len(differ), differ[0][0], differ[0][1])] if differ else [])
     for name, stage, what, why in TABLE_84:
         d, fl = table_disk(stage)
         m = model_chooser(d, fl, set())
@@ -2983,10 +3981,11 @@ def offline():
     sha_s = hashlib.sha256(b"s").digest()
     m = model_chooser({RECORD_AT[0]: rec_pack(1, 0, 0), RECORD_AT[1]: rec_pack(0xFFFFFFFF, 0, 1, 1, 1, sha_s),
                        **place_sectors(1, b"s")}, {}, set())
-    g("the biggest seq: the `trying` note wraps to seq 0, not valid, so rule 6 starts the good one, why note "
-      "(the nearest reading; HANDS.md does not say)", [] if m["line"] == "chooser: start file try no seq ffffffff why note"
+    g("the biggest seq: the `trying` note wraps to seq 0, not valid, does not read back: rule 6 starts the good one, "
+      "why note (HANDS.md 7.2, ruling 80)", [] if m["line"] == "chooser: start file try no seq ffffffff why note"
       and m["attempted"] == [1024] else [model_text(m)])
     offline_judges(g, f, work)
+    offline_rulings(g, f, work)
     g("test-seeds.md names every test seed", test_seeds_doc())
     bad = assemble_badseeds(os.path.join(OUT, "fixtures"))
     g("the bad seeds assemble (stage9/fixtures/badseed9b.asm)", bad.get("problems", []))
@@ -2994,7 +3993,7 @@ def offline():
         rf = pe_facts(bad["range"])
         g("the range seed's header covers 0x10000 to 0xFFFF0000, relocations stripped",
           [] if rf and rf["chars"] & 1 and rf["base"] == 0x10000 and rf["size"] == 0xFFFE0000 else ["%r" % rf])
-    for k in ("hang1", "hang6", "fault"):
+    for k in ("hang1", "hang6", "fault", "return"):
         if k in bad:
             pf = pe_facts(bad[k])
             g("the %s seed is a PE32+ EFI application the firmware may move" % k,
@@ -3033,7 +4032,7 @@ def build_choosers(out):
     os.makedirs(out, exist_ok=True)
     if not os.path.exists(CHOOSER_SRC):
         return {"problems": ["stage9/chooser.asm does not exist (item 6)"]}
-    got, p = {}, []
+    got, p = {"pp": {}}, []
     for name, defs in (("release", ()), ("flush", ("SHOW_FLUSH",)), ("note", ("PLANT_NOTE",)),
                        ("faults", ("PLANT_FAULTS",))):
         path = os.path.join(out, "chooser-%s.efi" % name)
@@ -3044,6 +4043,12 @@ def build_choosers(out):
             got[name] = open(path, "rb").read()
         else:
             p.append("%s: %s" % (name, err))
+        r = subprocess.run(["nasm", "-E", "-i", HERE + "/"] + ["-D" + d for d in defs] + [CHOOSER_SRC],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            got["pp"][name] = r.stdout
+        else:
+            p.append("%s: nasm -E: %s" % (name, r.stderr.strip()[-200:]))
     if p:
         got["problems"] = p
     return got
@@ -3144,7 +4149,9 @@ def twin_part(efi, jobs, only):
                     b.results[c] = (False, "the boot to run", "an error: %s" % exc, ["error"])
             done[s.name] = (b, secs)
             NUMBERS["boot %s s" % s.name] = round(secs, 1)
-            say("--- boot %s: %.0f s" % (s.name, secs))
+            again = sum(getattr(t, "resent", 0) for t in getattr(b, "twins", []))
+            NUMBERS["boot %s sent again after hand: ?" % s.name] = again
+            say("--- boot %s: %.0f s%s" % (s.name, secs, ", %d lines sent again after hand: ?" % again if again else ""))
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     for s in todo:
@@ -3157,8 +4164,9 @@ def twin_part(efi, jobs, only):
             for c in s.cases:
                 result("%s/%s" % (s.name, c), False, "its boot", "not run: %s" % (no_chooser or "a fixture did not build"),
                        [], s.item)
-    say("the twin part: %d boots run, %d not run (no chooser), %.0f s, at most %d beside each other" %
-        (len(runnable), len(skipped), time.time() - t0, jobs))
+    say("the twin part: %d boots run, %d not run (no chooser), %.0f s, at most %d beside each other; %d hand lines "
+        "answered hand: ? and sent again (ruling 95)" % (len(runnable), len(skipped), time.time() - t0, jobs,
+                                                        RESENT["lines"]))
     with open(os.path.join(OUT, "numbers.txt"), "w") as fh:
         for k in sorted(NUMBERS):
             fh.write("%s %r\n" % (k, NUMBERS[k]))

@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 5c is DONE: the seed gate after its review, rulings 80 to 97.** HANDS.md 8.6 (97), 10's words
+`place=p:bad`, `flush=fails` and ruling 87's nine rows (35 chooser rows); hands.py PASS, its 10 mutants FAIL. checkseed.py: offline 297 checks, each ruling's wrong
+chooser or seed failing; twin 117 boots, 577 cases (the second update, live parts, returns, range, 7.1's fields, read-backs, guest clock, handoff by pmemsave...).
+test-seeds.md: fault kinds 4, 5, 0x10000+N for item 6. Fakes in `stage9/out/fake5c/`: the asm chooser in QEMU 387 of 388 (the last needs item 7), the Python fake
+of the seed's side all 113 seed-side cases, both-side boots all green. Gate (9 min 13 s): hands 5 of 260 red (item 7), seed 543 of 874 red: 384 item 6, 81 items 6
+and 7, 78 item 7, none the gate's. Both proposals rewritten as one freeze (`stage9/out/freeze-9b-hands.md`, `freeze-9b-seed.md`). **Next:** the reviewer; the freeze.
+
 **Last updated:** 2 January 2027, builder: **Ring 9b item 5b is DONE: the hands gate's last additions, rulings 75 to 81.** checkhands.py: seed 6's boot (9 cases: `point` and `click` refused
 with hands off, no pointer yet, in a sitting, within 5 s of a mouse move and of a key; a click in ring 6c's point app's panel; the arrow's pixels, the obs page's words and `clicks`, the strip's `cl`), each judge
 with a right and a wrong transcript offline; ruling 77's case on the app boot (today's seed 3 steps in 1.5 s, `stage9/out/no500.py`'s build 0); hands.py and bootdisk.py loaded by path (78). HANDS.md 3.1

@@ -18,12 +18,15 @@
 ;             ImageBase 0x10000 and SizeOfImage 0xFFFE0000, a range over every
 ;             page below 4 GiB, the chooser's own included (HANDS.md 8.6). If it
 ;             ever runs it says "badseed: range ran" and returns EFI_LOAD_ERROR.
+;   -D RETURN "badseed: return", then it returns EFI_SUCCESS to the chooser:
+;             a StartImage that returns (HANDS.md 8.2, ruling 88), which the
+;             chooser must take as a refused load all the same.
 ;
-; Like stage9/fixtures/standin9b.asm, the first three carry no relocations and
+; Like stage9/fixtures/standin9b.asm, all but RANGE carry no relocations and
 ; no absolute address (default rel) and are not marked relocations-stripped.
 ; COM1 is set up as the seed sets it up (divisor 1, 8N1, FIFO 0xC7, MCR 0x03).
 ;
-; Built with, for KIND in HANG1 HANG6 FAULT RANGE (kind in lower case):
+; Built with, for KIND in HANG1 HANG6 FAULT RANGE RETURN (kind in lower case):
 ;   nasm -f bin -D KIND stage9/fixtures/badseed9b.asm -o stage9/fixtures/badseed9b-kind.bin
 ; ============================================================================
 
@@ -210,6 +213,11 @@ cfg_read:
         add     rsp, 0x28
         ret
 %endif
+%ifdef RETURN
+        xor     eax, eax                ; EFI_SUCCESS: back to the chooser's StartImage
+        add     rsp, 0x28
+        ret
+%endif
 
 ; serial_init - COM1 as the seed sets it. Clobbers RAX, RDX.
 serial_init:
@@ -278,6 +286,9 @@ null_idt:       dw      0
 %endif
 %ifdef RANGE
 msg_kind:       db      'badseed: range ran', 13, 10, 0
+%endif
+%ifdef RETURN
+msg_kind:       db      'badseed: return', 13, 10, 0
 %endif
 
         align   16, db 0

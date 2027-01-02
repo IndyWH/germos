@@ -555,8 +555,9 @@ The chooser reads the seed into pages from AllocatePages (AllocateMaxAddress bel
 reads the image's PE header from that buffer (ImageBase at optional header + 24, SizeOfImage at + 56; relocations stripped by bit 0
 of the file header's characteristics). For an image with relocations stripped, the range ImageBase to ImageBase + SizeOfImage must
 hold none of the chooser's pages and not the chooser itself (its LoadedImage's ImageBase and ImageSize): a buffer in the range is
-replaced by a new one, the old kept until then; the chooser itself in the range is **own**, and since the file lies there too, the
-line says `start none`. Seed 4's range is 0x400000 to 0x686000.
+replaced by a new one, the old kept until then; a range that holds the chooser itself is a **refused load**, as when LoadImage
+refuses it: a try's is rule 7's (`failed`, the good one started, why `load`), a good place's falls to **the file**, why `load`, and
+the file's is **the file**'s failure, `start none`. Seed 4's range is 0x400000 to 0x686000.
 
 LoadImage(BootPolicy FALSE, the chooser's own handle, a device path, the buffer, its size). The device path is the partition's
 DevicePath followed by one media file path node, then the end node: `\EFI\GermOS\SEED.EFI` for the file, `\EFI\GermOS\PLACE-A.EFI`,
@@ -646,8 +647,10 @@ Computed by `stage9/hands.py` and checked by its self-test, which reads this blo
   copy as seq:good:state[:try place], `-` for zeros, after the seq an `x` for a copy whose CRC is spoilt, a `?` for one that
   cannot be read, and a `!` for one whose first read fails and whose second returns it; `place=p` a whole seed in place p
   (the try's seed when the record names one: the 21 bytes `the seed in its place`), `place=p:other` a whole place holding another
-  seed (`another seed`); `read=p` the first seed sector of place p cannot be read; `refuse=p` the firmware refuses p's load;
-  `note=lost` the `trying` write says success and does not land; `zero=fails` the zeroing of an unreadable copy fails;
+  seed (`another seed`), `place=p:bad` a place whose header is right and whose seed's last byte is not; `read=p` the first seed
+  sector of place p cannot be read; `refuse=p` the firmware refuses p's load;
+  `note=lost` the `trying` write says success and does not land; `flush=fails` rule 6's FlushBlocks returns an error that is not
+  EFI_UNSUPPORTED; `zero=fails` the zeroing of an unreadable copy fails;
   `file=missing` `SEED.EFI` cannot be read; `sector0=wrong` partition sector 0 fails its check. A chooser that skips any one of
   these checks gives a different line or different writes in at least one example (`stage9/out/mutants9b.py`).
 
@@ -710,7 +713,7 @@ chooser | r0=1:file:settled r1=2:file:try:a place=a note=lost | chooser: start f
 chooser | r0=3:file:trying:a r1=2:file:try:a place=a | chooser: start file try no seq 00000004 why trying; writes 1032 2048; evidence cleared
 chooser | r0=4:b:trying:c r1=3:b:try:c place=b place=c | chooser: start b try no seq 00000005 why trying; writes 1032 6144; evidence cleared
 chooser | r0=4:b:trying:c r1=3:b:try:c place=c | chooser: start file try no seq 00000005 why check; writes 1032 6144; evidence cleared
-chooser | r0=9:c:settled r1=9x:a:settled place=c | chooser: start c try no seq 00000009 why good; writes none
+chooser | r0=9:c:settled r1=10x:a:settled place=c | chooser: start c try no seq 00000009 why good; writes none
 chooser | r0=1:file:settled r1=2:file:try:a place=a:other | chooser: start file try no seq 00000003 why tryfail; writes 1024 2048
 chooser | r0=5:a:settled place=a refuse=a | chooser: start file try no seq 00000005 why load; writes none
 chooser | r0=1:file:settled file=missing | chooser: start none try no seq 00000001 why own; writes none
@@ -724,6 +727,15 @@ chooser | r0=6?:file:settled r1=5:file:try:a place=a zero=fails | chooser: start
 chooser | r0=1?:file:settled r1=2?:file:settled | chooser: start file try no seq - why record; writes 1024 1032
 chooser | r0=1?:file:settled r1=2?:file:settled zero=fails | chooser: start file try no seq - why record; writes 1024; held: no partition
 chooser | r0=6!:a:settled r1=5:b:settled place=a place=b | chooser: start a try no seq 00000006 why good; writes none
+chooser | r0=3:file:trying:a r1=4x:a:settled place=a | chooser: start file try no seq 00000004 why trying; writes 1032 2048; evidence cleared
+chooser | r0=3:file:trying:a r1=4:file:failed:a place=a | chooser: start file try no seq 00000004 why good; writes none
+chooser | r0=5:a:settled place=a file=missing | chooser: start a try no seq 00000005 why good; writes none
+chooser | r0=5:a:try:b r1=4:a:settled place=a place=b | chooser: start b try yes seq 00000006 why try; writes 1032
+chooser | r0=5:a:try:b r1=4:a:settled place=a | chooser: start a try no seq 00000006 why tryfail; writes 1032 4096
+chooser | r0=5:a:try:b r1=4:a:settled place=a place=b refuse=b | chooser: start a try no seq 00000007 why load; writes 1032 1024 4096
+chooser | r0=5:a:settled place=a:bad | chooser: start file try no seq 00000005 why check; writes none
+chooser | r0=1:file:settled r1=2:file:try:a place=a:bad | chooser: start file try no seq 00000003 why tryfail; writes 1024 2048
+chooser | r0=1:file:settled r1=2:file:try:a place=a flush=fails | chooser: start file try no seq 00000003 why note; writes 1024
 ```
 
 ## 11. Open points, for the reviewer

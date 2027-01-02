@@ -396,12 +396,14 @@ def bpb_ok(sector0, first, sectors):
 # ----------------------------------------------------------------- the chooser --
 
 
-def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=True, sector0_ok=True, flaky=()):
+def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=True, sector0_ok=True, flaky=(),
+            flush_fails=False):
     """A model of the chooser's rules (HANDS.md 8.2) over disk = {partition sector: bytes} (absent
     sectors are zero), which it changes as the chooser would. The firmware's faults: unread, sectors
     whose reads fail; flaky, record copies whose first read fails and whose second returns them;
     badwrite, sectors whose writes fail; refuse, places (1 to 3) whose LoadImage is refused;
-    note_lost, the `trying` write says success and does not land; file_ok False, SEED.EFI cannot be
+    note_lost, the `trying` write says success and does not land; flush_fails, rule 6's FlushBlocks
+    returns an error (not EFI_UNSUPPORTED); file_ok False, SEED.EFI cannot be
     read; sector0_ok False, partition sector 0 fails 7.1's check. Each check of a fault is one line
     marked '# check: NAME' (stage9/out/mutants9b.py skips each in turn). Returns (the line, every
     write attempted in order, whether the watchdog's evidence was cleared, whether it was held: a
@@ -447,7 +449,9 @@ def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=Tr
         if any(s in unread for s in span):  # check: placeread
             return None
         data = b"".join(disk.get(s, z) for s in span[1:])[:h["length"]]
-        return data if hashlib.sha256(data).digest() == h["sha"] else None
+        if hashlib.sha256(data).digest() != h["sha"]:  # check: placesha
+            return None
+        return data
 
     def start_file(why):
         if not file_ok:  # check: file
@@ -509,6 +513,8 @@ def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=Tr
     if st["held"]:
         return done(start_good(r, "note"))
     written = rec_write(r, 2)
+    if flush_fails:  # check: flush
+        return done(start_good(r, "note"))           # rule 6: the flush returned an error (ruling 86)
     back = record()[1]
     if back is None or pack_record(back["seq"], back["good"], back["state"], back["try_place"], back["try_len"],
                                    back["try_sha"]) != written:
@@ -589,7 +595,7 @@ CHOOSER_CASES = (
     "r0=3:file:trying:a r1=2:file:try:a place=a",
     "r0=4:b:trying:c r1=3:b:try:c place=b place=c",
     "r0=4:b:trying:c r1=3:b:try:c place=c",
-    "r0=9:c:settled r1=9x:a:settled place=c",
+    "r0=9:c:settled r1=10x:a:settled place=c",
     "r0=1:file:settled r1=2:file:try:a place=a:other",
     "r0=5:a:settled place=a refuse=a",
     "r0=1:file:settled file=missing",
@@ -603,6 +609,15 @@ CHOOSER_CASES = (
     "r0=1?:file:settled r1=2?:file:settled",
     "r0=1?:file:settled r1=2?:file:settled zero=fails",
     "r0=6!:a:settled r1=5:b:settled place=a place=b",
+    "r0=3:file:trying:a r1=4x:a:settled place=a",             # ruling 87, the review's point 5
+    "r0=3:file:trying:a r1=4:file:failed:a place=a",
+    "r0=5:a:settled place=a file=missing",
+    "r0=5:a:try:b r1=4:a:settled place=a place=b",
+    "r0=5:a:try:b r1=4:a:settled place=a",
+    "r0=5:a:try:b r1=4:a:settled place=a place=b refuse=b",
+    "r0=5:a:settled place=a:bad",
+    "r0=1:file:settled r1=2:file:try:a place=a:bad",
+    "r0=1:file:settled r1=2:file:try:a place=a flush=fails",  # ruling 86
 )
 
 
@@ -633,6 +648,8 @@ def run_case(sc):
             name, _, kind = v.partition(":")
             p, data = PLACE_OF[name], other if kind == "other" else seed
             disk[PLACE_AT[p]] = pack_header(p, data)
+            if kind == "bad":      # ruling 85: the header right, one byte of the last sector (the seed's last) not
+                data = data[:-1] + bytes([data[-1] ^ 0xFF])
             disk[PLACE_AT[p] + 1] = data.ljust(SECTOR, b"\0")
         elif k == "read":
             kw["unread"].add(PLACE_AT[PLACE_OF[v]] + 1)
@@ -640,6 +657,8 @@ def run_case(sc):
             kw["refuse"].add(PLACE_OF[v])
         elif k == "note":
             kw["note_lost"] = True
+        elif k == "flush":
+            kw["flush_fails"] = True
         elif k == "zero":
             kw["badwrite"] |= kw["unread"] & set(RECORD_AT)
         elif k == "file":
