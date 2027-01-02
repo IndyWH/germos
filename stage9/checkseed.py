@@ -43,6 +43,10 @@ too, at most 600 s of the host's, and a run too slow for them red in words of it
 nasm's own label numbers taken out, the release's lines standing in a test build, all, in order; after sector 0
 unreadable or wrong the handoff names no partition; a keep with the HP's two live parts.
 
+After the chooser's review (item 6c, rulings 112 and 115): each of the chooser's builds carries one media file
+path node, \\EFI\\GermOS\\SEED.EFI, and no place's path; stage9/mkesp9b.py refuses to write over a short file, a
+directory or a link, and writes over a file of the image's size.
+
 Every case prints one line: "case <boot>/<name>: ok" or "case <boot>/<name>: FAIL [item N] - waited for
 <what>; came <what>[; <more>]", N being the item whose work turns it (6, the chooser; 7, the seed's side;
 6+7, both). The last line is "checkseed: PASS (<n> checks)" or "checkseed: FAIL (<k> of <n>)"; a run of
@@ -1084,6 +1088,81 @@ def judge_chooser_builds(builds):
         for name, kind in (("flush", "adds"), ("faults", "adds"), ("note", "one")):
             p += ["-D %s: %s" % ({"flush": "SHOW_FLUSH", "faults": "PLANT_FAULTS", "note": "PLANT_NOTE"}[name], x)
                   for x in judge_preprocessed(pp["release"], pp[name], kind)]
+    return p
+
+
+SEED_NODE_NAME = "\\EFI\\GermOS\\SEED.EFI"    # ruling 112: the one file every LoadImage names
+
+
+def file_nodes(data):
+    """Every media file path node (type 4, subtype 4) an image carries whose name begins \\EFI\\: (its
+    length field, its name up to the NUL), by the UTF-16 string's bytes."""
+    out, at, needle = [], 0, "\\EFI\\".encode("utf-16-le")
+    while True:
+        at = data.find(needle, at)
+        if at < 0:
+            return out
+        end = at
+        while end + 1 < len(data) and data[end:end + 2] != b"\0\0":
+            end += 2
+        name = data[at:end].decode("utf-16-le", "replace")
+        head = data[at - 4:at] if at >= 4 else b""
+        length = struct.unpack_from("<H", head, 2)[0] if len(head) == 4 and head[:2] == b"\x04\x04" else None
+        out.append((length, name))
+        at = end + 2
+
+
+def judge_one_file_node(data):
+    """Ruling 112 (HANDS.md 8.6): the chooser carries one media file path node, \\EFI\\GermOS\\SEED.EFI, a file
+    that is there, so every LoadImage names it whatever the buffer holds; no place has a path of its own."""
+    nodes = file_nodes(data)
+    p = ["it names %s" % name for _, name in nodes if name != SEED_NODE_NAME]
+    want = 4 + 2 * (len(SEED_NODE_NAME) + 1)
+    seed = [n for n in nodes if n[1] == SEED_NODE_NAME]
+    if len(seed) != 1:
+        p.append("%d media file path nodes name %s, not one" % (len(seed), SEED_NODE_NAME))
+    elif seed[0][0] != want:
+        p.append("its node's length is %r, not %d" % (seed[0][0], want))
+    return p
+
+
+def judge_mkesp_refuses(work):
+    """Ruling 115: stage9/mkesp9b.py writes over nothing that is not an image of its own size (131,072 sectors
+    of 512 bytes, a file of its own, not a link): a short file, a directory and a link to a file are refused,
+    exit 1, each left as it was; a file of the image's size is written over, exit 0."""
+    tool, size = os.path.join(HERE, "mkesp9b.py"), 131072 * SECTOR
+    d = os.path.join(work, "mkesp115")
+    if os.path.isdir(d):
+        shutil.rmtree(d)
+    os.makedirs(d)
+    short, folder, link, right = (os.path.join(d, n) for n in ("short.img", "folder.img", "link.img", "right.img"))
+    with open(short, "wb") as fh:
+        fh.write(b"not an image")
+    os.makedirs(folder)
+    os.symlink(short, link)
+    with open(right, "wb") as fh:
+        fh.truncate(size)
+    p = []
+
+    def run(out):
+        r = subprocess.run([sys.executable, "-I", tool, out], capture_output=True, text=True, timeout=120)
+        return r.returncode, (r.stdout + r.stderr).strip()[-120:]
+    for out, what in ((short, "a file of 12 bytes"), (folder, "a directory"), (link, "a link to a file")):
+        code, said = run(out)
+        if code != 1:
+            p.append("%s: exit %d, not 1 (%s)" % (what, code, said))
+    if open(short, "rb").read() != b"not an image":
+        p.append("the file of 12 bytes was written over")
+    if not os.path.isdir(folder) or os.listdir(folder):
+        p.append("the directory was changed")
+    if not os.path.islink(link) or os.readlink(link) != short:
+        p.append("the link was changed")
+    code, said = run(right)
+    with open(right, "rb") as fh:
+        s0 = fh.read(SECTOR)
+    if code != 0 or os.path.getsize(right) != size or s0[82:90] != b"FAT32   ":
+        p.append("a file of the image's size: exit %d, not written over (%s)" % (code, said))
+    shutil.rmtree(d)
     return p
 
 
@@ -4232,6 +4311,16 @@ def offline():
     builds = build_choosers(os.path.join(OUT, "chooser"))
     g("the chooser's four builds (release, SHOW_FLUSH, PLANT_NOTE, PLANT_FAULTS)",
       builds.get("problems") or judge_chooser_builds(builds), "6")
+    # 112: every LoadImage names \EFI\GermOS\SEED.EFI; 115: mkesp9b.py writes over nothing but an image of its size
+    for name in ("release", "flush", "note", "faults"):
+        g("ruling 112: the chooser's %s build names no file but %s" % (name, SEED_NODE_NAME),
+          judge_one_file_node(builds[name]) if name in builds else ["not built"], "6")
+    place_node = b"\x04\x04" + struct.pack("<H", 4 + 2 * 24) + "\\EFI\\GermOS\\PLACE-A.EFI".encode("utf-16-le") + b"\0\0"
+    seed_node = b"\x04\x04" + struct.pack("<H", 4 + 2 * 21) + SEED_NODE_NAME.encode("utf-16-le") + b"\0\0"
+    f("ruling 112: a chooser that names a place's own path", judge_one_file_node(b"\0" * 64 + seed_node + place_node))
+    f("ruling 112: a chooser that names no file", judge_one_file_node(b"\0" * 64))
+    g("ruling 115: mkesp9b.py refuses a short file, a directory and a link, and writes over a file of the image's "
+      "size", judge_mkesp_refuses(work), "6")
     g("Ctrl-C inside a print ends the run", ctrl_c_in_print())
 
 

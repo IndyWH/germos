@@ -444,11 +444,11 @@ rule6_note:
         jne     .no
 .flushed:
         xor     edx, edx
-        mov     ecx, 1
+        mov     ecx, 2                  ; ruling 114: twice before it is unreadable (7.2)
         call    copy_read
         jc      .no
         mov     edx, 1
-        mov     ecx, 1
+        mov     ecx, 2
         call    copy_read
         jc      .no
         call    rec_newest
@@ -470,7 +470,6 @@ rule6_note:
 rule7_arm_load:
         call    tco_find
         call    tco_arm
-        mov     eax, [try_place]
         call    load_image
         jnc     .out
         call    tco_halt
@@ -508,7 +507,6 @@ go_good:
         call    place_whole
         mov     ecx, WHY_CHECK
         jc      .file
-        mov     eax, [rsp + 0x38]
         call    load_image
         mov     ecx, WHY_LOAD
         jc      .file
@@ -557,7 +555,6 @@ go_file:
         mov     [rsp + 0x30], rcx
         call    file_read
         jc      .none
-        xor     eax, eax
         call    load_image
         jc      .none
         xor     eax, eax
@@ -694,15 +691,15 @@ file_read:
 .out:
         UNFRAME
 
-; load_image - 8.6: EAX = what is loaded (0 the file, 1 to 3 a place), from
-; the buffer's img_len bytes. An image with relocations stripped has a range,
+; load_image - 8.6: the buffer's img_len bytes, the file's or a place's. An
+; image with relocations stripped has a range,
 ; ImageBase to ImageBase + SizeOfImage: the chooser itself in it is a refused
 ; load; the handoff's page in it is given back; the buffer in it is replaced
 ; by one outside. Then LoadImage(FALSE, the chooser, the partition's path and
-; a file node, the buffer); a refusal's handle is unloaded. CF: refused.
+; SEED.EFI's node whatever is loaded (ruling 112), the buffer); a refusal's
+; handle is unloaded. CF: refused.
 load_image:
         FRAME
-        mov     [rsp + 0x30], rax
         call    pe_range
         cmp     dword [range_set], 0
         je      .load
@@ -728,7 +725,6 @@ load_image:
         call    buf_move
         jc      .no
 .load:
-        mov     eax, [rsp + 0x30]
         call    path_for                ; R8 = the device path
         mov     qword [child], 0
         xor     ecx, ecx                ; BootPolicy FALSE
@@ -1049,28 +1045,16 @@ pages_alloc:
 .out:
         UNFRAME
 
-; path_for - EAX = 0 (the file) or 1 to 3 (a place): R8 = the partition's
-; device path (as copied; none if it was not usable), then a media file path
-; node, \EFI\GermOS\SEED.EFI or \EFI\GermOS\PLACE-A.EFI, -B or -C, then the
-; end node (8.6).
+; path_for - R8 = the partition's device path (as copied; none if it was not
+; usable), then the media file path node \EFI\GermOS\SEED.EFI, a file that is
+; there, whatever the buffer holds (ruling 112), then the end node (8.6).
 path_for:
-        mov     r9d, eax
         lea     rdi, [path_buf]
         mov     ecx, [dp_len]
         add     rdi, rcx
-        test    r9d, r9d
-        jnz     .place
         lea     rsi, [seed_node]
         mov     ecx, seed_node_len
         rep     movsb
-        jmp     .end
-.place:
-        lea     rsi, [place_node]
-        mov     ecx, place_node_len
-        rep     movsb
-        lea     eax, [r9d + 'A' - 1]
-        mov     [rdi - place_node_len + place_letter_at], ax
-.end:
         mov     dword [rdi], 0x0004FF7F ; the end of the whole path
         lea     r8, [path_buf]
         ret
@@ -1552,15 +1536,19 @@ disk_flush:
 
 ; ------------------------------------------------------- the watchdog ------
 
-; pci_read - ECX = an offset in 00:1f.0's config space: EAX = its dword.
-; Clobbers RDX.
+; pci_read - ECX = an offset in 00:1f.0's config space: EAX = its dword,
+; with the interrupts off between 0xCF8 and 0xCFC and given back as they were
+; (ruling 114). Clobbers RDX.
 pci_read:
+        pushfq
+        cli
         mov     eax, LPC_CFG
         or      eax, ecx
         mov     dx, 0xCF8
         out     dx, eax
         mov     dx, 0xCFC
         in      eax, dx
+        popfq
         ret
 
 ; tco_find - 8.5: Intel's LPC bridge at 00:1f.0: PMBASE (config 0x40 and
@@ -1590,13 +1578,19 @@ tco_find:
 .out:
         ret
 
-; tco_halt - 8.5 "Halt": TCO1_CNT bit 11 set, bit 8 written as 0.
+; tco_halt - 8.5 "Halt": TCO1_CNT bit 11 set, bit 8 written as 0; read back
+; once, and written once more if bit 11 did not take (ruling 114).
 tco_halt:
         mov     edx, [tco_base]
         test    edx, edx
         jz      .out
         add     edx, TCO1_CNT
         in      ax, dx
+        call    .write
+        in      ax, dx
+        test    ax, 0x0800
+        jnz     .out
+.write:                                 ; called for the first write; fallen into for the second
         and     ax, 0xFEFF
         or      ax, 0x0800
         out     dx, ax
@@ -1805,7 +1799,9 @@ serial_hex8:
         ret
 
 ; say_line - 8.3: EAX = what (0 file, 1 a, 2 b, 3 c, 4 none), EDX = try,
-; ECX = the why (1 to 9): "chooser: start WHAT try TRY seq SEQ why WHY", CR LF.
+; ECX = the why (1 to 9): "chooser: start WHAT try TRY seq SEQ why WHY", CR LF;
+; back once the last byte is out of the transmitter (line status bit 6), or
+; after THRE_POLLS reads all the same (ruling 114).
 say_line:
         mov     r9d, eax
         mov     r10d, edx
@@ -1843,6 +1839,15 @@ say_line:
         call    serial_puts
         lea     rsi, [s_crlf]
         call    serial_puts
+        mov     ecx, THRE_POLLS
+        mov     dx, COM1 + 5
+.drain:
+        in      al, dx
+        test    al, 0x40
+        jnz     .out
+        dec     ecx
+        jnz     .drain
+.out:
         ret
 
 %ifdef SHOW_FLUSH
@@ -2243,15 +2248,6 @@ seed_node:                              ; media, file path: \EFI\GermOS\SEED.EFI
         dw      seed_node_len
         dw      __utf16__('\EFI\GermOS\SEED.EFI'), 0
 seed_node_len   equ     $ - seed_node
-place_node:                             ; \EFI\GermOS\PLACE-A.EFI, the letter set per place
-        db      4, 4
-        dw      place_node_len
-        dw      __utf16__('\EFI\GermOS\PLACE-')
-place_letter:
-        dw      'A'
-        dw      __utf16__('.EFI'), 0
-place_node_len  equ     $ - place_node
-place_letter_at equ     place_letter - place_node
 
 s_start:        db      'chooser: start ', 0
 s_try:          db      ' try ', 0

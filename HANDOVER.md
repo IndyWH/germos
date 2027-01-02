@@ -3,6 +3,12 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 6c is DONE: the chooser after its review, rulings 112 to 115.** chooser.asm: every LoadImage names SEED.EFI, the PLACE node gone
+(112); `say_line` waits for line status 0x40, `pci_read` under `pushfq`/`cli`/`popfq`, rule 6 reads each copy twice, `tco_halt` read back and written once more (114); 113 was done by 6b.
+mkesp9b.py refuses to write over anything but a 64 MiB file of its own (115). HANDS.md 8.6 (112). checkseed.py: rulings 112 (builds' file nodes) and 115 (mkesp9b.py), red first on 6b's
+code. .text 5,661 to 5,641 bytes, .data 608 to 556. `--only @chooser` 713 checks, 2 red (`kill-f1/facts`, item 7; `range/start`, the firmware's line garbled once, green 3 of 3 alone).
+`test-9b.sh`: hands 5 of 260, seed 132 of 907, the same 137 as 6b's, all item 7's (`stage9/out/item6c/`). Both freeze proposals rewritten. **Next:** the reviewer; the one freeze; item 7.
+
 **Last updated:** 2 January 2027, builder: **Ring 9b item 6b is DONE: the seed gate's last touches, rulings 102 to 106, 108, 109.** checkseed.py: the five minutes waited
 for in the guest's seconds, at most 600 s of the host's, "the run was too slow to judge" (102); builds compared with nasm's `..@N.` out, the release's lines in order (103);
 after rule 1 fails the handoff names no partition (105); boot `keep-live` (106). HANDS.md 5.4, 8.2, 8.7, 10 (104, 105, 108); hands.py's model (105); chooser.asm one line

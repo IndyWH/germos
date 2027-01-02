@@ -563,9 +563,9 @@ refuses it: a try's is rule 7's (`failed`, the good one started, why `load`), a 
 the file's is **the file**'s failure, `start none`. Seed 4's range is 0x400000 to 0x686000.
 
 LoadImage(BootPolicy FALSE, the chooser's own handle, a device path, the buffer, its size). The device path is the partition's
-DevicePath followed by one media file path node, then the end node: `\EFI\GermOS\SEED.EFI` for the file, `\EFI\GermOS\PLACE-A.EFI`,
-`-B.EFI` or `-C.EFI` for a place. If LoadImage fails and gave back a handle, the chooser calls UnloadImage on it before anything
-else is loaded.
+DevicePath followed by one media file path node, then the end node: `\EFI\GermOS\SEED.EFI`, a file that is there, for every
+load, the file's and a place's alike, whatever the buffer holds; nothing but the handoff tells the seed its place. If LoadImage
+fails and gave back a handle, the chooser calls UnloadImage on it before anything else is loaded.
 
 ### 8.7 The handoff
 

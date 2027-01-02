@@ -17,11 +17,13 @@ SOURCE_DATE_EPOCH's. It holds:
 
 Everything is read back from the image: both chooser paths and SEED.EFI through mtools, partition sector 0
 against 7.1 as the chooser checks it, the record, and the zero sectors. Prints the image's sha256. Exit 0 on
-success, 1 on failure.
+success, 1 on failure. OUT is new or an image of this size, a file of its own: anything else (a shorter or
+longer file, a link, a directory, a device) is refused before a byte is written (ruling 115).
 """
 
 import hashlib
 import os
+import stat
 import struct
 import subprocess
 import sys
@@ -93,8 +95,20 @@ def check_sector0(s):
     return p
 
 
+def check_out(out):
+    """Ruling 115: out is new, or an image of this one's size: a file of its own (not a link, a directory or a
+    device) of 131,072 sectors of 512 bytes. RuntimeError(why) otherwise, before anything is written."""
+    if not os.path.lexists(out):
+        return
+    st = os.lstat(out)
+    if not stat.S_ISREG(st.st_mode) or st.st_size != SECTORS * SECTOR:
+        raise RuntimeError("%s is not an image of %d bytes: nothing written over it" % (out, SECTORS * SECTOR))
+
+
 def make(out, seed=SEED, chooser=None):
-    """Writes the image to out; returns its sha256. RuntimeError(why) on any failure, the image removed."""
+    """Writes the image to out; returns its sha256. RuntimeError(why) on any failure, the image removed. Writes
+    over nothing that is not an image of its own size (check_out)."""
+    check_out(out)
     seed_data = open(seed, "rb").read()
     if hashlib.sha256(seed_data).hexdigest() != SEED_SHA256:
         raise RuntimeError("%s is not seed 4, the stand-in until item 8" % seed)
