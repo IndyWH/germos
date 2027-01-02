@@ -3,6 +3,14 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 5 is DONE: the seed gate, red.** New: `stage9/checkseed.py` (offline 197 checks: its own model of 8.2 agrees with HANDS.md 10's
+25 chooser rows and with hands.py's on 3,980 drawn states; twin 85 boots, 423 cases, QEMU's trace on: writes, flushes, COM1's bytes, TCO writes; the whole disk compared
+after every case), `stage9/test-seeds.md`, `stage9/fixtures/badseed9b.asm` (hang1, hang6, fault, range; assembled each run, no binary). Each boot has its own OVMF flash
+copy: the `-bios` firmware writes NvVars into the boot partition. `test-9b.sh` unchanged. Red: item 6 (no `chooser.asm`; it must build `-D SHOW_FLUSH`, `-D PLANT_NOTE`,
+`-D PLANT_FAULTS` per test-seeds.md), item 7, both; a scratch fake chooser (`stage9/out/fake5/`) ran the chooser boots: 170 of 171, the last a wait since fixed. HANDS.md
+open: the biggest seq's "one more" (nearest: wraps, rule 6 refuses: `note`); hands.py zeroes a second copy after a held first. Proposal: `stage9/out/freeze-9b-seed.md`.
+**Next:** the reviewer on the gate and both proposals; the freeze; item 6.
+
 **Last updated:** 1 January 2027, builder: **Ring 9b item 4b is DONE: no line holds the machine, rulings 66 to 72.** HANDS.md 3.1 rules 1, 2, 4, 7 (and a line in 3.2, 3.3):
 every wait for a next byte ends at once when the owner's byte waits; a turn's waits end 500 ms after its first byte; the linger at most 500 ms from its start (not from its line's
 first byte: that would allow 600). The reader: `hl_wait`, `owner_waits`, `hl_deadline`; `word_light` out (72). Seed 77,824 bytes. The new live case: item 4's seed echo 2.64 s,
