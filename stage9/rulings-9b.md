@@ -188,3 +188,8 @@ All 13 are adopted. HANDS.md, hands.py, checkseed.py, test-seeds.md and badseed9
 97. **A try whose range covers the chooser** (8.6) is a refused load: `failed`, the good one started, `why load`. HANDS.md 8.6 says so; a good place with such a range falls to the file, and the file to `start none`.
 98. The review's words on buffers (even addresses to `disk_gate`), on the TCO's halt first and on buffers outside the seed's range go to items 6 and 7, and to their reviews.
 99. Item 5b is taken in. Seed 6 draws the arrow after `point` though no packet has come: item 9 changes the glass core's condition.
+
+# After item 5c (143d669), 2 January 2027
+
+100. Item 5c is taken in, its six departures with it. At seq ffffffff either is right: no write, or the record of seq 0 written to the other copy and refused by its read-back.
+101. The seed gate's second reading and item 6 run side by side. Both gates are to be treated as frozen (ruling 44); what the reading finds goes in by an item of its own, then the one freeze for both.
