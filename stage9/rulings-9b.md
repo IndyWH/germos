@@ -165,3 +165,26 @@ The gate must pass a right seed and fail a wrong one. All 17 points are adopted.
 80. **Reads back** means everywhere: the copy read is valid (7.2) and the same. So at the biggest seq, 0xFFFFFFFF, the next record (seq 0) is not valid: the chooser makes no try and says `note`, and the seed's `try` and `keep` answer `seed: disk` and nothing starts or is kept. Nobody will live to see it; it only has to fail safely. HANDS.md 7.2 says so.
 81. **HANDS.md 8.2 rule 2 holds over hands.py:** after the first failed zeroing the chooser writes nothing more. hands.py is brought in line, with an example in section 10 that shows it (both copies unreadable, the first zeroing failed).
 82. The builder's other readings of HANDS.md stand: the range check in either order, a relocation directory that is not empty, `note=lost` offline only. `-D PLANT_FAULTS`, as test-seeds.md describes it, is part of item 6.
+
+# After the seed gate's review (CONCERNS, 13 points) and item 5b (776281c), 2 January 2027
+
+All 13 are adopted. HANDS.md, hands.py, checkseed.py, test-seeds.md and badseed9b.asm are open for item 5c. Both gates are then frozen in one go.
+
+83. **The second update.** Three boots started by the stand-in from a place: `second` (1024 `trying` seq 3, good the file, try a; 1032 `settled` seq 4, good a; started from a: the upload goes to b, the `try` record to 1024, seq 5, good a), `second-keep` (1024 `try` seq 5, 1032 `trying` seq 6, good a, try b, started from b: `seed: kept b 00000007`, to 1024), and the big upload into c, its last sector 8,191.
+84. **With the HP's live parts**, both of them, as `checkmolt8d.py` plants them: in `second` and in `never-kept`. The HP runs so; a seed that goes round `disk_gate` stops there.
+85. **A place whose header is right and whose bytes are not:** `place=p:bad`, one byte of its last sector changed.
+86. **A write that says success and does not land, and a flush that fails,** are tried on the real chooser: two more kinds in the fault table of test-seeds.md. Ruling 82's last words on `note=lost` no longer hold.
+    What the chooser does when the flush fails: as when the note does not read back, no try (`why note`); EFI_UNSUPPORTED is no failure. HANDS.md says so.
+87. **The nine rows** of the review's point 5 go into HANDS.md 10 and hands.py, each confirmed by hands.py's model first; each is a boot. A row the model does not confirm is looked at, not bent.
+88. **`start none` goes back to the firmware:** the gate wants to see the firmware go on. And StartImage that returns is tried as the try, as the good place and as the file; `junk` as SEED.EFI.
+89. **The seed's read-back is seen:** a read of each sector written, after its write and before its answer, and every sector at `seed end`; a byte changed on the disk before `seed end` gives `seed: wrong`; at seq ffffffff `try` and `keep` say `seed: disk` and nothing restarts.
+90. **The release build is the test build:** the preprocessed sources are compared; SHOW_FLUSH and PLANT_FAULTS only add lines, PLANT_NOTE changes one place.
+91. **The five minutes, the other way:** a boot with try no, and one that was kept, live past 320 s. `never-kept` has its live parts, is healthy, and is still not kept.
+92. **The high bits:** lengths 80000001 and ffffffff are `seed: size`, puts 8000 and ffff are `seed: order`.
+93. **Nothing hides in the notes store:** a changed sector past the last note is a fault, and no write goes there while the chooser runs.
+94. The count of examples, `known_difference` and `zero=fails` follow ruling 81: the zeroing fails for the first unreadable copy only, and a second zeroing would be seen.
+95. **Time:** the five minutes are judged by the guest's own clock; a watchdog's reset from the trace, with 60 s for the firmware's start; a line answered `hand: ?` is sent again as the hands do, counted and printed.
+96. **Cheap ones, now:** the flush command is 0xEA; `sync()` that runs out is an error; the hang boots show the live part's line before "not blamed" counts; the handoff's seq and why are judged; the flush before a try's reset; the five minutes held by a sitting; each field of 7.1 wrong once, and sector 0 unreadable.
+97. **A try whose range covers the chooser** (8.6) is a refused load: `failed`, the good one started, `why load`. HANDS.md 8.6 says so; a good place with such a range falls to the file, and the file to `start none`.
+98. The review's words on buffers (even addresses to `disk_gate`), on the TCO's halt first and on buffers outside the seed's range go to items 6 and 7, and to their reviews.
+99. Item 5b is taken in. Seed 6 draws the arrow after `point` though no packet has come: item 9 changes the glass core's condition.
