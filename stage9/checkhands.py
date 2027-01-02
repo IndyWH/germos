@@ -16,7 +16,8 @@ builds it) is started from a disk laid out as the HP's (the notes, the home stor
 stage9/fixtures/standin9b.bin, which installs HANDS.md 8.7's handoff and starts \\EFI\\GermOS\\SEED.EFI. Serial on
 a unix socket of the boot's own under stage9/out/checkhands/, the monitor on stdin, a stand-in broker on a unix
 socket behind the cage's one door. Every boot's cases run in order; up to --jobs boots (8 at most) run beside
-each other. --seed 5 expects seed 5 (facts' name 5); --seed 6 expects 6 and adds seed 6's boot (point, click).
+each other. --seed 5 expects seed 5 (facts' name 5); --seed 6 expects 6 and adds seed 6's boot (point, click,
+their refusals, ring 6c's point app, the arrow, the strip's click count; rulings 56, 75 and 76).
 
 Every case prints one line: "case <boot>/<name>: ok" or "case <boot>/<name>: FAIL - waited for <what>; came
 <what>[; <more>]". The last line is "checkhands: PASS (<n> checks)" or "checkhands: FAIL (<k> of <n>)"; a run
@@ -26,6 +27,7 @@ Exit 0 on PASS. No port is opened, no model is called; images and logs only, und
 
 import concurrent.futures
 import hashlib
+import importlib.util
 import os
 import re
 import shutil
@@ -43,8 +45,21 @@ REPO = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out", "checkhands")
 for sub in ("stage9", "stage7", "stage6", "stage3", "broker"):
     sys.path.insert(0, os.path.join(REPO, sub))
-import hands  # noqa: E402  - the reference; used to make lines, never to judge (held_against_hands_py)
-import bootdisk  # noqa: E402  - ring 9a's table of GermOS's disk with the boot partition
+
+
+def load_here(name):
+    """Ruling 78: stage9's own module by its path, whatever other folders on sys.path hold, and whatever was
+    imported under that name before: each folder inserted above comes ahead of stage9, and `import hands`
+    takes the first hands.py it meets, or one already in sys.modules."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+hands = load_here("hands")        # the reference; used to make lines, never to judge (held_against_hands_py)
+bootdisk = load_here("bootdisk")  # ring 9a's table of GermOS's disk with the boot partition
 import checknotes  # noqa: E402  - NOTEBOOK.md's records and parser
 import checkplans  # noqa: E402  - HOME.md's layout
 from rehearse import load_font, render_cell, read_ppm, BG, FG, CELL  # noqa: E402  - the console's pixels
@@ -55,6 +70,7 @@ FIX = os.path.join(HERE, "fixtures")
 STANDIN = os.path.join(FIX, "standin9b.bin")
 TWOROWS = os.path.join(FIX, "tworows.bin")
 ECHO_APP = os.path.join(REPO, "stage6", "echo.bin")          # the calculator's stand-in, by that name (ring 8t)
+POINTER_APP = os.path.join(REPO, "stage6", "pointer.bin")    # ring 6c's point app: a press draws its button's digit there
 LIVE_PART = os.path.join(REPO, "history", "2026-11-09-ring8b-molt-35d7499b36033b1b-part.bin")
 LIVE_SHA16 = "dd052b56e8cee593"
 DEFAULT_EFI = os.path.join(REPO, "stage8", "out", "BOOTX64.EFI")
@@ -98,6 +114,14 @@ NO_HOLD_S = 1.0                   # ruling 66: the owner's key echoed within 1 s
 TRICKLE = (600, 0.005)            # ruling 66: 'germos look ' and 600 bytes 5 ms apart
 MOUSE_HZ = 100                    # ruling 66: mouse packets a second meanwhile
 OBS_MOLT_OVF = 0x360              # PARTS.md: molt_overflows in the obs page, on a boot that loaded a part
+# GLASS.md's obs page from 0x240 (ring 6c): the pointer's x and y in pixels, its cell (row << 16 | col), the packets,
+# the clicks (button presses the consumer saw), the hits
+OBS_POINTER = (("ptr_x", 0x240), ("ptr_y", 0x248), ("ptr_cell", 0x250), ("packets", 0x258), ("clicks", 0x290),
+               ("hits", 0x298))
+ARROW = bytes.fromhex("0103070f1f0d1930")   # GLASS.md, "The cursor": the arrow's 8 x 8 glyph, doubled like a letter
+STRIP_PT_RX = re.compile(rb"pk (\d{4}) cl (\d{3})")   # GLASS.md: the strip's third field, while packets is above zero
+HOLD_S = 0.5                      # HANDS.md 3.1 rules 2 and 4: a turn's waits, and the linger, at most 500 ms
+SLOW_WINDOW = (0.75, 2.25)        # ruling 77: the app's steps counted between these seconds of ruling 66's trickle
 NUMBERS = {}                      # what the twin measured, written to stage9/out/checkhands/numbers.txt
 
 # What one real run measured (run 1 of item 2b, 1 January 2027, 21:43 UTC: item 3's seed, sha256 b4afc971...,
@@ -114,6 +138,11 @@ RUN_MID_SEND = {"t_key": 0.1, "t_echo": 0.1, "t_end": 0.638, "bytes": 262156}
 RUN_MID_SEND_NOLIMIT = {"t_key": 0.1, "t_echo": 13.104, "t_end": 12.896, "bytes": 4194316}
 RUN_NO_HOLD = {"t_echo": 0.0001, "overflows": 0}
 RUN_NO_HOLD_ITEM4 = {"t_echo": 2.639, "overflows": 709}
+# Item 5b's runs, 2 January 2027 (stage9/out/item5b-app-*.txt): ruling 77's case, tworows' steps counted over 1.5 s
+# of the trickle, on today's seed (item 4b's, ea30812c...) and on a test build of it with the turn's and the
+# linger's 500 ms lifted to 100 s (stage9/out/no500.py, 4048533e...), whose waits still end at the owner's byte.
+RUN_SLOW_APP = {"steps": 3, "window_s": 1.5}
+RUN_SLOW_APP_NO500 = {"steps": 0, "window_s": 1.5}
 
 # ============================================================== the codec =====
 # The checker's own, written from HANDS.md 1, 2 and 5; hands.py's is held against it only in
@@ -526,6 +555,100 @@ def judge_no_hold(t_key, t_echo, overflows, answers):
     if answers != [b"hand: ?"]:
         p.append("the line's answers are %r, not one hand: ?" % ([a[:30] for a in answers[:3]],))
     return p
+
+
+def judge_slow_app(steps, window_s, answers):
+    """Ruling 77 (HANDS.md 3.1 rules 2 and 7): with nobody at the keys no byte of the owner's ends a wait, and only
+    the turn's 500 ms lets a running app step while a line trickles in. Counted over window_s seconds inside the
+    trickle: at least one step for each whole 500 ms but one. A reader whose waits end at the owner's byte alone,
+    or at nothing, holds the app for the whole line: no step. Then the line's one hand: ? at its end."""
+    need = max(1, int(round(window_s / HOLD_S, 1)) - 1)     # 2 in the case's 1.5 s, whatever its clock's jitter
+    p = []
+    if steps is None or steps < need:
+        p.append("the app took %s steps in %.2f s of the trickle, not at least %d: the line held it past its turns' "
+                 "500 ms" % (steps, window_s, need))
+    if answers != [b"hand: ?"]:
+        p.append("the line's answers are %r, not one hand: ?" % ([a[:30] for a in answers[:3]],))
+    return p
+
+
+def judge_pointer_words(obs, col, row, packets):
+    """HANDS.md 5.5: after point, the position words as a packet ending at the cell leaves them (GLASS.md's obs
+    page: ptr_cell row << 16 | col, ptr_x and ptr_y pixels inside that cell), and no packet counted."""
+    p = []
+    if obs["ptr_cell"] != (row << 16 | col):
+        p.append("ptr_cell is %x, not %x" % (obs["ptr_cell"], row << 16 | col))
+    if (obs["ptr_x"] // CELL, obs["ptr_y"] // CELL) != (col, row):
+        p.append("ptr_x %d and ptr_y %d lie in cell %03x %03x, not %03x %03x" % (
+            obs["ptr_x"], obs["ptr_y"], obs["ptr_x"] // CELL, obs["ptr_y"] // CELL, col, row))
+    if obs["packets"] != packets:
+        p.append("packets is %d, not %d: point counted a packet" % (obs["packets"], packets))
+    return p
+
+
+def judge_counts(before, after, clicks):
+    """HANDS.md 5.5 and ruling 76: a click of the hands counts one more in clicks, and no packet."""
+    p = []
+    for k, more in (("clicks", clicks), ("packets", 0)):
+        if after[k] - before[k] != more:
+            p.append("%s went from %d to %d, not %d more" % (k, before[k], after[k], more))
+    return p
+
+
+def judge_untouched(before, after):
+    """Ruling 75: a refused point or click does nothing: the pointer's cell, the clicks, the hits and the packets
+    stay as they were (before: read after the owner's byte, if any, had come)."""
+    return ["%s went from %x to %x" % (k, before[k], after[k]) for k in ("ptr_cell", "clicks", "hits", "packets")
+            if before[k] != after[k]]
+
+
+def arrow_rows():
+    """GLASS.md's arrow as a screendump shows its cell: the glyph doubled, foreground on background."""
+    return [b"".join(bytes(FG if byte >> x & 1 else BG) * 2 for x in range(8)) for byte in ARROW for _ in (0, 1)]
+
+
+def judge_arrow(rows, col, row):
+    """Ruling 76 (HANDS.md 5.5): the arrow drawn at point's cell. rows: the cell's 16 pixel rows."""
+    if rows == arrow_rows():
+        return []
+    what = ("a blank cell" if rows == [bytes(BG) * CELL] * CELL else
+            "the glyph %r" % chr(glyphs()[tuple(rows)]) if tuple(rows) in glyphs() else "another picture")
+    return ["no arrow at cell %03x %03x: %s" % (col, row, what)]
+
+
+def judge_panel_press(screen, col, row):
+    """Ruling 76: a click of the hands in the point app's panel is the app's press: stage6/pointer.bin draws its
+    button's digit, 1, at the pressed cell, and the app keeps the keys (GLASS.md: focus never moves on a click in
+    the app panel)."""
+    if screen is None:
+        return ["no look"]
+    p = [] if (screen["focus"], screen["app"]) == ("app", b"pointer") else [
+        "look says focus %s app %r, not app pointer" % (screen["focus"], screen["app"])]
+    got = screen["grid"][row][col]
+    return p + ([] if got == ord("1") else ["the panel's cell %03x %03x shows %r, not the press's 1" % (col, row, chr(got))])
+
+
+def strip_pk_cl(grid):
+    """The strip's pk and cl (GLASS.md's third field of row 0), or None while it is not shown."""
+    m = STRIP_PT_RX.search(grid_text(grid, 0))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def judge_strip_clicks(before, after, more):
+    """Ruling 76: the strip's cl goes up by the clicks of the hands, its pk not at all."""
+    if before is None or after is None:
+        return ["the strip's third field is not shown (%r, %r)" % (before, after)]
+    p = [] if after[1] - before[1] == more else ["the strip's cl went from %d to %d, not %d more" % (
+        before[1], after[1], more)]
+    return p + ([] if after[0] == before[0] else ["the strip's pk went from %d to %d" % (before[0], after[0])])
+
+
+def judge_hands_found(path):
+    """Ruling 78: the checker's hands is stage9/hands.py, whatever other folders hold."""
+    want = os.path.join(HERE, "hands.py")
+    if path and os.path.realpath(path) == os.path.realpath(want):
+        return []
+    return ["hands came from %s, not %s" % (path, want)]
 
 
 def chain_without(run, which):
@@ -1292,6 +1415,20 @@ def look_now(tw):
     return ex, p, screen
 
 
+def obs_pointer(tw):
+    """GLASS.md's pointer fields of the obs page, read through the monitor."""
+    base = tw.obs_page()
+    return {k: tw.xp64(base + off) for k, off in OBS_POINTER}
+
+
+def shot_cell_rows(tw, tag, col, row):
+    """A picture once the glass core has painted, and one cell's 16 pixel rows from it."""
+    tw.shot(tag)
+    w, _h, px = read_ppm(os.path.join(tw.work, "shot-%s.ppm" % tag))
+    x0 = col * CELL * 3
+    return [bytes(px[(row * CELL + dy) * w * 3 + x0:(row * CELL + dy) * w * 3 + x0 + CELL * 3]) for dy in range(CELL)]
+
+
 def filler(n, seed_char="a"):
     alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
     return "".join(alphabet[(i + ord(seed_char)) % len(alphabet)] for i in range(n))
@@ -1984,6 +2121,50 @@ def boot_app(b):
             "; ".join(came[:2]), p
     b.case("look-two-rows", two_rows)
 
+    def slow_bytes():
+        """Ruling 77 (HANDS.md 3.1 rules 2 and 7): ruling 66's slow bytes, 'germos look ' and 600 bytes 5 ms apart,
+        with tworows running and nobody at the keys, so that no byte of the owner's ends a wait: only the turn's
+        500 ms lets the app step. Its steps are counted between SLOW_WINDOW's seconds of the trickle, both counts
+        read while the bytes still come; then the line's one hand: ?. Last on its boot: a seed that fails it holds
+        the machine for the whole line."""
+        tw.quiet()
+        pos = tw.mark()
+        st = {"t0": None, "t_end": None}
+
+        def sender():
+            try:
+                st["t0"] = time.time()
+                tw.sk.sendall(b"germos look ")
+                for _ in range(TRICKLE[0]):
+                    time.sleep(TRICKLE[1])
+                    tw.sk.sendall(b"a")
+                tw.sk.sendall(b"\n")
+            except OSError:
+                pass
+            st["t_end"] = time.time()
+        th = threading.Thread(target=sender, daemon=True)
+        th.start()
+        while st["t0"] is None:
+            time.sleep(0.001)
+        time.sleep(max(0.0, st["t0"] + SLOW_WINDOW[0] - time.time()))
+        s1, t1 = tw.obs_steps(), time.time()
+        time.sleep(max(0.0, st["t0"] + SLOW_WINDOW[1] - time.time()))
+        s2, t2 = tw.obs_steps(), time.time()
+        going = st["t_end"] is None
+        th.join(30)
+        tw.wait_rx(rb"hand: [^\r\n]*\r\n", pos, ANSWER_S)
+        time.sleep(0.5)                      # a second answer to one line would come within a turn
+        answers = [a for a in (answer_in(x.rstrip(b"\r")) for x in tw.since(pos).split(b"\n")) if a]
+        NUMBERS["slow_app"] = {"steps": s2 - s1, "window_s": round(t2 - t1, 3),
+                               "send_s": round(st["t_end"] - st["t0"], 3) if st["t_end"] else None}
+        p = ([] if going else ["the trickle ended before the second count: the case cannot tell"])
+        p += judge_slow_app(s2 - s1, t2 - t1, answers)
+        return ("tworows steps on between the turns while 'germos look ' and %d bytes come %d ms apart with nobody at "
+                "the keys; one hand: ?" % (TRICKLE[0], TRICKLE[1] * 1000)), \
+            "%d steps in %.2f s; %s" % (s2 - s1, t2 - t1, " | ".join(a.decode("latin-1")[:30] for a in answers[:2])
+                                        or "no answer"), p
+    b.case("slow-bytes-app-steps", slow_bytes)
+
 # --- boots H, I, J: generic, shadow and live; facts' health; the owner's byte during a long Enter
 
 
@@ -2273,12 +2454,49 @@ def boot_sitting(b):
 
 
 def boot_seed6(b):
+    """Seed 6's cases, in this order: the refusals under hands off while no pointer exists yet (ruling 75), the
+    click with no pointer, point and its arrow and position words (ruling 76, before any packet), the click on the
+    choices row, on the owner's line, in an app's panel (ruling 76), the strip's count once the mouse has spoken,
+    then the refusals within the owner's five seconds and in a sitting (ruling 75), the sitting last."""
     tw = b.tw
+
+    def off_no_pointer():
+        """Ruling 75: hands off and no pointer yet: click and point hand: off, first within the owner's five
+        seconds (off comes before busy, and before the click's own hand: ? for no pointer: 4, steps 3, 4, 6), then
+        with hands off alone; nothing moved or counted. Then the owner turns the hands on again."""
+        o0 = obs_pointer(tw)
+        pos = tw.mark()
+        tw.type("! hands off\n")
+        tw.wait_rx(rb"! hands off\r\n", pos, 15)       # its Enter is echoed (6.8)
+        p, came = [], []
+        for phase in ("within the owner's five seconds", "hands off alone"):
+            if phase == "hands off alone":
+                tw.quiet()
+            for order in ("click", "point"):
+                nn = tw.next_nn()
+                ex = tw.ask(o_click(nn) if order == "click" else o_point(nn, 75, 40))
+                came.append(came_of(ex))
+                p += ["%s, %s: %s" % (order, phase, x) for x in judge_answer(ex, order, nn, b"hand: off")]
+        o1 = obs_pointer(tw)
+        p += judge_untouched(o0, o1) + ([] if o1["packets"] == 0 else ["a packet came: packets %d" % o1["packets"]])
+        tw.type("! hands on\n")
+        time.sleep(1.0)                      # nothing to wait for: its echo must not come (6.8)
+        ex, text = facts_of(tw)
+        p += judge_facts(text, {"hands": "on"})
+        tw.quiet()
+        return ("hand: off to a click with no pointer yet and to point, within the owner's five seconds and with "
+                "hands off alone; nothing moved or counted"), "; ".join(came[:2]), p
+    b.case("off-click-point", off_no_pointer)
 
     def no_pointer():
         nn = tw.next_nn()
         ex = tw.ask(o_click(nn))
-        return "hand: ? to a click with no pointer", came_of(ex), judge_answer(ex, "click", nn, b"hand: ?")
+        p = judge_answer(ex, "click", nn, b"hand: ?")
+        ex2, p2, s2 = look_now(tw)
+        p += p2
+        if s2 and s2["pointer"] is not None:
+            p.append("look says pointer %r: a refused point or click put it there" % (s2["pointer"],))
+        return "hand: ? to a click with no pointer, and look's pointer - after the refused point", came_of(ex), p
     b.case("click-without-pointer", no_pointer)
 
     def point():
@@ -2297,7 +2515,12 @@ def boot_seed6(b):
             n2 = tw.next_nn()
             ex3 = tw.ask(o_point(n2, col, row))
             p += ["point %d %d: %s" % (col, row, x) for x in judge_answer(ex3, "point", n2, b"hand: ?")]
-        return "hand: point NN 04b 028, look's pointer there; off the screen hand: ?", came_of(ex), p
+        # ruling 76: the position words as a packet ending there leaves them, and the arrow drawn there, though
+        # no packet has come this boot (GLASS.md draws the arrow only after one: seed 6 must draw it for point)
+        p += judge_pointer_words(obs_pointer(tw), 75, 40, 0)
+        p += judge_arrow(shot_cell_rows(tw, "point", 75, 40), 75, 40)
+        return ("hand: point NN 04b 028, look's pointer there, the position words and the arrow there with no packet; "
+                "off the screen hand: ?"), came_of(ex), p
     b.case("point", point)
 
     def click_choice():
@@ -2310,28 +2533,135 @@ def boot_seed6(b):
             return "the calculator on the choices row", repr(row.strip()[:60]), ["no calculator item"]
         nn = tw.next_nn()
         tw.ask(o_point(nn, at, ROWS - 2))
+        o0 = obs_pointer(tw)
         nn = tw.next_nn()
         ex = tw.ask(o_click(nn))
         p = judge_answer(ex, "click", nn, b"hand: click %02x" % nn)
+        o1 = obs_pointer(tw)
+        p += judge_counts(o0, o1, 1)            # ruling 76: counted a click, no packet
         ex2 = tw.ask(o_click(nn))
         if ex2["answers"][:1] != ex["answers"][:1]:
             p.append("the repeat of a click: %s" % came_of(ex2))
+        p += ["the repeat: %s" % x for x in judge_untouched(o1, obs_pointer(tw))]
         ex3, text = facts_of(tw)
         p += judge_facts(text, CLICK_WANT)      # ruling 56: the app has the focus; a second press would move it
         nn2 = tw.next_nn()
         tw.ask(o_keys(nn2, b"\x1b"))
-        return "hand: click NN on the choices row's calculator: launched; the repeat the same", came_of(ex), p
+        return ("hand: click NN on the choices row's calculator: launched, one click counted and no packet; the repeat "
+                "the same, nothing counted"), came_of(ex), p
     b.case("click-choice", click_choice)
 
     def click_line():
         pos = tw.mark()
         tw.typed("w", pos)
         tw.quiet()
+        o0 = obs_pointer(tw)
         nn = tw.next_nn()
         ex = tw.ask(o_click(nn))
+        p = judge_answer(ex, "click", nn, b"hand: line") + judge_untouched(o0, obs_pointer(tw))
         tw.type("\b")
-        return "hand: line to a click on the owner's line", came_of(ex), judge_answer(ex, "click", nn, b"hand: line")
+        return "hand: line to a click on the owner's line, nothing counted", came_of(ex), p
     b.case("click-owner-line", click_line)
+
+    def click_panel():
+        """Ruling 76: a click of the hands in an app's panel is the app's press (stage6/pointer.bin draws the
+        button's digit at the pressed cell), one click counted and no packet, and the arrow drawn where point put
+        it; the app keeps the keys."""
+        tw.quiet()                           # the owner's Backspace of the case before
+        w, c, p, ex = keys_case(tw, b"! pointer\r", "all")
+        ex2, text = facts_of(tw)
+        p += judge_facts(text, {"app": "pointer", "focus": "app"})
+        col, row = APP[1] + 7, APP[0] + 5
+        nn = tw.next_nn()
+        ex3 = tw.ask(o_point(nn, col, row))
+        p += judge_answer(ex3, "point", nn, b"hand: point %02x %03x %03x" % (nn, col, row))
+        o0 = obs_pointer(tw)
+        nn = tw.next_nn()
+        ex4 = tw.ask(o_click(nn))
+        p += judge_answer(ex4, "click", nn, b"hand: click %02x" % nn)
+        o1 = obs_pointer(tw)
+        p += judge_counts(o0, o1, 1) + judge_pointer_words(o1, col, row, o0["packets"])
+        NUMBERS["click_panel_obs"] = {"before": o0, "after": o1}
+        ex5, p5, screen = look_now(tw)
+        p += p5 + judge_panel_press(screen, col, row)
+        p += judge_arrow(shot_cell_rows(tw, "panel", col, row), col, row)
+        return ("hand: click NN in the point app's panel: its 1 at the cell, the app with the keys, one click and no "
+                "packet, the arrow there"), came_of(ex4), p
+    b.case("click-panel", click_panel)
+
+    def strip_clicks():
+        """Ruling 76: once the owner's mouse has spoken (the strip's third field is shown only while packets is
+        above zero, GLASS.md), a click of the hands puts one more on the strip's cl and none on its pk."""
+        tw.mouse(4, 2)
+        tw.quiet()
+        col, row = APP[1] + 9, APP[0] + 6
+        nn = tw.next_nn()
+        ex = tw.ask(o_point(nn, col, row))
+        p = judge_answer(ex, "point", nn, b"hand: point %02x %03x %03x" % (nn, col, row))
+        g0 = tw.shot("strip-before")
+        o0 = obs_pointer(tw)
+        nn = tw.next_nn()
+        ex2 = tw.ask(o_click(nn))
+        p += judge_answer(ex2, "click", nn, b"hand: click %02x" % nn)
+        o1 = obs_pointer(tw)
+        after_answer(ex2)                    # ruling 67: the strip is painted once a frame
+        g1 = tw.shot("strip-after")
+        p += judge_counts(o0, o1, 1) + judge_strip_clicks(strip_pk_cl(g0), strip_pk_cl(g1), 1)
+        ex3, p3, screen = look_now(tw)
+        p += p3 + judge_panel_press(screen, col, row)
+        return "after a packet of the owner's: the strip's cl one more and its pk the same for a click of the hands", \
+            "the strip %r, then %r" % (strip_pk_cl(g0), strip_pk_cl(g1)), p
+    b.case("strip-clicks", strip_clicks)
+
+    def busy_human():
+        """Ruling 75: point and click within 5 s of a human byte, a mouse move and then a key (to the point app,
+        which has the keys and ignores it): hand: busy, and nothing moved or counted."""
+        p, came = [], []
+        for by in ("mouse", "key"):
+            tw.quiet()
+            if by == "mouse":
+                tw.mouse(3, -2)
+            else:
+                tw.type("x")
+            time.sleep(0.3)                  # the packet or the key is in before the words are read
+            o0 = obs_pointer(tw)
+            for order in ("point", "click"):
+                nn = tw.next_nn()
+                ex = tw.ask(o_point(nn, 5, 60) if order == "point" else o_click(nn))
+                came.append(came_of(ex))
+                if time.time() - tw.last_human > BUSY_S - 0.5:
+                    p.append("%s after the %s: sent %.1f s after the owner's byte, too late to tell" % (
+                        order, by, time.time() - tw.last_human))
+                p += ["%s after the %s: %s" % (order, by, x) for x in judge_answer(ex, order, nn, b"hand: busy")]
+            p += ["after the %s: %s" % (by, x) for x in judge_untouched(o0, obs_pointer(tw))]
+        tw.quiet()
+        return "hand: busy to point and click within 5 s of a mouse move and of a key; nothing moved or counted", \
+            "; ".join(came[:2]), p
+    b.case("busy-human", busy_human)
+
+    def busy_sitting():
+        """Ruling 75: point and click in a sitting: hand: busy, and nothing moved or counted (a click there would
+        be the trial's press). Last on its boot."""
+        w, c, p, ex = keys_case(tw, b"\x1b", "all")        # the point app closed
+        pos = tw.mark()
+        tw.typed("! trial\n", pos)
+        time.sleep(1.0)
+        mode = grid_text(tw.shot("sitting6"), 1)[:18]
+        if not mode.startswith(b"trial"):
+            p.append("no sitting began (the strip's mode field %r)" % mode.decode())
+        tw.quiet()
+        o0 = obs_pointer(tw)
+        came = []
+        for order in ("point", "click"):
+            nn = tw.next_nn()
+            ex = tw.ask(o_point(nn, 10, 10) if order == "point" else o_click(nn))
+            came.append(came_of(ex))
+            p += ["%s in a sitting: %s" % (order, x) for x in judge_answer(ex, order, nn, b"hand: busy")]
+        p += judge_untouched(o0, obs_pointer(tw))
+        tw.type("\x1b")
+        tw.quiet()
+        return "hand: busy to point and click in a sitting; nothing moved or counted", "; ".join(came), p
+    b.case("busy-sitting", busy_sitting)
 
 
 def grid_text_row(screen, r):
@@ -2363,7 +2693,7 @@ def boots(seed):
         ("sitting", gen, home, "valid", boot_sitting),
     ]
     if seed >= 6:
-        out.append(("seed6", gen, home, "valid", boot_seed6))
+        out.append(("seed6", gen, home + [("pointer", open(POINTER_APP, "rb").read())], "valid", boot_seed6))
     return out
 
 
@@ -2915,6 +3245,87 @@ def offline():
     g("71: all, every case ok, says PASS", [] if code == 0 and line.startswith("PASS") else ["%s" % line])
     g("71: SIGINT while say()'s lock is held, as inside a print: the checker ends with 130", ctrl_c_in_print())
 
+    # ---- the last check before the freeze, rulings 75 to 78. No seed 6 exists: each of its cases' judges is fed
+    # what a right seed 6 answers and what a wrong one does, as stage8.asm's mouse road would if it were reused
+    # as it is (click_dispatch, the glass core's arrow after the first packet, the strip's third field).
+    # 75: seed 6's refusals, each with its wrong answer
+    nn = 9
+    pt, ck = b"hand: point %02x 04b 028" % nn, b"hand: click %02x" % nn
+    for case, order, right, wrong, why in (
+            ("off-click-point", "click", b"hand: off", b"hand: ?", "the click's own no-pointer refusal taken before off"),
+            ("off-click-point", "click", b"hand: off", b"hand: busy", "busy taken before off, within the owner's 5 s"),
+            ("off-click-point", "point", b"hand: off", pt, "point acted on with hands off"),
+            ("busy-sitting", "point", b"hand: busy", pt, "point acted on in a sitting"),
+            ("busy-sitting", "click", b"hand: busy", ck, "click acted on in a sitting (the trial's press)"),
+            ("busy-human", "point", b"hand: busy", pt, "point acted on 0.3 s after the owner's mouse move"),
+            ("busy-human", "click", b"hand: busy", ck, "click acted on 0.3 s after the owner's key")):
+        g("75: seed6/%s, %s answered %s" % (case, order, right.decode()),
+          judge_answer(made_exchange([sealed(right)]), order, nn, right))
+        f("75: seed6/%s, %s: %s (%s)" % (case, order, wrong.decode(), why),
+          judge_answer(made_exchange([sealed(wrong)]), order, nn, right))
+    words = {"ptr_x": 75 * CELL + 3, "ptr_y": 40 * CELL + 9, "ptr_cell": 40 << 16 | 75, "packets": 0, "clicks": 2,
+             "hits": 1}
+    g("75: a refused order, nothing moved or counted", judge_untouched(words, dict(words)))
+    f("75: a refused click counted all the same", judge_untouched(words, dict(words, clicks=3)))
+    f("75: a refused point that moved the pointer", judge_untouched(words, dict(words, ptr_cell=60 << 16 | 5)))
+    f("75: a refused click in a sitting that reached the trial as a hit", judge_untouched(words, dict(words, hits=2)))
+    # 76: point's words and arrow, the click's count, the app's press, the strip
+    g("76: seed6/point, the words as a packet ending at 075 028 leaves them, no packet", judge_pointer_words(
+        words, 75, 40, 0))
+    f("76: seed6/point, ptr_cell set but ptr_x left in the old cell", judge_pointer_words(
+        dict(words, ptr_x=60 * CELL), 75, 40, 0))
+    f("76: seed6/point, a packet counted for it", judge_pointer_words(dict(words, packets=1), 75, 40, 0))
+    g("76: seed6/click-choice, one click and no packet", judge_counts(words, dict(words, clicks=3, hits=2), 1))
+    f("76: seed6/click-choice, the click not counted", judge_counts(words, dict(words, hits=2), 1))
+    f("76: seed6/click-panel, the click made a packet (fed through the mouse ring)", judge_counts(
+        words, dict(words, clicks=3, packets=1), 1))
+    g("76: seed6/point, GLASS.md's arrow at the cell", judge_arrow(arrow_rows(), 75, 40))
+    f("76: seed6/point, no arrow while packets is 0 (the glass core's rule of ring 6c kept as it is)", judge_arrow(
+        [bytes(BG) * CELL] * CELL, 75, 40))
+    f("76: seed6/click-panel, the app's 1 on the screen and no arrow over it", judge_arrow(
+        [b"".join(bytes(FG if byte >> x & 1 else BG) * 2 for x in range(8)) for byte in load_font()[0x31 * 8:0x32 * 8]
+         for _ in (0, 1)], APP[1] + 7, APP[0] + 5))
+    pgrid = [bytearray(b" " * COLS) for _ in range(ROWS)]
+    pgrid[APP[0]][APP[1]:APP[1] + 9] = b"point app"
+    pressed = [bytearray(r) for r in pgrid]
+    pressed[APP[0] + 5][APP[1] + 7] = ord("1")
+    pscreen = {"grid": [bytes(r) for r in pressed], "focus": "app", "app": b"pointer"}
+    g("76: seed6/click-panel, the point app's 1 at the pressed cell, the app with the keys", judge_panel_press(
+        pscreen, APP[1] + 7, APP[0] + 5))
+    f("76: seed6/click-panel, the press not delivered (a four-callback reading, or the click dropped)",
+      judge_panel_press(dict(pscreen, grid=[bytes(r) for r in pgrid]), APP[1] + 7, APP[0] + 5))
+    f("76: seed6/click-panel, the press a cell off (panel-relative counted from the screen)", judge_panel_press(
+        pscreen, APP[1] + 8, APP[0] + 5))
+    f("76: seed6/click-panel, the click moved the focus to the prompt", judge_panel_press(
+        dict(pscreen, focus="prompt"), APP[1] + 7, APP[0] + 5))
+    strip = [list(b"up 000123".ljust(85) + b".1 pt 03.0/16.1 pk 0027 cl 003".ljust(COLS - 85))] + \
+        [[0x20] * COLS for _ in range(ROWS - 1)]
+    g("76: the strip's third field read as GLASS.md's example prints it (pk 27, cl 3)",
+      [] if strip_pk_cl(strip) == (27, 3) else ["read %r" % (strip_pk_cl(strip),)])
+    g("76: seed6/strip-clicks, cl one more, pk the same", judge_strip_clicks((27, 3), (27, 4), 1))
+    f("76: seed6/strip-clicks, cl the same", judge_strip_clicks((27, 3), (27, 3), 1))
+    f("76: seed6/strip-clicks, pk one more too", judge_strip_clicks((27, 3), (28, 4), 1))
+    f("76: seed6/strip-clicks, the field not shown", judge_strip_clicks(None, (27, 4), 1))
+    # 77: the 500 ms with nobody at the keys, two real runs and a made one
+    for label, run, judge in (("today's seed (item 4b's)", RUN_SLOW_APP, g),
+                              ("a test build without the 500 ms, its waits ending at the owner's byte alone",
+                               RUN_SLOW_APP_NO500, f)):
+        judge("77: app/slow-bytes-app-steps, %s, a real run: %d steps in %.1f s of the trickle" % (
+            label, run["steps"], run["window_s"]), judge_slow_app(run["steps"], run["window_s"], [b"hand: ?"]))
+    f("77: a turn held 1 s, as ruling 79's sum, not 500 ms: one step in 1.5 s", judge_slow_app(1, 1.5, [b"hand: ?"]))
+    f("77: steps enough, but the line answered once a turn", judge_slow_app(3, 1.5, [b"hand: ?"] * 3))
+    # 78: hands.py from stage9/, whatever other folders hold
+    found = {}
+    for kind, code in (("new", HANDS_CHILD_NEW), ("old", HANDS_CHILD_OLD), ("old-pre", HANDS_CHILD_OLD_PRE)):
+        found[kind] = hands_child(code)
+    g("78: the checker loaded beside another folder's hands.py, first on sys.path and imported first: %s"
+      % found["new"], judge_hands_found(found["new"]))
+    f("78: the loader before ruling 78 with a hands.py in a folder it inserts ahead of stage9 (stage7's place): %s"
+      % found["old"], judge_hands_found(found["old"]))
+    f("78: the loader before ruling 78 with another hands.py imported first: %s" % found["old-pre"],
+      judge_hands_found(found["old-pre"]))
+    g("78: this run's hands is stage9's", judge_hands_found(hands.__file__))
+
     for name, problems in good:
         result("offline/good: " + name, not problems, "PASS", "; ".join(problems) or "PASS", problems)
     for name, problems in bad:
@@ -2992,6 +3403,47 @@ def ctrl_c_in_print():
         return []
     return ["the child ended with %d%s" % (r.returncode, " (hung on the lock)" if r.returncode == 99 else ""),
             (r.stdout + r.stderr).decode("latin-1")[-160:]]
+
+
+# Ruling 78's offline children: a hands.py of another folder, stage9/out/checkhands/shadow78/hands.py, first on
+# sys.path and imported first; each child prints the file its hands came from.
+HANDS_CHILD_NEW = """
+import sys
+sys.path.insert(0, SHADOW)
+import hands
+assert hands.__file__.startswith(SHADOW)
+sys.path.insert(0, HERE)
+import checkhands
+print(checkhands.hands.__file__)
+"""
+HANDS_CHILD_OLD = """
+import os, sys
+for sub in ("stage9", SHADOW, "stage6", "stage3", "broker"):       # the loader before ruling 78; stage7 holds one
+    sys.path.insert(0, os.path.join(REPO, sub))
+import hands
+print(hands.__file__)
+"""
+HANDS_CHILD_OLD_PRE = """
+import os, sys
+sys.path.insert(0, SHADOW)
+import hands
+for sub in ("stage9", "stage7", "stage6", "stage3", "broker"):     # the loader before ruling 78, as it was
+    sys.path.insert(0, os.path.join(REPO, sub))
+import hands
+print(hands.__file__)
+"""
+
+
+def hands_child(code):
+    """Ruling 78: run one child with the shadow folder in place; the file its hands came from, or its error."""
+    shadow = os.path.join(OUT, "shadow78")
+    os.makedirs(shadow, exist_ok=True)
+    with open(os.path.join(shadow, "hands.py"), "w") as fh:
+        fh.write("# another folder's hands.py (checkhands.py, ruling 78's offline check)\nNOT_STAGE9 = True\n")
+    head = "SHADOW, HERE, REPO = %r, %r, %r\n" % (shadow, HERE, REPO)
+    r = subprocess.run([sys.executable, "-I", "-c", head + code], capture_output=True, text=True, timeout=60)
+    out = r.stdout.strip().splitlines()
+    return out[-1] if r.returncode == 0 and out else "an error: " + (r.stderr.strip().splitlines() or ["?"])[-1]
 
 
 def main(argv):

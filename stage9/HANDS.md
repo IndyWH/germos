@@ -107,8 +107,8 @@ control, so bytes that come while GermOS is busy elsewhere for longer than the 1
 6. No linger follows an answer to a line of PARTS.md's.
 7. No app step runs while GermOS waits for a hand line's next byte (2) or lingers (4): a line whose bytes come within 20 ms
    of each other, sent within 100 ms of an answer's last line, is read whole while a running app waits, if it has come whole
-   within the 500 ms of 2 or 4 and no byte of the owner's waited meanwhile. The owner's keys, the packet ring and the
-   watchdog's pets never wait longer than those 500 ms for a line.
+   within the 500 ms of 2 or 4 and no byte of the owner's waited meanwhile. A turn and its linger together hold the
+   machine for 1 s at most: the owner's keys, the packet ring and the watchdog's pets never wait longer for a line.
 
 ### 3.2 The hands
 
@@ -419,6 +419,10 @@ error is made once more before the copy is called so. **The newest** is the
 valid copy with the greater seq; with equal seq, copy 0.
 **Writing the record**: the new record has seq one more than the newest's, and goes to the copy that is not the newest (copy 0
 when neither is valid), then is read back. So a write that stops half way leaves the copy before it the newest.
+**Read back**, here and everywhere, means the copy read is valid and byte for byte the record written. So at the biggest
+seq, 0xFFFFFFFF, the next record's seq, one more in its 4 bytes, is 0 and not valid: the chooser makes no try and says
+`note` (8.2 rule 6), and the seed's `try` and `keep` answer `seed: disk`, and nothing starts or is kept. Nobody will live to
+see it; it only has to fail safely.
 
 States: `settled`, start the good one; `try`, the try place is to be started once; `trying`, the chooser has started it, not
 kept yet; `failed`, settled, and the last try failed (its fields kept).
@@ -718,6 +722,7 @@ chooser | r0=1:file:settled r1=2:file:try:a place=a read=a | chooser: start file
 chooser | r0=6?:file:settled r1=5:file:trying:a place=a zero=fails | chooser: start file try no seq 00000005 why trying; writes 1024; evidence cleared; held: no partition
 chooser | r0=6?:file:settled r1=5:file:try:a place=a zero=fails | chooser: start file try no seq 00000005 why note; writes 1024; held: no partition
 chooser | r0=1?:file:settled r1=2?:file:settled | chooser: start file try no seq - why record; writes 1024 1032
+chooser | r0=1?:file:settled r1=2?:file:settled zero=fails | chooser: start file try no seq - why record; writes 1024; held: no partition
 chooser | r0=6!:a:settled r1=5:b:settled place=a place=b | chooser: start a try no seq 00000006 why good; writes none
 ```
 

@@ -3,6 +3,13 @@
 Rolling state of the AI OS project. Read this first, then `ai-os-foundation.md`
 (the single source of truth), then the current stage's `spec.md` and `plan.md`.
 
+**Last updated:** 2 January 2027, builder: **Ring 9b item 5b is DONE: the hands gate's last additions, rulings 75 to 81.** checkhands.py: seed 6's boot (9 cases: `point` and `click` refused
+with hands off, no pointer yet, in a sitting, within 5 s of a mouse move and of a key; a click in ring 6c's point app's panel; the arrow's pixels, the obs page's words and `clicks`, the strip's `cl`), each judge
+with a right and a wrong transcript offline; ruling 77's case on the app boot (today's seed 3 steps in 1.5 s, `stage9/out/no500.py`'s build 0); hands.py and bootdisk.py loaded by path (78). HANDS.md 3.1
+rule 7 (79), 7.2 "read back" (80), one example (81); hands.py stops after a failed zeroing. Gate: the record's five red, 5 of 260. `--seed 6` on seed 5: those five and all nine seed-6 cases.
+Seed 6 must draw the arrow after a `point` with `packets` 0 (GLASS.md draws it only after a packet), and the strip's `cl` is judged only after a real packet. `checkseed.py` offline now fails "HANDS.md has 25
+chooser examples" (26) and its note on the 20 states left out is stale: its update is the later item's. Proposal again: `stage9/out/freeze-9b-hands.md`. **Next:** the reviewer on it; the freeze.
+
 **Last updated:** 2 January 2027, builder: **Ring 9b item 5 is DONE: the seed gate, red.** New: `stage9/checkseed.py` (offline 197 checks: its own model of 8.2 agrees with HANDS.md 10's
 25 chooser rows and with hands.py's on 3,980 drawn states; twin 85 boots, 423 cases, QEMU's trace on: writes, flushes, COM1's bytes, TCO writes; the whole disk compared
 after every case), `stage9/test-seeds.md`, `stage9/fixtures/badseed9b.asm` (hang1, hang6, fault, range; assembled each run, no binary). Each boot has its own OVMF flash

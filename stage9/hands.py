@@ -482,6 +482,8 @@ def chooser(disk, unread=(), badwrite=(), refuse=(), note_lost=False, file_ok=Tr
         if failed:  # check: copyread
             st["bad"].add(s)
     for s in sorted(st["bad"]):
+        if st["held"]:
+            break                                      # rule 2: after a failed zeroing, nothing more (ruling 81)
         ok = write(s, z) and s not in unread
         if not ok:  # check: zero
             st["held"] = True
@@ -599,6 +601,7 @@ CHOOSER_CASES = (
     "r0=6?:file:settled r1=5:file:trying:a place=a zero=fails",
     "r0=6?:file:settled r1=5:file:try:a place=a zero=fails",
     "r0=1?:file:settled r1=2?:file:settled",
+    "r0=1?:file:settled r1=2?:file:settled zero=fails",
     "r0=6!:a:settled r1=5:b:settled place=a place=b",
 )
 
