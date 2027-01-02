@@ -219,3 +219,5 @@ All 13 are adopted. HANDS.md, hands.py, checkseed.py, test-seeds.md and badseed9
 116. **A keep writes one copy**, as it stands. The review's state (the newest copy unreadable twice, its zeroing good) costs the kept version and starts the one before it or the file: safe, and rare on an SSD.
 117. Before the visit's first start from the new disk image: 9a's image at hand, and the first line must say `why good`. What only the HP can show: the end of a file read as 0 bytes, BlockIo's last block against the path's length, LoadImage from a buffer, the register at RCBA + 0x3410.
 118. Item 6b (971583d) is taken in.
+119. Item 6c (4dcbe2b) is taken in. Ruling 114's four have no case of their own: the twin cannot show them, and they are short enough to read. They are read twice, by the orchestrator and the reviewer.
+120. **The gate does not hold the firmware to its spelling.** `range/start` was red once because OVMF's own line came with a letter doubled. After `start none` it is enough that the firmware says something of its own: a line that begins `BdsDxe:`, or a boot option started. The chooser's and the seed's own lines stay exact.
