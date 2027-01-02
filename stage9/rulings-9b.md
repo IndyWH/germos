@@ -209,3 +209,13 @@ All 13 are adopted. HANDS.md, hands.py, checkseed.py, test-seeds.md and badseed9
 109. PLANT_NOTE's write is refused by the chooser's own bound, before the firmware is asked. That is right; test-seeds.md says so. The firmware's refusal is then tried by the fault table's kind 3 alone.
 110. `checkboot.py`'s "seed 4 at both paths" is 9a's image and stays as it is. Item 11's day tool checks the 9b image by what `mkesp9b.py` reads back.
 111. A hang before the note is written is the firmware's own five-minute watchdog's, and would come again at every start: then a stick. The owner is told so before the visit, and the visit keeps the stick at hand.
+
+# After the chooser's review (CONCERNS, ten points), 2 January 2027
+
+112. **Every LoadImage names `\EFI\GermOS\SEED.EFI`**, a file that is there, whatever the buffer holds: firmware of the HP's age may look the image up by its path and refuse one that names no file. HANDS.md 8.6 says so; the PLACE-A to -C names go. Nothing else tells the seed its place but the handoff.
+113. Ruling 105 covers every failure of rule 1: a wrong sector 0, a missing or unfit BlockIo, a failed read. `have_part` is 0 after each.
+114. In the same build: the line's last byte is out of the transmitter (line status 0x40, at most THRE_POLLS reads) before `say_line` returns; `pci_read` runs with the interrupts off and gives them back as they were; rule 6's read-back reads a copy twice before it calls it unreadable, as 7.2 says; the watchdog's halt is read back once and written once more if it did not take.
+115. `mkesp9b.py` writes over nothing that is not an image of its own size.
+116. **A keep writes one copy**, as it stands. The review's state (the newest copy unreadable twice, its zeroing good) costs the kept version and starts the one before it or the file: safe, and rare on an SSD.
+117. Before the visit's first start from the new disk image: 9a's image at hand, and the first line must say `why good`. What only the HP can show: the end of a file read as 0 bytes, BlockIo's last block against the path's length, LoadImage from a buffer, the register at RCBA + 0x3410.
+118. Item 6b (971583d) is taken in.
