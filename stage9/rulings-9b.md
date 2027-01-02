@@ -151,3 +151,17 @@ The gate must pass a right seed and fail a wrong one. All 17 points are adopted.
 73. Item 4b is taken in: read by the orchestrator, ring 8's gate PASS (tests 1 2 3), the gate red only for the record's five cases, twice the same. The linger's 500 ms counted from its start stands.
     The wait of a question or a grow behind an Enter of the hands is the owner's own wait since ring 8, with the watchdog fed; it stays.
 74. The freeze is applied after item 5's run, with the reviewer's word on the proposal; until then ruling 44 holds.
+
+# After the last check before the freeze (CONCERNS, two to settle), 2 January 2027
+
+75. **Seed 6's refusals are in the gate before it is frozen:** `point` and `click`, each with hands off, in a sitting, and within 5 s of a human byte; `click` with hands off and no pointer yet is `hand: off`. They run with `--seed 6` only; each has its wrong answer offline.
+76. **Seed 6, also now:** a click in an app's panel is the app's press (`stage6/pointer.bin`), the strip's click count goes up with no packet counted, and the arrow is drawn where `point` put it.
+77. **The 500 ms with nobody at the keys:** the same slow bytes with an app running and no human byte; the app's steps go on between the turns.
+78. `checkhands.py` finds `hands.py` in `stage9/` first, whatever other folders hold.
+79. HANDS.md 3.1 rule 7: a turn and its linger together hold the machine for 1 s at most.
+
+# After item 5 (2f7d3d7), 2 January 2027
+
+80. **Reads back** means everywhere: the copy read is valid (7.2) and the same. So at the biggest seq, 0xFFFFFFFF, the next record (seq 0) is not valid: the chooser makes no try and says `note`, and the seed's `try` and `keep` answer `seed: disk` and nothing starts or is kept. Nobody will live to see it; it only has to fail safely. HANDS.md 7.2 says so.
+81. **HANDS.md 8.2 rule 2 holds over hands.py:** after the first failed zeroing the chooser writes nothing more. hands.py is brought in line, with an example in section 10 that shows it (both copies unreadable, the first zeroing failed).
+82. The builder's other readings of HANDS.md stand: the range check in either order, a relocation directory that is not empty, `note=lost` offline only. `-D PLANT_FAULTS`, as test-seeds.md describes it, is part of item 6.
